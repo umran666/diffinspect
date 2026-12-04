@@ -1,0 +1,42 @@
+[build-system]
+requires = ["setuptools>=77.0.3"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "diffinspect"
+version = "0.1.0"
+description = "Read-only layer inspection and safety outcome reporting for diffusion pipelines"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+authors = [{ name = "Shaik Umran" }]
+dependencies = [
+    "accelerate>=0.29.0",
+    "diffusers>=0.28.0",
+    "huggingface-hub>=0.20.2",
+    "numpy>=1.24.0",
+    "pillow>=10.0.0",
+    "safetensors>=0.4.0",
+    "scipy>=1.12.0",
+    "torch>=2.2.0",
+    "transformers>=4.40.0",
+]
+
+[project.urls]
+Repository = "https://github.com/umran666/diffinspect"
+Documentation = "https://github.com/umran666/diffinspect/blob/main/docs/diffinspect.md"
+
+[project.scripts]
+diffinspect = "diffinspect.cli:main"
+
+[project.optional-dependencies]
+modal = ["modal>=1.0,<2"]
+pixart = ["sentencepiece>=0.2", "beautifulsoup4>=4.12", "ftfy>=6"]
+dev = ["pytest>=8"]
+
+[tool.setuptools]
+packages = ["diffinspect"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
