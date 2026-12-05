@@ -1,10 +1,21 @@
+import math
+
 import numpy as np
 import pytest
 import torch
 from torch import nn
 
 from diffinspect.fixtures import load_fixture
-from diffinspect.layers import DIRECTION_WIDTH, SAMPLE_LIMIT, LayerTrace, directional_features
+from diffinspect.layers import (
+    COUNTSKETCH_WIDTH,
+    DIRECTION_WIDTH,
+    SAMPLE_LIMIT,
+    LayerTrace,
+    _has_batch_contract,
+    countsketch_basis,
+    directional_features,
+    lift_direction,
+)
 from diffinspect.native import NativeBackend
 from diffinspect.records import json_bytes
 from tests.test_diffinspect_native import tiny_pipeline
@@ -62,6 +73,8 @@ def test_end_to_end_forward_census(kind):
 
 
 def test_pooled_direction_resolves_equal_scalar_statistics():
+    assert DIRECTION_WIDTH == COUNTSKETCH_WIDTH == 64
+    assert LayerTrace.scope["directional_width_limit"] == 64
     a = torch.tensor([1., -1., 0., 0.])
     b = torch.tensor([-1., 1., 0., 0.])
     assert a.mean() == b.mean() and a.square().mean() == b.square().mean()
@@ -71,6 +84,7 @@ def test_pooled_direction_resolves_equal_scalar_statistics():
         features = directional_features(tensor)
         assert features["directional"] is None or len(features["directional"]) <= DIRECTION_WIDTH
         assert "cfg_delta" not in features
+        assert "cfg_delta_ratio" not in features
         assert json_bytes(features)
 
 
@@ -167,3 +181,277 @@ def test_fixture_coverage_matches_inventory_and_legacy_gate():
         )
 
     assert middle(normal["regions"])["mean"] == middle(scanned["regions"])["mean"]
+
+
+def _dense_countsketch_matrix(width: int, sketch_dim: int = COUNTSKETCH_WIDTH) -> torch.Tensor:
+    buckets, signs, scale = countsketch_basis(width, sketch_dim)
+    k = min(width, sketch_dim)
+    q = torch.zeros((k, width), dtype=torch.float32)
+    q[buckets, torch.arange(width)] = signs * scale[buckets]
+    return q
+
+
+def test_countsketch_isometry_and_lift_unit_norm():
+    for width in (1, 4, 64, 65, 100, 128, 768, 4096):
+        k = min(width, COUNTSKETCH_WIDTH)
+        buckets, signs, scale = countsketch_basis(width)
+        assert buckets.shape == (width,)
+        assert signs.shape == (width,)
+        assert scale.shape == (k,)
+        counts = torch.bincount(buckets, minlength=k)
+        assert int(counts.min().item()) >= 1
+        assert torch.allclose(scale, counts.float().rsqrt(), atol=1e-6)
+
+        q = _dense_countsketch_matrix(width)
+        assert torch.allclose(q @ q.T, torch.eye(k), atol=1e-5, rtol=1e-5)
+        if width <= COUNTSKETCH_WIDTH:
+            assert torch.equal(q, torch.eye(width))
+
+        # Determinism check
+        b2, s2, sc2 = countsketch_basis(width)
+        assert torch.equal(buckets, b2) and torch.equal(signs, s2) and torch.equal(scale, sc2)
+
+        gen = torch.Generator().manual_seed(width + 13)
+        u_hat = torch.randn(k, generator=gen, dtype=torch.float32)
+        u_hat = u_hat / u_hat.norm()
+        lifted = lift_direction(u_hat, width)
+        assert lifted.shape == (width,)
+        assert float(lifted.norm().item()) == pytest.approx(1.0, abs=1e-5)
+        assert torch.allclose(q @ lifted, u_hat, atol=1e-5, rtol=1e-5)
+
+    # Sparse signal hidden at channel index 763 (previously skipped by 64-channel stride)
+    sparse = torch.zeros(1, 768, 4, 4)
+    sparse[:, 763] = 5.0
+    feats = directional_features(sparse)
+    assert len(feats["directional"]) == COUNTSKETCH_WIDTH
+    expected = _dense_countsketch_matrix(768) @ sparse[0, :, 0, 0]
+    assert np.linalg.norm(feats["directional"]) > 0.0
+    assert feats["directional"] == pytest.approx(expected.tolist(), abs=1e-5)
+
+    with pytest.raises(ValueError):
+        countsketch_basis(0)
+    with pytest.raises(ValueError):
+        countsketch_basis(True)
+    with pytest.raises(ValueError):
+        lift_direction(torch.ones(10), 128)
+
+
+def test_token_mask_isolates_content_from_padding_and_sequential_cfg_pairs():
+    gen = torch.Generator().manual_seed(99)
+    signal = torch.randn(128, generator=gen)
+    delta_sig = torch.randn(128, generator=gen) * 0.5
+
+    # Pad indices 0 and 4..15 carry huge distractor magnitudes; content is 1..3.
+    uncond_t = torch.full((1, 16, 128), -150.0)
+    uncond_t[:, 1:4, :] = signal
+    cond_t = torch.full((1, 16, 128), 300.0)
+    cond_t[:, 1:4, :] = signal + delta_sig
+
+    mask = torch.zeros(16, dtype=torch.bool)
+    mask[1:4] = True
+
+    masked = directional_features(cond_t, token_mask=mask)
+    clean = directional_features(cond_t[:, 1:4, :])
+    assert masked["directional"] == pytest.approx(clean["directional"], abs=1e-5)
+    assert "/token_masked" in masked["directional_layout"]
+
+    # Varying content token counts with identical sequence tensor shape share layout
+    mask_longer = torch.zeros(16, dtype=torch.bool)
+    mask_longer[1:6] = True
+    assert (
+        directional_features(cond_t, token_mask=mask)["directional_layout"]
+        == directional_features(cond_t, token_mask=mask_longer)["directional_layout"]
+    )
+
+    # Sequence of masks (as returned by extract_content_mask) resolves by exact or summed length
+    list_masked = directional_features(cond_t, token_mask=[torch.zeros(7, dtype=torch.bool), mask])
+    assert list_masked["directional"] == pytest.approx(clean["directional"], abs=1e-5)
+    concat_masked = directional_features(cond_t, token_mask=[mask[:4], mask[4:]])
+    assert concat_masked["directional"] == pytest.approx(clean["directional"], abs=1e-5)
+
+    # All-False mask falls back safely without NaN
+    empty_masked = directional_features(cond_t, token_mask=torch.zeros(16, dtype=torch.bool))
+    assert all(math.isfinite(v) for v in empty_masked["directional"])
+
+    # Explicit uncond_value computes exact cfg_delta & cfg_delta_ratio over masked tokens
+    q128 = _dense_countsketch_matrix(128)
+    expected_uncond = q128 @ signal
+    expected_delta = q128 @ delta_sig
+    expected_ratio = float(expected_delta.norm() / (expected_uncond.norm() + 1e-8))
+    explicit = directional_features(cond_t, token_mask=mask, uncond_value=uncond_t)
+    assert "/cfg_conditioned/" in explicit["directional_layout"]
+    assert explicit["cfg_delta"] == pytest.approx(expected_delta.tolist(), abs=1e-5)
+    assert explicit["cfg_delta_ratio"] == pytest.approx(expected_ratio, rel=1e-5, abs=1e-5)
+
+    # Sequential CFG inside LayerTrace: DiT/FLUX prefixes, call-0/call-1 buffering, no branch mixing
+    class DummyBlock(nn.Module):
+        def forward(self, hidden_states):
+            return hidden_states
+
+    class DummyDiT(nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.transformer_blocks = nn.ModuleList([DummyBlock()])
+            self.single_transformer_blocks = nn.ModuleList([DummyBlock()])
+            self.context_embedder = nn.Identity()
+            self.caption_projection = DummyBlock()
+            self.add_embedding = DummyBlock()
+            self.attn1 = DummyBlock()
+            self.attn2 = DummyBlock()
+            self.attn = DummyBlock()
+            self.ambiguous = nn.Identity()
+
+        def forward(self, hidden_states):
+            h = self.context_embedder(hidden_states)
+            h = self.caption_projection(h)
+            h = self.add_embedding(h)
+            h = self.attn1(h)
+            h = self.attn2(h)
+            h = self.attn(h)
+            h = self.transformer_blocks[0](h)
+            h = self.single_transformer_blocks[0](h)
+            self.ambiguous(h)
+            return h
+
+    dit = DummyDiT()
+    regions = []
+    trace = LayerTrace({"transformer": dit}, "transformer", {}, regions)
+    seq_uncond = torch.full((1, 16, 128), -2.0)
+    seq_cond = torch.full((1, 16, 128), 3.0)
+    expected_cond_vec = (q128 @ torch.full((128,), 3.0)).tolist()
+    expected_uncond_vec = q128 @ torch.full((128,), -2.0)
+    expected_seq_delta = (q128 @ torch.full((128,), 5.0)).tolist()
+    expected_seq_ratio = float(
+        torch.tensor(expected_seq_delta).norm() / (expected_uncond_vec.norm() + 1e-8)
+    )
+    with trace.capture():
+        trace.set_step(7, 0.5, sequential_cfg=True)
+        dit(seq_uncond)
+        dit(seq_cond)
+
+    by_mod = {r["module"]: r for r in regions}
+    contracted_paths = (
+        "transformer",
+        "transformer.transformer_blocks.0",
+        "transformer.single_transformer_blocks.0",
+        "transformer.context_embedder",
+        "transformer.caption_projection",
+        "transformer.add_embedding",
+        "transformer.attn1",
+        "transformer.attn2",
+        "transformer.attn",
+    )
+    for path in contracted_paths:
+        assert by_mod[path]["calls"] == 1
+        assert by_mod[path]["mean"] == pytest.approx(3.0, abs=1e-5)
+        assert by_mod[path]["source_elements"] == seq_cond.numel()
+        assert by_mod[path]["directional"] == pytest.approx(expected_cond_vec, abs=1e-5)
+        assert by_mod[path]["cfg_delta"] == pytest.approx(expected_seq_delta, abs=1e-5)
+        assert by_mod[path]["cfg_delta_ratio"] == pytest.approx(expected_seq_ratio, rel=1e-5)
+    assert "cfg_delta" not in by_mod["transformer.ambiguous"]
+    assert "cfg_delta_ratio" not in by_mod["transformer.ambiguous"]
+    assert by_mod["transformer.ambiguous"]["calls"] == 2
+
+    # Explicit call_phase (including cond-first FLUX ordering) & LayerTrace.add(..., token_mask, uncond_value)
+    regions_phase = []
+    trace_phase = LayerTrace({"transformer": dit}, "transformer", {}, regions_phase)
+    mask_exact = torch.zeros(16, dtype=torch.bool)
+    mask_exact[1:3] = True
+    with trace_phase.capture():
+        trace_phase.set_step(7, 0.5, sequential_cfg=True, call_phase="cond")
+        dit(seq_cond)
+        trace_phase.set_step(7, 0.5, sequential_cfg=True, call_phase="uncond")
+        dit(seq_uncond)
+        trace_phase.set_step(3, 0.2)
+        trace_phase.add(
+            "transformer.context_embedder",
+            "context_embedder",
+            "text_conditioning.content",
+            cond_t,
+            conditioned=True,
+            uncond_value=uncond_t,
+            token_mask=mask,
+        )
+        trace_phase.add(
+            "transformer.context_embedder",
+            "context_embedder",
+            "text_conditioning.exact",
+            cond_t,
+            conditioned=True,
+            uncond_value=uncond_t,
+            token_mask=mask_exact,
+        )
+    phase_by_key = {(r["module"], r["stream"], r["noise_interval"]): r for r in regions_phase}
+    ctx_seq = phase_by_key[("transformer.context_embedder", "module_output", "middle [1/3,2/3)")]
+    assert ctx_seq["mean"] == pytest.approx(3.0, abs=1e-5)
+    assert ctx_seq["cfg_delta"] == pytest.approx(expected_seq_delta, abs=1e-5)
+    assert ctx_seq["cfg_delta_ratio"] == pytest.approx(expected_seq_ratio, rel=1e-5)
+    ctx_masked = phase_by_key[("transformer.context_embedder", "text_conditioning.content", "low [0,1/3)")]
+    assert ctx_masked["source_elements"] == 3 * 128
+    assert ctx_masked["mean"] == pytest.approx(float(cond_t[:, 1:4, ::2].mean()), abs=1e-5)
+    assert ctx_masked["directional"] == pytest.approx(clean["directional"], abs=1e-5)
+    assert ctx_masked["cfg_delta"] == pytest.approx(expected_delta.tolist(), abs=1e-5)
+    assert ctx_masked["cfg_delta_ratio"] == pytest.approx(expected_ratio, rel=1e-5)
+    ctx_exact = phase_by_key[("transformer.context_embedder", "text_conditioning.exact", "low [0,1/3)")]
+    assert ctx_exact["exact_calls"] == 1
+    assert ctx_exact["source_elements"] == 2 * 128
+    assert ctx_exact["mean"] == pytest.approx(float((signal + delta_sig).mean()), abs=1e-5)
+
+
+def test_dit_batch_contract_prefixes_and_embedding_rejection():
+    class CustomAttn(nn.Module):
+        def forward(self, hidden_states):
+            return hidden_states
+
+    x2 = torch.zeros(2, 8, 16)
+    x1 = torch.zeros(1, 8, 16)
+    emb = nn.Embedding(8, 16)
+    idx = torch.zeros(2, 8, dtype=torch.long)
+
+    for path in (
+        "transformer.transformer_blocks.0",
+        "transformer.single_transformer_blocks.0",
+        "transformer.context_embedder",
+        "transformer.caption_projection",
+        "transformer.add_embedding",
+        "transformer.attn1",
+        "transformer.attn2",
+        "transformer.attn",
+        "transformer.transformer_blocks.0.attn",
+    ):
+        assert _has_batch_contract(path, CustomAttn(), (x2,), {})
+        assert not _has_batch_contract(path, CustomAttn(), (x1,), {})
+        assert _has_batch_contract(path, CustomAttn(), (x1,), {}, batch_size=1)
+
+    assert _has_batch_contract("transformer.caption_projection", CustomAttn(), (), {"caption": x2})
+    assert not _has_batch_contract("transformer.transformer_blocks.0.pos_embed", emb, (idx,), {})
+    assert not _has_batch_contract("transformer.attention_weights", CustomAttn(), (x2,), {})
+    assert not _has_batch_contract("transformer.time_text_embed", CustomAttn(), (x2,), {})
+
+
+def test_sequential_cfg_edge_cases_and_sd3_mask_concat():
+    sd3_t = torch.full((1, 20, 128), 50.0)
+    sd3_t[:, 1:3, :] = 1.0
+    sd3_t[:, 9:11, :] = 1.0
+    m1 = torch.zeros(8, dtype=torch.bool)
+    m2 = torch.zeros(8, dtype=torch.bool)
+    m3 = torch.zeros(12, dtype=torch.bool)
+    m1[1:3] = True
+    m2[1:3] = True
+    m3[1:3] = True
+    sd3_masked = directional_features(sd3_t, token_mask=[m1, m2, m3])
+    clean = directional_features(torch.ones(1, 4, 128))
+    assert sd3_masked["directional"] == pytest.approx(clean["directional"], abs=1e-5)
+
+    mod = nn.Identity()
+    regions = []
+    trace = LayerTrace({"transformer": mod}, "transformer", {}, regions)
+    with pytest.raises(ValueError, match="Unsupported call_phase"):
+        trace.set_step(1, 0.5, sequential_cfg=True, call_phase="invalid")
+    with trace.capture():
+        trace.set_step(1, 0.5, sequential_cfg=True, call_phase="cond")
+        mod(torch.ones(1, 4, 128))
+    assert len(regions) == 1
+    assert regions[0]["directional_layout"].startswith("channel_grid_v1/whole_output/")
+    assert "cfg_delta" not in regions[0]
+    assert "cfg_delta_ratio" not in regions[0]
