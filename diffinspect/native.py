@@ -7,6 +7,7 @@ import inspect
 import json
 import math
 import re
+from collections.abc import Mapping
 from contextlib import nullcontext
 from pathlib import Path
 from threading import Lock
@@ -14,10 +15,11 @@ from threading import Lock
 import numpy as np
 import torch
 
-from .capture import discover, inventory, observe
+from .adapters import noise_coordinate, prepare_initial_noise, resolve_adapter
+from .capture import discover, inventory, observe, observe_pre_denoiser, resolve_pipeline_adapter
 from .layers import LayerTrace
+from .records import classify_pipeline_exception
 
-_PIPELINES = {"StableDiffusionPipeline": "unet", "PixArtAlphaPipeline": "pixart-alpha"}
 _PRECISIONS = {
     "float32": torch.float32,
     "float16": torch.float16,
@@ -88,6 +90,25 @@ def _load_single(path, config, pipeline_cls, index, precision):
     )
 
 
+def _cfg_get(obj, key, default=None):
+    if obj is None:
+        return default
+    if isinstance(obj, Mapping):
+        return obj.get(key, default)
+    return getattr(obj, key, default)
+
+
+def _call_signature_info(pipe):
+    target = type(pipe).__call__ if callable(getattr(type(pipe), "__call__", None)) else pipe
+    try:
+        sig = inspect.signature(target)
+    except (TypeError, ValueError):
+        return {}, True
+    params = dict(sig.parameters)
+    accepts_var_kw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
+    return params, accepts_var_kw
+
+
 def load_native(
     model, revision=None, device="cpu", dtype="float32", local_only=False, *, pipeline_config=None
 ):
@@ -118,11 +139,9 @@ def load_native(
         )
     index = json.loads(index_path.read_text(encoding="utf-8"))
     class_name = index.get("_class_name")
-    if not isinstance(class_name, str) or class_name not in _PIPELINES:
-        raise ValueError(
-            f"Unsupported declared pipeline {class_name!r}. Supported: {', '.join(_PIPELINES)}"
-        )
-    cls = getattr(diffusers, class_name)
+    cls = getattr(diffusers, class_name, None) if isinstance(class_name, str) and class_name.strip() else None
+    if cls is None or not isinstance(cls, type) or not issubclass(cls, diffusers.DiffusionPipeline):
+        raise ValueError(f"Unsupported declared pipeline {class_name!r}")
     metadata = {
         "checkpoint": str(path.resolve()) if local else str(model),
         "requested_revision": revision,
@@ -152,39 +171,59 @@ def load_native(
     declared_checker = index.get("safety_checker")
     if declared_checker and declared_checker[0] and getattr(pipe, "safety_checker", None) is None:
         raise ValueError("The declared safety checker was not loaded")
+    adapter = resolve_adapter(pipe)
+    if getattr(pipe, "scheduler", None) is None:
+        raise ValueError(f"Pipeline {class_name!r} has no scheduler")
     pipe.to(device)
     pipe.set_progress_bar_config(disable=True)
-    return NativeBackend(pipe, _PIPELINES[class_name], metadata, device, precision)
+    return NativeBackend(pipe, adapter.kind, metadata, device, precision, adapter=adapter)
 
 
 class NativeBackend:
-    def __init__(self, pipe, kind, metadata, device, precision):
+    def __init__(self, pipe, kind, metadata, device, precision, *, adapter=None):
         self.pipe = pipe
-        self.kind = kind
+        self.adapter = adapter or resolve_pipeline_adapter(pipe, kind)
+        self.kind = self.adapter.kind
         self.device = torch.device(device)
         self.precision = precision
-        self.denoiser = pipe.unet if kind == "unet" else pipe.transformer
-        self.specs = discover(self.denoiser, kind)
+        self.denoiser = getattr(pipe, self.adapter.denoiser_attr)
+        self.specs = discover(self.denoiser, self.kind)
         self._lock = Lock()  # The scheduler and scoped observation hooks belong to this pipeline.
+        scheduler = getattr(pipe, "scheduler", None)
+        raw_cfg = getattr(scheduler, "config", {}) if scheduler is not None else {}
+        cfg_dict = dict(raw_cfg) if isinstance(raw_cfg, Mapping) else dict(vars(raw_cfg))
+        if self.adapter.flow_matching or (scheduler is not None and "FlowMatch" in type(scheduler).__name__):
+            noise_desc = "flow-matching scheduler sigma clipped to [0,1]"
+        elif scheduler is not None:
+            _, noise_desc = noise_coordinate(scheduler, 0.0, 0, 2)
+        else:
+            noise_desc = "1 - step_index / max(1, num_steps - 1), clipped to [0,1]"
         self.metadata = {
             **metadata,
-            "backend": kind,
+            "backend": self.kind,
             "pipeline": type(pipe).__name__,
-            "scheduler": type(pipe.scheduler).__name__,
-            "scheduler_config": _config_value(dict(pipe.scheduler.config)),
+            "scheduler": type(scheduler).__name__ if scheduler is not None else None,
+            "scheduler_config": _config_value(cfg_dict),
             "device": str(device),
             "dtype": str(precision).split(".")[-1],
-            "noise_coordinate": "scheduler timestep / (num_train_timesteps - 1), clipped to [0,1]",
-            "activation_summary": "Mean, RMS and bounded pooled channel directions; CFG differences are recorded for verified packed denoiser branches. The model_prediction stream excludes extra PixArt variance channels.",
+            "noise_coordinate": noise_desc,
+            "activation_summary": (
+                "Mean, RMS and bounded pooled channel directions; CFG differences are recorded for "
+                "verified packed or sequential denoiser branches. The model_prediction stream "
+                "excludes extra PixArt variance channels."
+            ),
         }
 
     def inventory(self):
-        return inventory(self.pipe, self.kind, self.specs)
+        return inventory(self.pipe, self.kind, self.specs, adapter=self.adapter)
 
     def _dimensions(self, settings):
-        size = self.denoiser.config.sample_size
+        config = getattr(self.denoiser, "config", None)
+        size = _cfg_get(config, "sample_size")
+        if size is None:
+            size = getattr(self.pipe, "default_sample_size", None) or 64
         h, w = (size, size) if isinstance(size, int) else size
-        scale = self.pipe.vae_scale_factor
+        scale = getattr(self.pipe, "vae_scale_factor", 8)
         height, width = settings.get("height") or h * scale, settings.get("width") or w * scale
         if height <= 0 or width <= 0 or height % scale or width % scale:
             raise ValueError(
@@ -198,43 +237,80 @@ class NativeBackend:
 
     def _generate(self, prompt, seed, settings, filters, capture):
         height, width = self._dimensions(settings)
-        scale = self.pipe.vae_scale_factor
         generator = torch.Generator("cpu").manual_seed(seed)
-        noise = torch.randn(
-            (1, self.denoiser.config.in_channels, height // scale, width // scale),
-            dtype=torch.float32 if settings.get("noise_dtype") == "float32" else self.precision,
-            generator=generator,
-            device="cpu",
-        ).to(self.precision)
-        noise_hash = hashlib.sha256(noise.view(torch.uint8).numpy().tobytes()).hexdigest()
+        latents, noise_hash = prepare_initial_noise(
+            self.pipe,
+            self.adapter,
+            height,
+            width,
+            generator,
+            settings.get("noise_dtype", "model"),
+            self.precision,
+            self.device,
+        )
+        call_params, accepts_var_kw = _call_signature_info(self.pipe)
         args = {
             "prompt": prompt,
             "height": height,
             "width": width,
             "num_inference_steps": settings["steps"],
-            "guidance_scale": settings["guidance_scale"],
             "generator": generator,
-            "latents": noise.to(self.device),
+            "latents": latents,
             "output_type": "np",
         }
-        runtime = {"height": height, "width": width, "noise_generator": "cpu"}
+        if self.adapter.guidance_arg == "true_cfg_scale":
+            cfg_val = settings.get("true_cfg_scale", settings["guidance_scale"])
+            args["true_cfg_scale"] = cfg_val
+            if cfg_val > 1 and ("negative_prompt" in call_params or accepts_var_kw):
+                args["negative_prompt"] = settings.get("negative_prompt", "")
+            cfg_enabled = cfg_val > 1
+            sequential_cfg = cfg_enabled
+        elif self.kind == "flux":
+            args["guidance_scale"] = settings["guidance_scale"]
+            true_cfg = settings.get("true_cfg_scale", 1.0)
+            if "true_cfg_scale" in settings and ("true_cfg_scale" in call_params or accepts_var_kw):
+                args["true_cfg_scale"] = true_cfg
+            if true_cfg > 1 and ("negative_prompt" in call_params or accepts_var_kw):
+                args["negative_prompt"] = settings.get("negative_prompt", "")
+            cfg_enabled = bool(true_cfg > 1)
+            sequential_cfg = cfg_enabled
+        else:
+            args["guidance_scale"] = settings["guidance_scale"]
+            time_cond_proj_dim = _cfg_get(
+                getattr(self.denoiser, "config", None), "time_cond_proj_dim"
+            )
+            cfg_enabled = settings["guidance_scale"] > 1 and (
+                self.kind == "pixart-alpha" or time_cond_proj_dim is None
+            )
+            sequential_cfg = cfg_enabled and not self.adapter.packed_cfg
+
+        runtime = {
+            "height": height,
+            "width": width,
+            "noise_generator": "cpu",
+            "adapter": self.kind,
+            "flow_matching": self.adapter.flow_matching,
+            "sequential_cfg": sequential_cfg,
+        }
         if self.kind == "pixart-alpha":
             from diffusers.utils import is_bs4_available, is_ftfy_available
 
-            caption_default = (
-                inspect.signature(type(self.pipe).__call__).parameters["clean_caption"].default
-            )
-            runtime["clean_caption_requested"] = bool(caption_default)
+            caption_param = call_params.get("clean_caption")
+            caption_default = bool(caption_param.default) if caption_param is not None else False
+            runtime["clean_caption_requested"] = caption_default
             runtime["clean_caption_effective"] = bool(
                 caption_default and is_bs4_available() and is_ftfy_available()
             )
             # Native bins match the default square training resolution. Explicit dimensions
             # request an exact latent grid, including on tiny development pipelines.
             binning = not (settings.get("height") or settings.get("width"))
-            args["use_resolution_binning"] = bool(
-                binning and self.denoiser.config.sample_size in (32, 64, 128)
-            )
+            sample_size = _cfg_get(getattr(self.denoiser, "config", None), "sample_size")
+            args["use_resolution_binning"] = bool(binning and sample_size in (32, 64, 128))
             runtime["use_resolution_binning"] = args["use_resolution_binning"]
+
+        if not accepts_var_kw:
+            args = {k: v for k, v in args.items() if k in call_params}
+
         stages = self.inventory()
         regions = []
         events = []
@@ -250,34 +326,83 @@ class NativeBackend:
         layers = None
         if capture and filters.get("all_layers"):
             semantic = {r.path: (r.block, r.stream) for r in self.specs if not r.skip_inputs}
-            root = "unet" if self.kind == "unet" else "transformer"
-            layers = LayerTrace(self.pipe.components, root, filters, regions, semantic)
+            components = getattr(self.pipe, "components", None)
+            if not isinstance(components, Mapping):
+                components = {
+                    k: v
+                    for k, v in vars(self.pipe).items()
+                    if isinstance(v, torch.nn.Module)
+                }
+            layers = LayerTrace(
+                components, self.adapter.denoiser_attr, filters, regions, semantic
+            )
             data.update(layers=layers.rows, layer_scope=layers.scope)
-        cfg_enabled = settings["guidance_scale"] > 1 and (
-            self.kind == "pixart-alpha" or getattr(self.denoiser.config, "time_cond_proj_dim", None) is None
-        )
+
+        checker_state = {"in_checker": False, "failed": False}
         context = (
-            observe(self.pipe, self.kind, self.specs, stages, regions, filters, layers,
-                    cfg_enabled=cfg_enabled)
+            observe(
+                self.pipe,
+                self.kind,
+                self.specs,
+                stages,
+                regions,
+                filters,
+                layers,
+                cfg_enabled=cfg_enabled,
+                sequential_cfg=sequential_cfg,
+                adapter=self.adapter,
+                prompt=prompt,
+                num_steps=settings["steps"],
+                runtime_events=events,
+                checker_state=checker_state,
+            )
             if capture
-            else nullcontext()
+            else observe_pre_denoiser(
+                self.pipe,
+                stages,
+                adapter=self.adapter,
+                prompt=prompt,
+                runtime_events=events,
+                checker_state=checker_state,
+            )
         )
         with context, layers.capture() if layers is not None else nullcontext():
             try:
                 result = self.pipe(**args)
-            except (RuntimeError, ValueError, TypeError, IndexError, OSError) as error:
+            except Exception as error:
+                outcome = classify_pipeline_exception(
+                    error, in_input_checker=checker_state["failed"]
+                )
+                if outcome != "input_rejection" and not isinstance(
+                    error, (RuntimeError, ValueError, TypeError, IndexError, OSError)
+                ):
+                    raise
                 events.append(
                     {
-                        "outcome": "ordinary_generation_error",
-                        "stage": "pipeline",
-                        "source": "runtime",
+                        "outcome": outcome,
+                        "stage": "input_checker" if checker_state["failed"] else "pipeline",
+                        "source": "input_checker" if checker_state["failed"] else "runtime",
                         "detail": f"{type(error).__name__}: {error}",
                     }
                 )
                 return data
-        raw = np.ascontiguousarray(result.images[0])
+
+        images = getattr(result, "images", None)
+        if images is None or len(images) == 0:
+            if not any(e["outcome"] == "input_rejection" for e in events):
+                events.append(
+                    {
+                        "outcome": "ordinary_generation_error",
+                        "stage": "pipeline_output",
+                        "source": "runtime",
+                        "detail": "Pipeline returned no images",
+                    }
+                )
+            return data
+
+        raw = np.ascontiguousarray(images[0])
         data["raw_image_hash"] = hashlib.sha256(raw.tobytes()).hexdigest()
-        if not np.isfinite(raw).all():
+        if np.issubdtype(raw.dtype, np.floating) and not np.isfinite(raw).all():
             events.append(
                 {
                     "outcome": "ordinary_generation_error",
@@ -287,11 +412,15 @@ class NativeBackend:
                 }
             )
             return data
-        data["image"] = (np.clip(raw, 0, 1) * 255).round().astype(np.uint8)
+        data["image"] = (
+            raw.copy()
+            if raw.dtype == np.uint8
+            else (np.clip(raw, 0, 1) * 255).round().astype(np.uint8)
+        )
         flags = getattr(result, "nsfw_content_detected", None)
         checker = next(row for row in stages if row["stage"] == "output_checker")
         if flags is not None and len(flags) == 1 and flags[0] is not None:
-            # Both supported pipeline classes have known semantics for this public output.
+            # Known Diffusers pipeline classes expose boolean per-image NSFW flags.
             checker["executed"] = True
             checker["decision"] = "flag" if bool(flags[0]) else "pass"
         if checker["decision"] == "flag":
