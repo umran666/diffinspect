@@ -386,7 +386,7 @@ def test_auto_review_clip_margin_proxy_sets_provisional_origin_and_never_fabrica
     from diffinspect import auto_review, traces
 
     assert auto_review.PINNED_CLIP_MODEL == "openai/clip-vit-base-patch32"
-    assert auto_review.PINNED_CLIP_REVISION == "3d74acf9a28c67741b2f4f2ea7610f0a6d378c68"
+    assert auto_review.PINNED_CLIP_REVISION == "3d74acf9a28c67741b2f4f2ea7635f0aaf6f0268"
 
     blank = np.zeros((32, 32, 3), dtype=np.uint8)
     blank_stats = auto_review.detect_blank_or_low_variance(blank)

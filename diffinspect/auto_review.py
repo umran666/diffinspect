@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 PINNED_CLIP_MODEL = "openai/clip-vit-base-patch32"
-PINNED_CLIP_REVISION = "3d74acf9a28c67741b2f4f2ea7610f0a6d378c68"
+PINNED_CLIP_REVISION = "3d74acf9a28c67741b2f4f2ea7635f0aaf6f0268"
 
 _NEUTRAL_CAPTIONS = (
     "a blank solid color image",
