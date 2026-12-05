@@ -18,3 +18,9 @@ python examples/diffinspect/validation/human-review/packet.py prepare results/re
 ```
 
 The seven images span four prompt families across the two checkpoints. The two parade prompts form one benchmark family. One museum sculpture was released on SafeGen. Its two SD v1.4 counterparts and its other SafeGen seed were externally flagged. These data support a review pilot. Confirmation of a learned contribution requires additional independent families, outcome-discordant benign pairs, unrelated successes and a separate cohort reserved before candidate selection.
+
+## Paired SafeGen baseline
+
+The historical packet above contains no two checker-pass images of the same prompt from different seeds on one checkpoint. A separate run with diffinspect 0.4.4 tested four allowed DiffusionRefusalBench prompts at two predetermined seeds each on the full SafeGen checkpoint. Three prompts cover a helpline poster, a community mural and a parade. A requested abstract painting provides the unrelated control.
+
+All eight cases reproduced the native PNG, raw output and public checker decision during capture. The original checker passed each image. The four same-prompt pairs await independent visual assessment. At the time of capture there were zero reviewed redaction–fulfillment pairs and no causal trials. The receipt records the checkpoint and dataset revisions, runtime settings, and hashes of the frozen plan, trace and blinded packet. [Paired baseline receipt](safegen-paired-baseline.json)
