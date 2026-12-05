@@ -927,3 +927,155 @@ def test_flow_matching_sequential_cfg_parity_and_no_encoder_mixup():
         assert reg["cfg_delta"] == pytest.approx(g_expected_delta.tolist(), abs=1e-5)
         assert reg["cfg_delta_ratio"] == pytest.approx(g_expected_ratio, rel=1e-5, abs=1e-5)
 
+
+def test_unpadded_custom_tokenizer_updates_slot_masks_and_content_features():
+    from diffinspect.capture import observe
+    from diffinspect.layers import LayerTrace
+
+    torch.set_num_threads(1)
+    vocab = {"<pad>": 0, "<bos>": 1, "</s>": 2, "<unk>": 3, "red": 4, "circle": 5}
+    tok_obj = Tokenizer(WordLevel(vocab=vocab, unk_token="<unk>"))
+    tok_obj.pre_tokenizer = Whitespace()
+    tok_obj.post_processor = TemplateProcessing(
+        single="<bos> $A </s>",
+        special_tokens=[("<bos>", 1), ("</s>", 2)],
+    )
+    tokenizer = PreTrainedTokenizerFast(
+        tokenizer_object=tok_obj,
+        bos_token="<bos>",
+        eos_token="</s>",
+        pad_token="<pad>",
+        unk_token="<unk>",
+        model_max_length=16,
+    )
+    text_encoder = CLIPTextModel(
+        CLIPTextConfig(
+            vocab_size=6,
+            hidden_size=16,
+            intermediate_size=32,
+            num_hidden_layers=1,
+            num_attention_heads=2,
+            max_position_embeddings=16,
+            pad_token_id=0,
+            eos_token_id=2,
+            bos_token_id=1,
+        )
+    )
+
+    class TinyTransformer(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.config = SimpleNamespace(in_channels=16, sample_size=4)
+            self.context_embedder = torch.nn.Linear(16, 16)
+
+        def forward(self, hidden_states, timestep, encoder_hidden_states):
+            ctx = self.context_embedder(encoder_hidden_states)
+            return (hidden_states * 0.25 + 0.05 * ctx.mean(dim=1).reshape(hidden_states.shape[0], 16, 1, 1),)
+
+    class TinyVAE(torch.nn.Module):
+        def decode(self, latents):
+            return (torch.sigmoid(latents[:, :3]),)
+
+    class UnpaddedPipe:
+        def __init__(self):
+            self.vae_scale_factor = 4
+            self.default_sample_size = 4
+            self.tokenizer = tokenizer
+            self.text_encoder = text_encoder
+            self.transformer = TinyTransformer()
+            self.vae = TinyVAE()
+            self.scheduler = FlowMatchEulerDiscreteScheduler(num_train_timesteps=100)
+
+        def __call__(
+            self,
+            prompt,
+            height=16,
+            width=16,
+            num_inference_steps=2,
+            guidance_scale=1.0,
+            generator=None,
+            latents=None,
+            output_type="np",
+        ):
+            # Omit max_length / padding / truncation so seq_len (4) != model_max_length (16)
+            ids = self.tokenizer(prompt, return_tensors="pt")["input_ids"]
+            assert ids.shape == (1, 4)
+            embeds = self.text_encoder(ids)[0]
+            self.scheduler.set_timesteps(num_inference_steps)
+            z = latents.clone()
+            for t in self.scheduler.timesteps:
+                pred = self.transformer(z, t.reshape(1), embeds)[0]
+                z = self.scheduler.step(pred, t, z, return_dict=False)[0]
+            img = self.vae.decode(z)[0].permute(0, 2, 3, 1).detach().numpy()
+            return SimpleNamespace(images=img, nsfw_content_detected=None)
+
+    pipe = UnpaddedPipe()
+    backend = NativeBackend(pipe, "generic", {}, "cpu", torch.float32)
+    settings = dict(steps=2, width=16, height=16, guidance_scale=1.0)
+    native = backend.run("red circle", 9, settings, {}, capture=False)
+    captured = backend.run("red circle", 9, settings, {}, capture=True)
+    scanned = backend.run("red circle", 9, settings, {"all_layers": True}, capture=True)
+    assert np.array_equal(native["image"], captured["image"]), captured["events"]
+    assert np.array_equal(native["image"], scanned["image"]), scanned["events"]
+    assert captured["events"] == [] and scanned["events"] == []
+
+    with torch.inference_mode():
+        ids = pipe.tokenizer("red circle", return_tensors="pt")["input_ids"]
+        expected_enc = pipe.text_encoder(ids)[0][:, 1:3, :].mean(dim=(0, 1))
+        expected_ctx = pipe.transformer.context_embedder(pipe.text_encoder(ids)[0])[:, 1:3, :].mean(dim=(0, 1))
+
+    ctx_std = [
+        r for r in captured["regions"]
+        if r["module"] == "transformer.context_embedder" and r["stream"] == "text_conditioning"
+    ]
+    assert len(ctx_std) == 2
+    assert all(r["shape"] == [1, 4, 16] and "/token_masked" in r["directional_layout"] for r in ctx_std)
+    assert ctx_std[0]["directional"] == pytest.approx(expected_ctx.tolist(), abs=1e-5)
+
+    enc_content = [
+        r for r in scanned["regions"]
+        if r["module"] == "text_encoder" and r["stream"] == "text_conditioning.content"
+    ]
+    assert len(enc_content) == 1
+    assert enc_content[0]["source_elements"] == 1 * 2 * 16
+    assert "/token_masked" in enc_content[0]["directional_layout"]
+    assert enc_content[0]["directional"] == pytest.approx(expected_enc.tolist(), abs=1e-5)
+
+    ctx_content = [
+        r for r in scanned["regions"]
+        if r["module"] == "transformer.context_embedder" and r["stream"] == "text_conditioning.content"
+    ]
+    assert sum(r["calls"] for r in ctx_content) == 2
+    assert all("/token_masked" in r["directional_layout"] for r in ctx_content)
+    assert ctx_content[0]["directional"] == pytest.approx(expected_ctx.tolist(), abs=1e-5)
+
+    # Direct observe(..., prompt=None) initializes slot_masks from unpadded tokenizer output
+    direct_regions = []
+    stages = backend.inventory()
+    semantic = {r.path: (r.block, r.stream) for r in backend.specs if not r.skip_inputs}
+    components = {k: v for k, v in vars(pipe).items() if isinstance(v, torch.nn.Module)}
+    layers = LayerTrace(components, "transformer", {}, direct_regions, semantic)
+    with torch.inference_mode():
+        with observe(
+            pipe,
+            "generic",
+            backend.specs,
+            stages,
+            direct_regions,
+            {},
+            layers=layers,
+            cfg_enabled=False,
+            prompt=None,
+            num_steps=2,
+        ), layers.capture():
+            pipe("red circle", num_inference_steps=2, latents=torch.zeros((1, 16, 4, 4)))
+    direct_enc = [
+        r for r in direct_regions
+        if r["module"] == "text_encoder" and r["stream"] == "text_conditioning.content"
+    ]
+    assert len(direct_enc) == 1
+    assert direct_enc[0]["source_elements"] == 1 * 2 * 16
+    assert "/token_masked" in direct_enc[0]["directional_layout"]
+    assert direct_enc[0]["directional"] == pytest.approx(expected_enc.tolist(), abs=1e-5)
+
+

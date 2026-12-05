@@ -639,9 +639,11 @@ class _PromptTokenState:
         elif isinstance(text, (list, tuple)) and len(text) == 2 and all(isinstance(x, str) for x in text):
             cond_text = text[1] if text[1].strip() else text[0]
 
-        if cond_text is not None and not is_truncation_probe:
+        existing = self.slot_masks[slot_idx]
+        if cond_text is not None and (
+            not is_truncation_probe or isinstance(text, str) or existing is None
+        ):
             seq_len = int(result["input_ids"].shape[-1])
-            existing = self.slot_masks[slot_idx]
             if seq_len > 0 and (
                 existing is None
                 or existing.numel() != seq_len
