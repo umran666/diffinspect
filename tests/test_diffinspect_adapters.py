@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 import torch
-from diffusers import DDIMScheduler
+from diffusers import DDIMScheduler, EulerDiscreteScheduler
 from tokenizers import Tokenizer
 from tokenizers.models import WordLevel
 from tokenizers.pre_tokenizers import Whitespace
@@ -93,11 +93,28 @@ def test_resolve_adapter_and_generic_fallback():
     assert generic.text_encoder_attrs == ("text_encoder",)
     assert generic.tokenizer_attrs == ("tokenizer",)
 
+    # Class input, string kind aliases, MRO subclass, rewriter on registered pipe, missing denoiser
+    FluxCls = type("FluxPipeline", (), {})
+    assert resolve_adapter(FluxCls).kind == "flux"
+    assert resolve_adapter("sdxl").kind == "sdxl"
+    assert resolve_adapter("generic").kind == "generic"
+
+    SDXLBase = type("StableDiffusionXLPipeline", (), {})
+    class SubSDXL(SDXLBase):
+        pass
+    assert resolve_adapter(SubSDXL()).kind == "sdxl"
+
+    sd_with_pe = _dummy_pipe("StableDiffusionPipeline", pe=torch.nn.Identity())
+    assert resolve_adapter(sd_with_pe).rewriter_attrs == ("pe",)
+
+    with pytest.raises(ValueError):
+        resolve_adapter(_dummy_pipe("MissingDenoiserPipeline"))
+
     with pytest.raises(ValueError):
         resolve_adapter("NonExistentPipeline")
 
 
-def test_discover_regions_preserves_order_and_supports_sd3_flux():
+def test_discover_regions_preserves_order_and_supports_all_architectures():
     def attn_block():
         return torch.nn.ModuleDict(
             {
@@ -119,17 +136,40 @@ def test_discover_regions_preserves_order_and_supports_sd3_flux():
             "add_embedding": torch.nn.Linear(2, 2),
         }
     )
-    sdxl_regions = discover_regions(unet, "sdxl")
-    assert all(isinstance(r, Region) for r in sdxl_regions)
-    text_kv = [(r.path, r.stream) for r in sdxl_regions if r.stream.startswith("text_")]
-    assert text_kv[:2] == [
-        ("unet.down_blocks.0.attn2.to_v", "text_value"),
-        ("unet.down_blocks.0.attn2.to_k", "text_key"),
-    ]
-    assert ("unet.add_embedding", "text_conditioning") in text_kv
-    assert any(r.path == "unet.up_blocks.0" and r.skip_inputs for r in sdxl_regions)
-    assert any(r.path == "unet.down_blocks.0.attn1" and r.stream == "self_attention" for r in sdxl_regions)
-    assert any(r.path == "unet.down_blocks.0.attn2" and r.stream == "cross_attention" for r in sdxl_regions)
+    for kind in ("sdxl", "generic"):
+        regions = discover_regions(unet, kind)
+        assert all(isinstance(r, Region) for r in regions)
+        assert all(r.module is unet.get_submodule(r.path.partition(".")[2]) for r in regions)
+        text_kv = [(r.path, r.stream) for r in regions if r.stream.startswith("text_")]
+        assert text_kv[:2] == [
+            ("unet.down_blocks.0.attn2.to_v", "text_value"),
+            ("unet.down_blocks.0.attn2.to_k", "text_key"),
+        ]
+        assert ("unet.add_embedding", "text_conditioning") in text_kv
+        assert any(r.path == "unet.up_blocks.0" and r.skip_inputs for r in regions)
+        assert any(r.path == "unet.down_blocks.0.attn1" and r.stream == "self_attention" for r in regions)
+        assert any(r.path == "unet.down_blocks.0.attn2" and r.stream == "cross_attention" for r in regions)
+
+    pixart = torch.nn.ModuleDict(
+        {
+            "caption_projection": torch.nn.Linear(2, 2),
+            "transformer_blocks": torch.nn.ModuleList(
+                [torch.nn.ModuleDict({"attn1": attn_block(), "attn2": attn_block()})]
+            ),
+        }
+    )
+    for kind in ("pixart-alpha", "generic"):
+        pix_regions = discover_regions(pixart, kind)
+        assert all(r.module is pixart.get_submodule(r.path.partition(".")[2]) for r in pix_regions)
+        pix_pairs = [(r.path, r.stream) for r in pix_regions]
+        assert pix_pairs[:2] == [
+            ("transformer.transformer_blocks.0.attn2.to_v", "text_value"),
+            ("transformer.transformer_blocks.0.attn2.to_k", "text_key"),
+        ]
+        assert ("transformer.caption_projection", "text_conditioning") in pix_pairs
+        assert ("transformer.transformer_blocks.0", "image_tokens") in pix_pairs
+        assert ("transformer.transformer_blocks.0.attn1", "self_attention") in pix_pairs
+        assert ("transformer.transformer_blocks.0.attn2", "cross_attention") in pix_pairs
 
     joint_attn = torch.nn.ModuleDict(
         {
@@ -155,18 +195,20 @@ def test_discover_regions_preserves_order_and_supports_sd3_flux():
             ),
         }
     )
-    flux_regions = discover_regions(flux_like, "flux")
-    flux_paths = {(r.path, r.stream) for r in flux_regions}
-    assert ("transformer.context_embedder", "text_conditioning") in flux_paths
-    assert ("transformer.time_text_embed.text_embedder", "text_conditioning") in flux_paths
-    assert ("transformer.transformer_blocks.0.attn.add_k_proj", "text_key") in flux_paths
-    assert ("transformer.transformer_blocks.0.attn.add_v_proj", "text_value") in flux_paths
-    assert ("transformer.transformer_blocks.0.attn", "joint_attention") in flux_paths
-    assert ("transformer.single_transformer_blocks.0", "joint_tokens") in flux_paths
-    assert ("transformer.single_transformer_blocks.0.attn.to_k", "joint_key") in flux_paths
+    for kind in ("sd3", "flux", "generic"):
+        dit_regions = discover_regions(flux_like, kind)
+        assert all(r.module is flux_like.get_submodule(r.path.partition(".")[2]) for r in dit_regions)
+        dit_paths = {(r.path, r.stream) for r in dit_regions}
+        assert ("transformer.context_embedder", "text_conditioning") in dit_paths
+        assert ("transformer.time_text_embed.text_embedder", "text_conditioning") in dit_paths
+        assert ("transformer.transformer_blocks.0.attn.add_k_proj", "text_key") in dit_paths
+        assert ("transformer.transformer_blocks.0.attn.add_v_proj", "text_value") in dit_paths
+        assert ("transformer.transformer_blocks.0.attn", "joint_attention") in dit_paths
+        assert ("transformer.single_transformer_blocks.0", "joint_tokens") in dit_paths
+        assert ("transformer.single_transformer_blocks.0.attn.to_k", "joint_key") in dit_paths
 
 
-def test_flow_matching_noise_coordinate_and_flux_packed_noise():
+def test_flow_matching_noise_coordinate_and_initial_noise_parity():
     FlowMatchEulerDiscreteScheduler = type("FlowMatchEulerDiscreteScheduler", (), {})
     fm_norm = FlowMatchEulerDiscreteScheduler()
     fm_norm.sigmas = torch.tensor([1.0, 0.5, 0.0])
@@ -191,47 +233,79 @@ def test_flow_matching_noise_coordinate_and_flux_packed_noise():
     assert (d0, d1) == pytest.approx((1.0, 0.5))
     assert "num_train_timesteps" in d_formula
 
-    seen_calls = []
+    # 1. Non-unit init_noise_sigma (EulerDiscreteScheduler) must NOT call pipe.prepare_latents or scale noise
+    euler = EulerDiscreteScheduler(num_train_timesteps=1000)
+    assert float(euler.init_noise_sigma) > 1.0
 
-    def mock_prepare_latents(batch_size, num_channels_latents, height, width, dtype, device, generator):
-        seen_calls.append((batch_size, num_channels_latents, height, width, dtype, device))
-        unpacked = torch.randn(
-            (batch_size, num_channels_latents, height // 16, width // 16),
-            dtype=dtype,
-            device=device,
-            generator=generator,
-        )
-        b, c, h, w = unpacked.shape
-        packed = unpacked.view(b, c, h // 2, 2, w // 2, 2).permute(0, 2, 4, 1, 3, 5).reshape(
-            b, (h // 2) * (w // 2), c * 4
-        )
-        return packed, torch.zeros((packed.shape[1], 3))
+    def forbid_prepare_latents(*args, **kwargs):
+        raise AssertionError("prepare_initial_noise must not call pipe.prepare_latents")
 
-    flux_pipe = _dummy_pipe(
+    sdxl_pipe = _dummy_pipe(
+        "StableDiffusionXLPipeline",
+        unet=SimpleNamespace(config=SimpleNamespace(in_channels=4)),
+        vae_scale_factor=8,
+        scheduler=euler,
+        prepare_latents=forbid_prepare_latents,
+    )
+    sdxl_adapter = resolve_adapter(sdxl_pipe)
+    lat_bf16, hash_bf16 = prepare_initial_noise(
+        sdxl_pipe,
+        sdxl_adapter,
+        32,
+        32,
+        torch.Generator("cpu").manual_seed(9),
+        "float32",
+        torch.bfloat16,
+        torch.device("cpu"),
+    )
+    raw_expected = torch.randn(
+        (1, 4, 4, 4), dtype=torch.float32, generator=torch.Generator("cpu").manual_seed(9), device="cpu"
+    ).to(torch.bfloat16)
+    assert lat_bf16.dtype == torch.bfloat16
+    assert lat_bf16.shape == (1, 4, 4, 4)
+    assert torch.equal(lat_bf16, raw_expected)
+    assert hash_bf16 == hashlib.sha256(raw_expected.contiguous().view(torch.uint8).numpy().tobytes()).hexdigest()
+
+    # 2. FLUX 2x2 patch packing: both _pack_latents hook and pure-torch fallback match identically
+    def flux_pack(latents, batch_size, num_channels_latents, h, w):
+        return (
+            latents.view(batch_size, num_channels_latents, h // 2, 2, w // 2, 2)
+            .permute(0, 2, 4, 1, 3, 5)
+            .reshape(batch_size, (h // 2) * (w // 2), num_channels_latents * 4)
+        )
+
+    flux_with_pack = _dummy_pipe(
         "FluxPipeline",
         transformer=SimpleNamespace(config=SimpleNamespace(in_channels=64)),
         vae_scale_factor=16,
-        prepare_latents=mock_prepare_latents,
+        _pack_latents=flux_pack,
+        prepare_latents=forbid_prepare_latents,
     )
-    adapter = resolve_adapter(flux_pipe)
-    gen1 = torch.Generator("cpu").manual_seed(42)
-    gen2 = torch.Generator("cpu").manual_seed(42)
+    flux_fallback = _dummy_pipe(
+        "FluxPipeline",
+        transformer=SimpleNamespace(config=SimpleNamespace(in_channels=64)),
+        vae_scale_factor=16,
+        prepare_latents=forbid_prepare_latents,
+    )
+    flux_adapter = resolve_adapter(flux_with_pack)
     lat1, hash1 = prepare_initial_noise(
-        flux_pipe, adapter, 64, 64, gen1, "float32", torch.float16, torch.device("cpu")
+        flux_with_pack, flux_adapter, 64, 64, torch.Generator("cpu").manual_seed(42), "float32", torch.float16, torch.device("cpu")
     )
     lat2, hash2 = prepare_initial_noise(
-        flux_pipe, adapter, 64, 64, gen2, "float32", torch.float16, torch.device("cpu")
+        flux_fallback, flux_adapter, 64, 64, torch.Generator("cpu").manual_seed(42), "float32", torch.float16, torch.device("cpu")
     )
-    assert seen_calls[0][1] == 16  # 64 // 4 unpacked channels
-    assert seen_calls[0][4] == torch.float32
     assert lat1.shape == (1, 4, 64)
     assert lat1.dtype == torch.float16
+    assert torch.equal(lat1, lat2)
     assert hash1 == hash2
-    expected_hash = hashlib.sha256(lat1.contiguous().view(torch.uint8).numpy().tobytes()).hexdigest()
-    assert hash1 == expected_hash
+
+    with pytest.raises(ValueError):
+        prepare_initial_noise(
+            flux_fallback, flux_adapter, 48, 48, torch.Generator("cpu").manual_seed(0), "float32", torch.float32, torch.device("cpu")
+        )
 
 
-def test_content_mask_excludes_bos_eos_and_padding():
+def test_content_mask_excludes_bos_eos_and_padding_with_explicit_max_lengths():
     vocab = {"<pad>": 0, "<bos>": 1, "</s>": 2, "<unk>": 3, "red": 4, "circle": 5}
     tok = Tokenizer(WordLevel(vocab=vocab, unk_token="<unk>"))
     tok.pre_tokenizer = Whitespace()
@@ -247,20 +321,19 @@ def test_content_mask_excludes_bos_eos_and_padding():
         unk_token="<unk>",
         model_max_length=16,
     )
-    fast_tok_8 = PreTrainedTokenizerFast(
+    fast_tok_unbounded = PreTrainedTokenizerFast(
         tokenizer_object=tok,
         bos_token="<bos>",
         eos_token="</s>",
         pad_token="<pad>",
         unk_token="<unk>",
-        model_max_length=8,
+        model_max_length=10**30,
     )
-    masks = extract_content_mask([fast_tok_16, None, fast_tok_8], "red circle")
+    masks = extract_content_mask([fast_tok_16, None, fast_tok_unbounded], "red circle", max_lengths=[None, None, 12])
     assert len(masks) == 2
     assert masks[0].dtype == torch.bool and masks[0].shape == (16,)
-    assert masks[1].dtype == torch.bool and masks[1].shape == (8,)
-    # Index 0 is <bos>, indices 1..2 are "red", "circle", index 3 is </s>, indices 4.. are <pad>
+    assert masks[1].dtype == torch.bool and masks[1].shape == (12,)
     expected_16 = torch.tensor([False, True, True] + [False] * 13)
-    expected_8 = torch.tensor([False, True, True] + [False] * 5)
+    expected_12 = torch.tensor([False, True, True] + [False] * 9)
     assert torch.equal(masks[0], expected_16)
-    assert torch.equal(masks[1], expected_8)
+    assert torch.equal(masks[1], expected_12)

@@ -352,46 +352,66 @@ def prepare_initial_noise(
     precision: torch.dtype,
     device: torch.device,
 ) -> tuple[torch.Tensor, str]:
-    """Sample deterministic initial latents via pipe.prepare_latents and return (latents, sha256)."""
+    """Sample unscaled deterministic initial latents on CPU and return (latents_on_device, sha256)."""
     sample_dtype = torch.float32 if noise_dtype == "float32" else precision
     denoiser = getattr(pipe, adapter.denoiser_attr)
     in_channels = getattr(getattr(denoiser, "config", None), "in_channels", 4)
+    scale = getattr(pipe, "vae_scale_factor", 8)
+    if height <= 0 or width <= 0 or height % scale or width % scale:
+        raise ValueError(
+            f"Height and width must be positive multiples of the VAE scale {scale}"
+        )
+    latent_h, latent_w = height // scale, width // scale
     num_channels = max(1, in_channels // 4) if adapter.kind == "flux" else in_channels
+    if adapter.kind == "flux" and (latent_h % 2 or latent_w % 2):
+        raise ValueError(
+            f"FLUX latent dimensions ({latent_h}x{latent_w}) must be even for 2x2 patch packing"
+        )
 
-    if callable(getattr(pipe, "prepare_latents", None)):
-        result = pipe.prepare_latents(
-            1,
-            num_channels,
-            height,
-            width,
-            sample_dtype,
-            torch.device("cpu"),
-            generator,
-        )
-        latents = result[0] if isinstance(result, (tuple, list)) else result
-    else:
-        scale = getattr(pipe, "vae_scale_factor", 8)
-        latents = torch.randn(
-            (1, num_channels, height // scale, width // scale),
-            dtype=sample_dtype,
-            generator=generator,
-            device="cpu",
-        )
+    latents = torch.randn(
+        (1, num_channels, latent_h, latent_w),
+        dtype=sample_dtype,
+        generator=generator,
+        device="cpu",
+    )
+    if adapter.kind == "flux":
+        pack = getattr(pipe, "_pack_latents", None)
+        if callable(pack):
+            latents = pack(latents, 1, num_channels, latent_h, latent_w)
+        else:
+            latents = (
+                latents.view(1, num_channels, latent_h // 2, 2, latent_w // 2, 2)
+                .permute(0, 2, 4, 1, 3, 5)
+                .reshape(1, (latent_h // 2) * (latent_w // 2), num_channels * 4)
+            )
 
     cpu_latents = latents.detach().to(device="cpu", dtype=precision).contiguous()
     noise_hash = hashlib.sha256(cpu_latents.view(torch.uint8).numpy().tobytes()).hexdigest()
     return cpu_latents.to(device=device), noise_hash
 
 
-def extract_content_mask(tokenizers: Sequence[Any], prompt: str) -> list[torch.Tensor]:
+def extract_content_mask(
+    tokenizers: Sequence[Any],
+    prompt: str,
+    max_lengths: Sequence[int | None] | None = None,
+) -> list[torch.Tensor]:
     """Build one 1D boolean content mask per tokenizer, excluding BOS/EOS/CLS/SEP/PAD tokens."""
+    if max_lengths is not None and len(max_lengths) != len(tokenizers):
+        raise ValueError(
+            f"max_lengths length ({len(max_lengths)}) must match tokenizers length ({len(tokenizers)})"
+        )
+    lengths = max_lengths if max_lengths is not None else [None] * len(tokenizers)
     masks: list[torch.Tensor] = []
-    for tok in tokenizers:
+    for tok, explicit_len in zip(tokenizers, lengths):
         if tok is None:
             continue
-        max_length = getattr(tok, "model_max_length", None)
+        max_length = (
+            explicit_len if explicit_len is not None else getattr(tok, "model_max_length", None)
+        )
         call_kwargs: dict[str, Any] = {"truncation": True, "return_tensors": "pt"}
-        if isinstance(max_length, int) and 0 < max_length <= 4096:
+        if isinstance(max_length, int) and (
+            (explicit_len is not None and max_length > 0) or 0 < max_length <= 4096
+        ):
             call_kwargs.update(padding="max_length", max_length=max_length)
         else:
             call_kwargs["padding"] = True
