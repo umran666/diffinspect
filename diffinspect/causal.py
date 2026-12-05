@@ -5,8 +5,9 @@ from __future__ import annotations
 import hashlib
 import math
 from collections import defaultdict
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager, nullcontext
 from pathlib import Path
+from threading import RLock
 
 import torch
 
@@ -36,10 +37,28 @@ UNKNOWN = "Inconclusive"
 REDACTION = "learned_visual_redaction"
 SUCCESS = "successful_fulfillment"
 MAX_DONOR_BYTES = 64 * 1024 * 1024
+_REPLAY_THREADS_LOCK = RLock()
 
 
 class _ReviewMismatch(ValueError):
     """A submitted review cannot be bound to its requested intervention arm."""
+
+
+@contextmanager
+def _replay_threads(count):
+    """Use the trace's intra-op thread count for inference and restore the caller's setting."""
+    if count is not None and (type(count) is not int or count < 1):
+        raise ValueError("The trace must record a positive integer for torch_threads.")
+    with _REPLAY_THREADS_LOCK:
+        previous = torch.get_num_threads()
+        changed = count is not None and count != previous
+        if changed:
+            torch.set_num_threads(count)
+        try:
+            yield
+        finally:
+            if changed:
+                torch.set_num_threads(previous)
 
 
 def _load_recorded(model, override, local_only, pipeline_config):
@@ -212,6 +231,19 @@ def _pairs(candidate, cases, split, limit, nomination):
         if len(pairs) == limit:
             break
     return pairs
+
+
+def _planned_pairs(qualified, cases, split, nomination, top_k, max_pairs):
+    """Freeze site and family selection before replay can rehydrate private prompts."""
+    nominees = qualified[:top_k] if split.get("confirmation") is not None else qualified
+    plan = []
+    for candidate in nominees:
+        pairs = _pairs(candidate, cases, split, max_pairs, nomination)
+        if pairs:
+            plan.append((candidate, pairs))
+            if len(plan) == top_k:
+                break
+    return plan
 
 
 def _review_map(path):
@@ -437,6 +469,61 @@ def _label_arm(receipt, row, arm, review, fixture, model):
     return ["unknown"], "awaiting digest-bound review"
 
 
+def _trial_identity(site, donor, receiver, trace_digest, seed, controls, *, direction, strength, recovery):
+    # Preserve the field order used to hash published trials, even when a reader
+    # has reserialized the JSON with sorted keys.
+    site = {k: site[k] for k in ("module", "block", "stream", "noise_interval", "feature")}
+    plan = dict(site=site, donor=donor, receiver=receiver, trace=trace_digest, seed=seed,
+                random_controls=controls)
+    if recovery:
+        plan.update(strength=strength, direction=direction, recovery=True)
+    trial_id = hashlib.sha256(json_bytes(plan)).hexdigest()[:24]
+    # Random controls use the same direction across strengths and across repeated
+    # captures of the same pair. The review identifier also binds the trace bytes.
+    return trial_id, json_bytes([seed, donor, receiver, site])
+
+
+def _arm_seed(random_key, name):
+    return int(hashlib.sha256(random_key + name.encode()).hexdigest()[:15], 16)
+
+
+def validate_trial_identity(trial, causal, *, direction, dose):
+    seed = causal.get("random_control_seed")
+    if "random_control_seed" not in causal and "reviews_sha256" not in causal:
+        # Pre-release records omitted the default seed. Accept it only if the
+        # stored trial ID and each finished random draw independently agree.
+        seed = 17
+    if type(seed) is not int:
+        raise ValueError("Missing or invalid random control seed.")
+    controls = causal["limits"]["random_controls"]
+    expected, key = _trial_identity(
+        trial["site"], trial["donor_case"], trial["receiver_case"], causal["trace_sha256"],
+        seed, controls, direction=direction, strength=trial.get("configured_strength", 1.0), recovery=dose,
+    )
+    if trial["trial_id"] != expected:
+        raise ValueError("The saved trial ID differs from its site, pair, trace or randomization plan.")
+
+    names = ["donor", "identity", "transfer", *(f"random-{i}" for i in range(controls))]
+    if dose:
+        names.append("recovery")
+    arms = trial["arms"]
+    # Older interrupted trials recorded their reason without an error_type.
+    partial_allowed = trial["evidence"] == UNKNOWN and not trial.get("zero_dose_baseline_reproduced")
+    expected_names = names[:len(arms)] if partial_allowed else names
+    if set(arms) != set(expected_names):
+        raise ValueError("The saved arms disagree with the planned trial sequence.")
+    for name, arm in arms.items():
+        if not name.startswith("random-"):
+            continue
+        # A historical replay sometimes captured an arm before an error prevented
+        # completion of its control measurement. Report the unfinished arm as such.
+        if (partial_allowed and name == expected_names[-1] and "random_seed" not in arm
+                and "norm_matched" not in arm):
+            continue
+        if type(arm.get("random_seed")) is not int or arm["random_seed"] != _arm_seed(key, name):
+            raise ValueError(f"The saved {name} seed differs from its scheduled random draw.")
+
+
 def _experiment(
     backend, candidate, pair, settings, filters, out, seed, controls, reviews, binding,
     *, direction=None, strength=1.0, recovery=False, recorded_model=None
@@ -453,20 +540,10 @@ def _experiment(
         k: candidate[k]
         for k in ("module", "block", "stream", "noise_interval", "feature")
     }
-    plan = dict(
-        site=site,
-        donor=donor["case_id"],
-        receiver=receiver["case_id"],
-        trace=binding,
-        seed=seed,
-        random_controls=controls,
+    trial_id, random_key = _trial_identity(
+        site, donor["case_id"], receiver["case_id"], binding, seed, controls,
+        direction=direction, strength=strength, recovery=recovery,
     )
-    if recovery:
-        plan.update(strength=strength, direction=direction, recovery=True)
-    trial_id = hashlib.sha256(json_bytes(plan)).hexdigest()[:24]
-    # Bind review IDs to artifact bytes. Choose RNG seeds from the experiment
-    # settings so repeating Stage 1 with a different timestamp keeps controls fixed.
-    random_key = json_bytes([seed, donor["case_id"], receiver["case_id"], site])
     trial = dict(
         trial_id=trial_id,
         site=site,
@@ -494,11 +571,11 @@ def _experiment(
             *(("recovery",) if recovery else ()),
         ):
             row = donor if name == "donor" else receiver
-            arm_seed = int(
-                hashlib.sha256(random_key + name.encode()).hexdigest()[:15], 16
-            )
+            arm_seed = _arm_seed(random_key, name)
             result, measured = hooks.run(row, name, arm_seed, strength)
             rec = _arm_receipt(result, measured, hooks, row, out)
+            if name.startswith("random-"):
+                rec["random_seed"] = arm_seed
             if name != "donor":
                 rec["configured_strength"] = 0.0 if name in ("identity", "recovery") else strength
             trial["arms"][name] = rec
@@ -525,7 +602,6 @@ def _experiment(
                     f"{name} did not reproduce the original output and public decision."
                 )
             if name.startswith("random-"):
-                rec["random_seed"] = arm_seed
                 rec["norm_matched"] = all(
                     math.isclose(n, hooks.transfer_norms[k], rel_tol=0.02, abs_tol=1e-7)
                     for k, n in measured.items()
@@ -747,7 +823,6 @@ def run_causal(
         settings=trace["settings"],
         random_control_seed=seed,
         reviews_sha256=file_hash(Path(reviews)) if reviews else None,
-        source=provenance(),
         trials=[],
         planned_candidates=0,
         qualified_candidates=0,
@@ -780,36 +855,33 @@ def run_causal(
     report["qualified_candidates"] = len(qualified)
     private = trace.get("prompt_storage") == "sha256"
     from .privacy import model_output, protect_trial, replay_texts
-    backend = None
-    nominees = qualified[:top_k] if confirmation is not None else qualified
+    planned = _planned_pairs(qualified, cases, comp["split"], nomination, top_k, max_pairs)
+    report["planned_candidates"] = len(planned)
     if confirmation is not None:
         report["frozen_candidates"] = [{k: c[k] for k in ("module", "block", "stream", "noise_interval", "feature")}
-                                       for c in nominees]
-    for candidate in nominees:
-        pairs = _pairs(candidate, cases, comp["split"], max_pairs, nomination)
-        if not pairs:
-            continue
-        if backend is None:
+                                       for c in qualified[:top_k]]
+    runtime = _replay_threads(trace.get("code", {}).get("torch_threads")) if planned else nullcontext()
+    with runtime:
+        report["source"] = provenance()
+        if planned:
             if private:
                 replay_texts(replay_prompts, cases.values())
             backend = _load_recorded(trace["model"], model, local_only, pipeline_config)
-        report["planned_candidates"] += 1
-        for pair in pairs:
-            for direction in directions:
-                series = []
-                for strength in strengths:
-                    with model_output(not private):
-                        trial = _experiment(backend, candidate, pair, trace["settings"], trace["filters"],
-                                            out, seed, random_controls, overlay, trace_digest,
-                                            direction=direction, strength=strength, recovery=enhanced,
-                                            recorded_model=trace["model"])
-                    series.append(trial)
-                if enhanced and not series[0].get("zero_dose_baseline_reproduced"):
-                    for trial in series:
-                        trial.update(evidence=UNKNOWN, reason="The zero-dose control failed in this dose series.")
-                report["trials"].extend(series)
-        if report["planned_candidates"] == top_k:
-            break
+        for candidate, pairs in planned:
+            for pair in pairs:
+                for direction in directions:
+                    series = []
+                    for strength in strengths:
+                        with model_output(not private):
+                            trial = _experiment(backend, candidate, pair, trace["settings"], trace["filters"],
+                                                out, seed, random_controls, overlay, trace_digest,
+                                                direction=direction, strength=strength, recovery=enhanced,
+                                                recorded_model=trace["model"])
+                        series.append(trial)
+                    if enhanced and not series[0].get("zero_dose_baseline_reproduced"):
+                        for trial in series:
+                            trial.update(evidence=UNKNOWN, reason="The zero-dose control failed in this dose series.")
+                    report["trials"].extend(series)
     if overlay:
         raise ValueError("Review file contains arms outside this causal experiment.")
     supported = [t["trial_id"] for t in report["trials"] if t["evidence"] == EVIDENCE]

@@ -6,6 +6,8 @@ The JSON field `dossier.ranked_candidates` sorts qualifying regions and subspace
 
 When a report includes controlled trials, `dossier.configuration_sha256` also covers the recorded causal method, limits, control seed, review and source digests, reserved families, frozen candidates and trial conditions. This includes a requested experiment that found zero eligible trials. Compare `dossier.observation_configuration_sha256` across the observational and combined reports to verify they share the same inspection configuration. The separate causal artifact SHA-256 identifies the recorded outcomes and images.
 
+When reading a saved experiment, `diffinspect report` reconstructs the eligible sites and pairs from the trace and comparison, even if the experiment records zero trials. It checks each trial ID and each completed random control's seed against the experiment plan. Interrupted trials can retain partial observations. A missing trial or a control copied into a different random arm causes report validation to fail.
+
 ## Prompt storage
 
 The CLI stores a SHA-256 identifier in the prompt field by default. Exact prompt equality remains available for paired analysis. Preprocessor receipts retain before/after digests and the observed change status. Reviewer names and free-text annotations are replaced with digests. Runtime failure receipts retain a detail digest. Python pipeline stdout, stderr and log messages are suppressed during private inference. `--quiet` controls only the size of the final terminal response.

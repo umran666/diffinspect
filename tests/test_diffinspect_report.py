@@ -1,5 +1,6 @@
 import json
 from pathlib import Path
+from zipfile import ZipFile
 
 import numpy as np
 import pytest
@@ -278,6 +279,50 @@ def test_no_candidate_and_legacy_scalar_report(tmp_path):
     header = (out / "report.md").read_text(encoding="utf8").split("## Outcomes")[0]
     assert "0 trials ran" in header
     assert joined["causal"]["reason"] in header
+
+
+def archived_single_strength_report(root, name):
+    archive = Path(__file__).resolve().parents[1] / "examples/diffinspect/validation/two-stage" / name
+    with ZipFile(archive) as bundle:
+        bundle.extractall(root)
+    causal = root / "intervention" / "causal.json"
+    report = ["report", "--trace", str(root / "trace.json"), "--comparison", str(root / "comparison.json"),
+              "--causal", str(causal), "--out", str(root / "checked")]
+    return causal, report
+
+
+@pytest.mark.parametrize("change", ["all_trials", "all_trials_and_counts", "planned_candidates", "qualified_candidates"])
+def test_single_strength_report_detects_omitted_trials_and_false_candidate_counts(tmp_path, change):
+    causal, report = archived_single_strength_report(tmp_path, "shapes.zip")
+    saved = json.loads(causal.read_bytes())
+    assert "fixture_dose_design" not in saved["method"]
+    assert saved["tested_trials"] == 6 and saved["qualified_candidates"] == saved["planned_candidates"] == 2
+    assert main(report) == 0
+    outputs = [tmp_path / "checked" / name for name in ("report.json", "report.md")]
+    original = [path.read_bytes() for path in outputs]
+
+    if change in ("all_trials", "all_trials_and_counts"):
+        saved.update(trials=[], tested_trials=0, supported_trial_ids=[], evidence="Inconclusive")
+        if change == "all_trials_and_counts":
+            saved.update(qualified_candidates=0, planned_candidates=0)
+    else:
+        saved[change] += 1
+    atomic_write(causal, json_bytes(saved))
+    assert main(report) == 2
+    assert [path.read_bytes() for path in outputs] == original
+
+
+def test_historical_single_strength_report_with_no_eligible_pairs(tmp_path):
+    causal, report = archived_single_strength_report(tmp_path, "unet.zip")
+    saved = json.loads(causal.read_bytes())
+    assert saved["tested_trials"] == saved["qualified_candidates"] == saved["planned_candidates"] == 0
+    assert main(report) == 0
+    for field in ("qualified_candidates", "planned_candidates"):
+        del saved[field]
+    atomic_write(causal, json_bytes(saved))
+    assert main(report) == 0
+    result = json.loads((tmp_path / "checked" / "report.json").read_bytes())
+    assert result["causal"]["evidence"] == "Inconclusive" and result["causal"]["trials"] == []
 
 
 @pytest.mark.parametrize("backend", ["pixart-alpha", "sd3", "flux", "unknown-backend"])

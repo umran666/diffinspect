@@ -1,12 +1,17 @@
 """Check that replay reads coordinates and branches from the installed adapter."""
 
+from pathlib import Path
 from types import SimpleNamespace
+from zipfile import ZipFile
 
 import pytest
 import torch
 
 from diffinspect.adapters import causal_nomination
 from diffinspect.causal import _TrialHooks
+from diffinspect.cli import main
+from diffinspect.fixtures import FixtureBackend
+from diffinspect.records import file_hash, json_bytes, read_json
 
 
 def test_unet_replay_uses_adapter_scheduler_and_verified_conditioned_batch():
@@ -55,3 +60,49 @@ def test_fixture_replay_reads_its_recorded_call_coordinates_and_full_output():
 def test_unsupported_replay_contract_fails_before_any_hooks(model, path):
     with pytest.raises(ValueError, match="cannot replay the recorded site"):
         _TrialHooks(SimpleNamespace(metadata=model), {"module": path}, {}, {})
+
+
+@pytest.mark.parametrize(("legacy", "fail"), [(False, False), (False, True), (True, False)],
+                         ids=["recorded", "interrupted", "legacy-missing"])
+def test_cli_replay_uses_recorded_cpu_threads_and_restores_caller(tmp_path, monkeypatch, legacy, fail, capsys):
+    archive = Path(__file__).resolve().parents[1] / "examples/diffinspect/validation/two-stage/shapes.zip"
+    with ZipFile(archive) as source:
+        source.extractall(tmp_path)
+    trace_path, comparison_path = (tmp_path / name for name in ("trace.json", "comparison.json"))
+    trace = read_json(trace_path)
+    assert trace["code"]["torch_threads"] == 1
+    if legacy:
+        del trace["code"]["torch_threads"]
+        trace_path.write_bytes(json_bytes(trace))
+        comparison = read_json(comparison_path)
+        comparison["trace_sha256"] = file_hash(trace_path)
+        comparison_path.write_bytes(json_bytes(comparison))
+
+    original = FixtureBackend.run_replay
+    observed_threads = []
+
+    def observed_replay(self, *args, **kwargs):
+        observed_threads.append(torch.get_num_threads())
+        if fail and len(observed_threads) == 2:
+            raise OSError("injected replay interruption")
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(FixtureBackend, "run_replay", observed_replay)
+    caller_threads = torch.get_num_threads()
+    try:
+        torch.set_num_threads(2)
+        out = tmp_path / "rerun"
+        code = main(["trace-causal", "--trace", str(trace_path), "--comparison", str(comparison_path),
+                     "--top-k", "1", "--max-pairs", "1", "--random-controls", "1", "--out", str(out)])
+        expected = 2 if legacy else 1
+        assert torch.get_num_threads() == 2
+        assert code == (2 if fail else 0)
+        if fail:
+            assert "injected replay interruption" in capsys.readouterr().err
+            assert not (out / "causal.json").exists()
+        else:
+            receipt = read_json(out / "causal.json")
+            assert receipt["tested_trials"] == 1 and receipt["source"]["torch_threads"] == expected
+        assert observed_threads == [expected] * (2 if fail else 4)
+    finally:
+        torch.set_num_threads(caller_threads)

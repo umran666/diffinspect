@@ -38,26 +38,21 @@ def _artifact(path, out):
     return {"path": _relative(path, out), "sha256": file_hash(path)}
 
 
-def _validate_trial_pairs(trace, comparison, nomination, limits, trials, fields, *, fixture, dose):
-    from .causal import _candidates, _pairs, _verified_cases
+def _validate_trial_plan(trace, comparison, nomination, qualified, causal, fields, *, fixture, dose):
+    from .causal import _planned_pairs, _verified_cases
 
+    limits = causal["limits"]
     top_k, max_pairs = limits.get("top_k"), limits.get("max_pairs")
     if type(top_k) is not int or not 1 <= top_k <= 8 or type(max_pairs) is not int or not 1 <= max_pairs <= 16:
         raise ValueError("Invalid candidate or family limit in the trial plan.")
-    eligible = _verified_cases(trace, comparison, fixture=fixture)
-    candidates = _candidates(comparison, nomination)
-    if comparison["split"].get("confirmation") is not None:
-        candidates = candidates[:top_k]
-    expected = {}
-    for candidate in candidates:
-        pairs = _pairs(candidate, eligible, comparison["split"], max_pairs, nomination)
-        if pairs:
-            site = tuple(candidate[k] for k in fields)
-            expected[site] = {(refused["case_id"], fulfilled["case_id"]) for refused, fulfilled in pairs}
-            if len(expected) == top_k:
-                break
+    eligible = _verified_cases(trace, comparison, fixture=fixture) if qualified else {}
+    planned = _planned_pairs(qualified, eligible, comparison["split"], nomination, top_k, max_pairs)
+    expected = {
+        tuple(candidate[k] for k in fields): {(refused["case_id"], fulfilled["case_id"]) for refused, fulfilled in pairs}
+        for candidate, pairs in planned
+    }
     observed = defaultdict(set)
-    for trial in trials:
+    for trial in causal["trials"]:
         site = tuple(trial["site"][k] for k in fields)
         pair = (trial["donor_case"], trial["receiver_case"])
         if trial.get("direction", "restoration" if fixture else "induction") == "restoration":
@@ -67,12 +62,16 @@ def _validate_trial_pairs(trace, comparison, nomination, limits, trials, fields,
         observed[site].add(pair)
     if observed != expected:
         raise ValueError("Saved trials disagree with the nominated sites and eligible baseline pairs.")
+    for field, count in (("qualified_candidates", len(qualified)), ("planned_candidates", len(planned))):
+        if field in causal and (type(causal[field]) is not int or causal[field] != count):
+            raise ValueError(f"The saved {field} count disagrees with the trial plan.")
+        causal[field] = count
 
 
 def _attach_causal(path, artifacts, out, cases, trace, comparison):
     from .adapters import causal_nomination
     from .causal import (EVIDENCE, REDACTION, SUCCESS, UNKNOWN, _candidates, _label_arm,
-                         replay_public_checker_parity, validate_trial_controls)
+                         replay_public_checker_parity, validate_trial_controls, validate_trial_identity)
 
     model = trace["model"]
     is_fixture = trace["validation_kind"] == "fixture"
@@ -110,6 +109,7 @@ def _attach_causal(path, artifacts, out, cases, trace, comparison):
     root = path.resolve().parent
     fields = ("module", "block", "stream", "noise_interval", "feature")
     reserved = comparison["split"].get("confirmation")
+    qualified = _candidates(comparison, nomination)
     if reserved != causal.get("confirmation_families"):
         raise ValueError("Confirmation families disagree with the comparison.")
     if reserved is not None:
@@ -119,8 +119,7 @@ def _attach_causal(path, artifacts, out, cases, trace, comparison):
         limit = causal.get("limits", {}).get("top_k")
         if type(limit) is not int or not 1 <= limit <= 8:
             raise ValueError("Invalid limit for frozen candidates.")
-        nominees = _candidates(comparison, nomination)[:limit]
-        frozen = [{k: c[k] for k in fields} for c in nominees]
+        frozen = [{k: c[k] for k in fields} for c in qualified[:limit]]
         if frozen != causal.get("frozen_candidates"):
             raise ValueError("Frozen nominees disagree with the Stage 1 comparison.")
     for trial in trials:
@@ -165,6 +164,7 @@ def _attach_causal(path, artifacts, out, cases, trace, comparison):
         if dose is None and ("recovery" in arms or "zero_dose_baseline_reproduced" in trial
                              or trial.get("configured_strength", 1.0) != 1.0):
             raise ValueError("The saved dose trial is missing its dose plan.")
+        validate_trial_identity(trial, causal, direction=trial_direction, dose=dose is not None)
         identity_match = arms.get("identity", {}).get("reproduces_recorded_baseline") is True
         random = [a for name, a in arms.items() if name.startswith("random-")]
         matched = sum(a.get("norm_matched") is True for a in random)
@@ -227,9 +227,8 @@ def _attach_causal(path, artifacts, out, cases, trace, comparison):
                                     direction=trial_direction, strength=1.0, dose=False)
     if supported != causal.get("supported_trial_ids") or causal.get("evidence") != (EVIDENCE if supported else UNKNOWN):
         raise ValueError("The causal result has inconsistent supported trial IDs or evidence.")
-    if trials or dose is not None:
-        _validate_trial_pairs(trace, comparison, nomination, causal["limits"], trials, fields,
-                              fixture=is_fixture, dose=dose is not None)
+    _validate_trial_plan(trace, comparison, nomination, qualified, causal, fields,
+                         fixture=is_fixture, dose=dose is not None)
     if dose is not None:
         from .causal import validate_dose_series
 
