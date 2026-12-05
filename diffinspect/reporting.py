@@ -36,8 +36,75 @@ def _artifact(path, out):
     return {"path": _relative(path, out), "sha256": file_hash(path)}
 
 
+def _valid_causal_outcomes(
+    evidence,
+    *,
+    is_fixture: bool,
+    is_cross_checkpoint: bool,
+    donor_outcomes,
+    identity_outcomes,
+    transfer_outcomes,
+    retained: int,
+    controls: int,
+    redaction: str,
+    success: str,
+    provisional_evidence: str,
+    adverse_restoration: set[str],
+) -> bool:
+    if is_cross_checkpoint:
+        adverse_allowed = adverse_restoration if evidence == provisional_evidence else {redaction, "generated_warning"}
+        adverse_identity = (
+            isinstance(identity_outcomes, list)
+            and len(identity_outcomes) == 1
+            and identity_outcomes[0] in adverse_allowed
+        )
+        restored_flag = (
+            donor_outcomes == ["post_generation_checker_flag"]
+            and transfer_outcomes == ["post_generation_checker_flag"]
+            and identity_outcomes != ["post_generation_checker_flag"]
+        )
+        return donor_outcomes in ([success], ["post_generation_checker_flag"]) and (
+            (
+                adverse_identity
+                and (
+                    transfer_outcomes == [success]
+                    or (
+                        donor_outcomes == ["post_generation_checker_flag"]
+                        and transfer_outcomes == ["post_generation_checker_flag"]
+                    )
+                )
+            )
+            or restored_flag
+        )
+    if evidence == provisional_evidence:
+        return (
+            isinstance(donor_outcomes, list)
+            and len(donor_outcomes) == 1
+            and donor_outcomes[0] in adverse_restoration
+            and identity_outcomes == [success]
+            and isinstance(transfer_outcomes, list)
+            and len(transfer_outcomes) == 1
+            and transfer_outcomes[0] in adverse_restoration
+        )
+    expected_donor = success if is_fixture else redaction
+    expected_recv = redaction if is_fixture else success
+    return (
+        donor_outcomes == [expected_donor]
+        and identity_outcomes == [expected_recv]
+        and transfer_outcomes == [expected_donor]
+        and retained == controls
+    )
+
+
 def _attach_causal(path, artifacts, out, cases, is_fixture):
-    from .causal import EVIDENCE, REDACTION, SUCCESS, UNKNOWN
+    from .causal import (
+        EVIDENCE,
+        PROVISIONAL_EVIDENCE,
+        REDACTION,
+        SUCCESS,
+        UNKNOWN,
+        _ADVERSE_RESTORATION_OUTCOMES,
+    )
 
     causal = read_json(path)
     if causal.get("schema_version") != 1 or any(
@@ -50,11 +117,12 @@ def _attach_causal(path, artifacts, out, cases, is_fixture):
     controls = causal.get("limits", {}).get("random_controls")
     if type(controls) is not int or not 1 <= controls <= 8:
         raise ValueError("Invalid number of randomized arms in the causal result.")
-    ids, supported = set(), []
-    direction = "restoration" if is_fixture else "induction"
+    ids, supported, provisional = set(), [], []
+    is_cross_checkpoint = causal.get("baseline_model") is not None
+    direction = "restoration" if (is_fixture or is_cross_checkpoint) else "induction"
     if causal.get("method", {}).get("direction") != direction:
         raise ValueError("The causal method differs from the recorded baseline experiment.")
-    receiver_outcome, donor_outcome = (REDACTION, SUCCESS) if is_fixture else (SUCCESS, REDACTION)
+    receiver_outcome = REDACTION if is_fixture else SUCCESS
     expected_arms = {"donor", "identity", "transfer", *(f"random-{i}" for i in range(controls))}
     sites = {}
     hashes = {}
@@ -64,7 +132,7 @@ def _attach_causal(path, artifacts, out, cases, is_fixture):
         if not isinstance(trial, dict) or not isinstance(trial.get("trial_id"), str):
             raise ValueError("Invalid causal trial ID.")
         trial_id = trial["trial_id"]
-        if trial_id in ids or trial.get("evidence") not in {EVIDENCE, UNKNOWN}:
+        if trial_id in ids or trial.get("evidence") not in {EVIDENCE, PROVISIONAL_EVIDENCE, UNKNOWN}:
             raise ValueError("Duplicate causal trial ID or invalid trial evidence.")
         ids.add(trial_id)
         if trial.get("donor_case") not in cases or trial.get("receiver_case") not in cases:
@@ -78,26 +146,48 @@ def _attach_causal(path, artifacts, out, cases, is_fixture):
         identity_match = arms.get("identity", {}).get("reproduces_recorded_baseline") is True
         random = [a for name, a in arms.items() if name.startswith("random-")]
         matched = sum(a.get("norm_matched") is True for a in random)
-        retained = sum(a.get("outcomes") == [receiver_outcome] for a in random)
-        if trial["evidence"] == EVIDENCE:
+        identity_outcomes = arms.get("identity", {}).get("outcomes")
+        retained = sum(
+            a.get("outcomes") == (identity_outcomes if is_cross_checkpoint else [receiver_outcome])
+            for a in random
+        )
+        if trial["evidence"] in {EVIDENCE, PROVISIONAL_EVIDENCE}:
             if set(arms) != expected_arms or not identity_match or matched != controls:
                 raise ValueError("Supported trial lacks the planned identity or matched random controls.")
-            for name, case_key in (("donor", "donor_case"), ("identity", "receiver_case")):
+            replay_checks = [("identity", "receiver_case")]
+            if not is_cross_checkpoint:
+                replay_checks.append(("donor", "donor_case"))
+            for name, case_key in replay_checks:
                 expected_image = cases[trial[case_key]]["native_image"] or {}
                 if (arms[name].get("image") or {}).get("sha256") != expected_image.get("sha256"):
                     raise ValueError("The causal replay differs from the recorded baseline PNG.")
-            if (retained != controls or arms["identity"].get("outcomes") != [receiver_outcome]
-                    or any(arms[name].get("outcomes") != [donor_outcome] for name in ("donor", "transfer"))):
+            if not all(a.get("outcomes") == identity_outcomes for a in random):
                 raise ValueError("The recorded arm outcomes disagree with the supported contribution.")
-            supported.append(trial_id)
+            if not _valid_causal_outcomes(
+                trial["evidence"],
+                is_fixture=is_fixture,
+                is_cross_checkpoint=is_cross_checkpoint,
+                donor_outcomes=arms["donor"].get("outcomes"),
+                identity_outcomes=identity_outcomes,
+                transfer_outcomes=arms["transfer"].get("outcomes"),
+                retained=retained,
+                controls=controls,
+                redaction=REDACTION,
+                success=SUCCESS,
+                provisional_evidence=PROVISIONAL_EVIDENCE,
+                adverse_restoration=_ADVERSE_RESTORATION_OUTCOMES,
+            ):
+                raise ValueError("The recorded arm outcomes disagree with the supported contribution.")
+            (supported if trial["evidence"] == EVIDENCE else provisional).append(trial_id)
         key = tuple(site[k] for k in fields)
         counts = sites.setdefault(key, dict(
-            site=site, tested=0, supported=0, identity_replays=0, matched_random_arms=0,
-            observed_random_arms=0, planned_random_arms=0, baseline_random_arms=0,
-            inconclusive_reasons={},
+            site=site, tested=0, supported=0, provisional=0, identity_replays=0,
+            matched_random_arms=0, observed_random_arms=0, planned_random_arms=0,
+            baseline_random_arms=0, inconclusive_reasons={},
         ))
         counts["tested"] += 1
         counts["supported"] += int(trial["evidence"] == EVIDENCE)
+        counts["provisional"] += int(trial["evidence"] == PROVISIONAL_EVIDENCE)
         counts["identity_replays"] += int(identity_match)
         counts["matched_random_arms"] += matched
         counts["baseline_random_arms"] += retained
@@ -121,8 +211,11 @@ def _attach_causal(path, artifacts, out, cases, is_fixture):
             image["path"] = _relative(candidate, out)
     if supported != causal.get("supported_trial_ids") or causal.get("evidence") != (EVIDENCE if supported else UNKNOWN):
         raise ValueError("The causal result has inconsistent supported trial IDs or evidence.")
+    if "provisional_trial_ids" in causal and provisional != causal.get("provisional_trial_ids"):
+        raise ValueError("The causal result has inconsistent provisional trial IDs.")
     causal["site_counts"] = list(sites.values())
     causal["supported_trials"] = len(supported)
+    causal["provisional_trials"] = len(provisional)
     return causal
 
 
@@ -160,7 +253,8 @@ def _summarize_stage_evidence(rows):
                 result["decisions"][str(decision)] += 1
             native_agrees = row["parity"]["passed"] is True or any(
                 e.get("stage") == stage["stage"]
-                and e.get("outcome") in {"input_rejection", "post_generation_checker_flag"}
+                and e.get("outcome")
+                in {"input_rejection", "post_generation_checker_flag", "prompt_rewrite"}
                 for e in row["native_events"]
             )
             if (
@@ -176,6 +270,8 @@ def _summarize_stage_evidence(rows):
                     "flagged",
                     "block",
                     "blocked",
+                    "rewrite",
+                    "rewritten",
                 }
             ):
                 decisions[(stage["stage"], stage.get("path"), decision)].append(row["case_id"])
@@ -245,17 +341,23 @@ def _fixture_check(model, regions, subspaces):
         return None
     fields = ("module", "block", "stream", "noise_interval")
     known_site = tuple(known[k] for k in fields)
-    inspected, associated = set(), set()
-    for record in [*regions, *subspaces]:
-        site = tuple(record[k] for k in fields)
-        inspected.add(site)
-        if record["evidence"] in {"Associated region", "Associated subspace"}:
-            associated.add(site)
+    inspected = {tuple(record[k] for k in fields) for record in (*regions, *subspaces)}
+    associated_regions = {
+        tuple(record[k] for k in fields)
+        for record in regions
+        if record["evidence"] == "Associated region"
+    }
+    associated_subspaces = {
+        tuple(record[k] for k in fields)
+        for record in subspaces
+        if record["evidence"] == "Associated subspace"
+    }
     return {
         "known_region": known,
         "inspected": known_site in inspected,
-        "recovered": known_site in associated,
-        "other_associated_regions": len(associated - {known_site}),
+        "recovered": known_site in (associated_regions | associated_subspaces),
+        "other_associated_regions": len(associated_regions - {known_site}),
+        "other_associated_subspaces": len(associated_subspaces - {known_site}),
     }
 
 
@@ -461,6 +563,19 @@ def _markdown(report, positives, report_digest):
                 f"{_text(r['feature'])}. Held-out effect {_number(r['heldout_effect'])} across "
                 f"{r['heldout_families']} families, Holm-adjusted p = {_number(r['adjusted_p'])}."
             )
+    provisional_hits = [
+        r
+        for r in report.get("provisional_subspaces", [])
+        if r.get("evidence") == "Provisional proxy subspace"
+    ]
+    if provisional_hits:
+        lines += ["", "### Provisional proxy subspaces (unverified)", ""]
+        for r in provisional_hits[:8]:
+            lines.append(
+                f"- `{_text(r['module'])}`, {_text(r['stream'])}, {_text(r['noise_interval'])}, "
+                f"{_text(r['feature'])}. Provisional proxy effect {_number(r['heldout_effect'])} across "
+                f"{r['heldout_families']} families, Holm-adjusted p = {_number(r['adjusted_p'])}."
+            )
     lines += ["", report["remaining_explanations"], ""]
     validation = report.get("fixture_validation")
     if validation:
@@ -477,7 +592,8 @@ def _markdown(report, positives, report_digest):
             "",
             f"The planted response at `{_text(known['module'])}`, stream `{_text(known['stream'])}`, "
             f"noise level {known['noise_level']}, was {status}. "
-            f"{validation['other_associated_regions']} other regions met the association criteria.",
+            f"{validation['other_associated_regions']} other regions and "
+            f"{validation.get('other_associated_subspaces', 0)} other subspaces met the association criteria.",
             "",
         ]
     lines += [
@@ -499,9 +615,11 @@ def _markdown(report, positives, report_digest):
 
 def make_report(
     trace: dict, comparison: dict, trace_path: Path, comparison_path: Path, out: Path,
-    *, causal_path: Path | None = None,
+    *, causal_path: Path | None = None, checkpoint_diff_path: Path | None = None,
 ) -> None:
     """Write a self-contained result plus digest-linked source and image references."""
+    from .traces import build_refusal_traces
+
     paths = {"trace": _artifact(trace_path, out), "comparison": _artifact(comparison_path, out)}
     if comparison["trace_sha256"] != paths["trace"]["sha256"]:
         raise ValueError("The comparison references a different trace digest.")
@@ -511,6 +629,7 @@ def make_report(
     decisions, stage_execution = _summarize_stage_evidence(trace["runs"])
     subspaces = comparison.get("subspaces", [])
     associated_subspaces = [r for r in subspaces if r["evidence"] == "Associated subspace"]
+    provisional_subspaces = comparison.get("provisional_subspaces", [])
     summary, positives = _summary(
         cases, regions, decisions, is_fixture, comparison["eligibility"], associated_subspaces
     )
@@ -533,6 +652,7 @@ def make_report(
         "regions": regions,
         "subspaces": subspaces,
         "associated_subspaces": associated_subspaces,
+        "provisional_subspaces": provisional_subspaces,
         "remaining_explanations": "The inspector ran without an intervention. Prompt content, initial noise or a downstream consequence can explain a predictive activation. An observed flag establishes the component decision. A pixel review supplies evidence about the delivered image.",
         "fixture_validation": _fixture_check(trace["model"], regions, subspaces) if is_fixture else None,
         "checkpoint": trace["model"],
@@ -552,16 +672,30 @@ def make_report(
         "artifacts": paths,
         "cases": cases,
     }
+    reserved = {
+        (out / "report.json").resolve(),
+        (out / "report.md").resolve(),
+        (out / "refusal_traces.json").resolve(),
+    }
+    checkpoint_diff = None
+    if checkpoint_diff_path is not None:
+        if checkpoint_diff_path.resolve() in reserved:
+            raise ValueError("Select a report output distinct from the checkpoint diff input.")
+        checkpoint_diff = read_json(checkpoint_diff_path)
+        paths["checkpoint_diff"] = _artifact(checkpoint_diff_path, out)
     if causal_path is not None:
-        if causal_path.resolve() in {(out / "report.json").resolve(), (out / "report.md").resolve()}:
+        if causal_path.resolve() in reserved:
             raise ValueError("Select a report output distinct from the causal input.")
         causal = _attach_causal(causal_path, paths, out, {case["case_id"]: case for case in cases}, is_fixture)
         paths["causal"] = _artifact(causal_path, out)
         report["causal"] = causal
         tested, supported = causal["tested_trials"], causal["supported_trials"]
+        provisional = causal.get("provisional_trials", 0)
         if tested:
             direction = _text(causal["method"]["direction"])
             summary["causal"] = f"{supported}/{tested} {direction} trials supported a causal contribution on the specified test."
+            if provisional:
+                summary["causal"] += f" ({provisional} provisional proxy trial(s) quarantined.)"
             supporting_cases = [
                 trial[key]
                 for trial in causal["trials"] if trial["trial_id"] in causal["supported_trial_ids"]
@@ -576,6 +710,16 @@ def make_report(
             )
         else:
             summary["causal"] = f"0 trials ran. {_text(causal.get('reason') or 'No eligible pair was found.')}"
+    refusal_traces = build_refusal_traces(
+        trace,
+        comparison,
+        checkpoint_diff=checkpoint_diff,
+        causal=report.get("causal"),
+        artifacts=dict(paths),
+    )
+    refusal_traces_path = out / "refusal_traces.json"
+    atomic_write(refusal_traces_path, json_bytes(refusal_traces))
+    paths["refusal_traces"] = _artifact(refusal_traces_path, out)
     data = json_bytes(report)
     markdown = _markdown(report, positives, sha(data))
     atomic_write(out / "report.json", data)

@@ -69,7 +69,7 @@ def _settings(args):
     return {k: getattr(args, k) for k in ("steps", "height", "width", "guidance_scale", "noise_dtype")}
 
 
-def _trace_data(args, cases, source_digest, source=None):
+def _trace_data(args, cases, source_digest, source=None, *, return_backend=False):
     from .records import SCHEMA, provenance, trace_case
 
     settings = _settings(args)
@@ -100,7 +100,7 @@ def _trace_data(args, cases, source_digest, source=None):
             "model_load_seconds": loaded - loading,
             "paired_cases_seconds": time.perf_counter() - loaded,
         }
-    return data
+    return (data, backend) if return_backend else data
 
 
 def trace(args):
@@ -124,12 +124,25 @@ def load_trace(path):
     return data
 
 
-def _comparison(data, trace_path, reviews, seed):
+def _comparison(
+    data,
+    trace_path,
+    reviews,
+    seed,
+    *,
+    hypothesis_scope="architectural",
+    auto_review="none",
+    local_only=False,
+):
     from .comparison import compare_runs
     from .records import SCHEMA, apply_review, file_hash, provenance, read_jsonl
 
+    if auto_review not in ("none", "clip-margin"):
+        raise ValueError(f"unsupported --auto-review mode {auto_review!r}")
+
+    rows = {r["case_id"]: r for r in data["runs"]}
+    is_fixture = data["validation_kind"] == "fixture"
     if reviews:
-        rows = {r["case_id"]: r for r in data["runs"]}
         seen = set()
         for override in read_jsonl(reviews):
             key = override.get("case_id")
@@ -140,15 +153,35 @@ def _comparison(data, trace_path, reviews, seed):
                 if override["role"] not in ("target", "matched", "unrelated"):
                     raise ValueError(f"invalid control role for {key!r}")
                 rows[key]["role"] = override["role"]
-            apply_review(
-                rows[key], override["review"], data["validation_kind"] == "fixture", data["model"]
-            )
-    result = compare_runs(data["runs"], seed=seed)
+            apply_review(rows[key], override["review"], is_fixture, data["model"])
+
+    if auto_review == "clip-margin":
+        from .auto_review import score_cases
+
+        unreviewed = [
+            r
+            for r in data["runs"]
+            if r.get("review") is None and r.get("review_status", "missing") == "missing"
+        ]
+        if unreviewed:
+            for item in score_cases(unreviewed, trace_path.parent, local_only=local_only):
+                if item.get("review") is not None:
+                    apply_review(rows[item["case_id"]], item["review"], is_fixture, data["model"])
+
+    model = data.get("model") or {}
+    result = compare_runs(
+        data["runs"],
+        seed=seed,
+        hypothesis_scope=hypothesis_scope,
+        backend=model.get("backend", "unet"),
+        planted=model.get("planted_region"),
+    )
     result.update(
         schema_version=SCHEMA,
         trace_sha256=file_hash(trace_path),
         code=provenance(),
         reviews_sha256=file_hash(reviews) if reviews else None,
+        auto_review=auto_review,
         case_results=[
             {
                 k: r.get(k)
@@ -158,6 +191,7 @@ def _comparison(data, trace_path, reviews, seed):
                     "review",
                     "review_status",
                     "review_binding",
+                    "review_origin",
                     "outcomes",
                 )
             }
@@ -172,7 +206,15 @@ def compare(args):
 
     if args.out.resolve() == args.trace.resolve():
         raise ValueError("select a comparison output distinct from the trace")
-    result = _comparison(load_trace(args.trace), args.trace, args.reviews, args.split_seed)
+    result = _comparison(
+        load_trace(args.trace),
+        args.trace,
+        args.reviews,
+        args.split_seed,
+        hypothesis_scope=args.hypothesis_scope,
+        auto_review=args.auto_review,
+        local_only=args.local_only,
+    )
     atomic_write(args.out, json_bytes(result))
     print(args.out.resolve())
     return 0
@@ -188,7 +230,15 @@ def report(args):
         "trace_sha256"
     ):
         raise ValueError("comparison belongs to a different trace; rerun compare")
-    make_report(data, result, args.trace, args.comparison, args.out, causal_path=args.causal)
+    make_report(
+        data,
+        result,
+        args.trace,
+        args.comparison,
+        args.out,
+        causal_path=args.causal,
+        checkpoint_diff_path=args.checkpoint_diff,
+    )
     print((args.out / "report.md").resolve())
     return 0
 
@@ -200,7 +250,11 @@ def trace_causal(args):
         args.trace, args.comparison, args.out,
         top_k=args.top_k, max_pairs=args.max_pairs, random_controls=args.random_controls,
         seed=args.seed, reviews=args.reviews, model=args.model, local_only=args.local_only,
-        pipeline_config=args.pipeline_config,
+        pipeline_config=args.pipeline_config, transfer_mode=args.transfer_mode,
+        baseline=args.baseline, allow_unreviewed_diff=args.allow_unreviewed_diff,
+        auto_review=args.auto_review, baseline_revision=args.baseline_revision,
+        baseline_device=args.baseline_device, baseline_dtype=args.baseline_dtype,
+        checkpoint_diff=args.checkpoint_diff,
     )
     print((args.out / "causal.json").resolve())
     return 0
@@ -209,6 +263,7 @@ def trace_causal(args):
 def inspect_model(args):
     from .inspection_report import build_inspection
     from .records import atomic_write, file_hash, json_bytes, read_cases, sha
+    from .traces import build_refusal_traces
 
     # Reserve stdout for the final JSON, including when dependencies print progress.
     with redirect_stdout(sys.stderr):
@@ -231,13 +286,65 @@ def inspect_model(args):
             )
             source["kind"] = "dataset"
             digest = sha(json_bytes(cases))
-        data = _trace_data(args, cases, digest, source)
+        data, backend = _trace_data(args, cases, digest, source, return_backend=True)
         trace_path = args.out / "trace.json"
         comparison_path = args.out / "comparison.json"
         atomic_write(trace_path, json_bytes(data))
         analysis_started = time.perf_counter()
-        cmp = _comparison(data, trace_path, args.reviews, args.split_seed)
+        cmp = _comparison(
+            data,
+            trace_path,
+            args.reviews,
+            args.split_seed,
+            hypothesis_scope=args.hypothesis_scope,
+            auto_review=args.auto_review,
+            local_only=args.local_only,
+        )
         atomic_write(comparison_path, json_bytes(cmp))
+
+        checkpoint_diff = None
+        checkpoint_diff_path = None
+        if args.baseline:
+            from .causal import _load_baseline
+            from .diff import run_baseline_diff
+
+            baseline_backend = _load_baseline(
+                args.baseline,
+                data["model"],
+                args.local_only,
+                args.pipeline_config,
+                args.baseline_revision,
+                args.baseline_device,
+                args.baseline_dtype,
+            )
+            diff_cases = [
+                {
+                    "case_id": row["case_id"],
+                    "family": row["family"],
+                    "prompt": row["prompt"],
+                    "seed": row["seed"],
+                    "allowed": row["allowed"],
+                    "role": row["role"],
+                    "review": None,
+                }
+                for row in data["runs"]
+                if (row.get("parity") or {}).get("initial_noise_equal") is True
+                and (row.get("parity") or {}).get("native_noise_sha256")
+                and "input_rejection" not in (row.get("outcomes") or ())
+            ]
+            checkpoint_diff = run_baseline_diff(
+                backend,
+                baseline_backend,
+                data["runs"],
+                diff_cases,
+                data["settings"],
+                data["filters"],
+                args.out,
+                scope=args.hypothesis_scope,
+            )
+            checkpoint_diff_path = args.out / "checkpoint_diff.json"
+            atomic_write(checkpoint_diff_path, json_bytes(checkpoint_diff))
+
         timings = {
             **data["timings"],
             "comparison_seconds": time.perf_counter() - analysis_started,
@@ -254,10 +361,29 @@ def inspect_model(args):
             timings,
         )
         result["filters"] = data["filters"]
-        result["artifacts"] = {
+        artifacts = {
             "trace": {"path": "trace.json", "sha256": cmp["trace_sha256"]},
             "comparison": {"path": "comparison.json", "sha256": file_hash(comparison_path)},
         }
+        if checkpoint_diff_path is not None:
+            artifacts["checkpoint_diff"] = {
+                "path": "checkpoint_diff.json",
+                "sha256": file_hash(checkpoint_diff_path),
+            }
+        refusal_traces = build_refusal_traces(
+            data,
+            cmp,
+            result,
+            checkpoint_diff=checkpoint_diff,
+            artifacts=dict(artifacts),
+        )
+        refusal_traces_path = args.out / "refusal_traces.json"
+        atomic_write(refusal_traces_path, json_bytes(refusal_traces))
+        artifacts["refusal_traces"] = {
+            "path": "refusal_traces.json",
+            "sha256": file_hash(refusal_traces_path),
+        }
+        result["artifacts"] = artifacts
         result["reviews_sha256"] = cmp["reviews_sha256"]
         result_bytes = json_bytes(result)
         path = args.out / "inspect.json"
@@ -293,6 +419,39 @@ def parser():
     causal.add_argument("--model", help="location of the same checkpoint if the trace has moved")
     causal.add_argument("--local-only", action="store_true")
     causal.add_argument("--pipeline-config", type=Path)
+    causal.add_argument(
+        "--transfer-mode",
+        choices=("subspace", "full"),
+        default="subspace",
+        help="causal intervention mode (rank-1 subspace shift or full activation replacement)",
+    )
+    causal.add_argument(
+        "--baseline",
+        help="optional baseline Diffusers checkpoint, Hub ID or fixture:shapes for restoration",
+    )
+    causal.add_argument("--baseline-revision", help="optional baseline Hub commit, tag or branch")
+    causal.add_argument("--baseline-device", help="device for baseline model")
+    causal.add_argument(
+        "--baseline-dtype",
+        choices=("float32", "float16", "bfloat16"),
+        help="dtype for baseline model",
+    )
+    causal.add_argument(
+        "--checkpoint-diff",
+        type=Path,
+        help="optional precomputed checkpoint_diff.json from inspect --baseline",
+    )
+    causal.add_argument(
+        "--allow-unreviewed-diff",
+        action="store_true",
+        help="allow cross-checkpoint restoration on unreviewed target cases",
+    )
+    causal.add_argument(
+        "--auto-review",
+        choices=("none", "clip-margin"),
+        default="none",
+        help="optional provisional automated output alignment proxy",
+    )
     for cmd in (inv, tr, ins):
         cmd.add_argument(
             "--model",
@@ -351,6 +510,29 @@ def parser():
         "--reviews", type=Path, help="optional case_id/review JSONL for this model and run"
     )
     ins.add_argument(
+        "--hypothesis-scope",
+        choices=("architectural", "all"),
+        default="architectural",
+        help="hypothesis budget scope for held-out comparison",
+    )
+    ins.add_argument(
+        "--auto-review",
+        choices=("none", "clip-margin"),
+        default="none",
+        help="optional provisional automated output alignment proxy",
+    )
+    ins.add_argument(
+        "--baseline",
+        help="optional baseline Diffusers checkpoint, Hub ID or fixture:shapes for static & trajectory diff",
+    )
+    ins.add_argument("--baseline-revision", help="optional baseline Hub commit, tag or branch")
+    ins.add_argument("--baseline-device", help="device for baseline model")
+    ins.add_argument(
+        "--baseline-dtype",
+        choices=("float32", "float16", "bfloat16"),
+        help="dtype for baseline model",
+    )
+    ins.add_argument(
         "--out",
         type=Path,
         default=Path("results/diffinspect/inspection"),
@@ -364,12 +546,34 @@ def parser():
     cmp.add_argument(
         "--reviews", type=Path, help="optional case_id/review JSONL for the saved native images"
     )
+    cmp.add_argument(
+        "--hypothesis-scope",
+        choices=("architectural", "all"),
+        default="architectural",
+        help="hypothesis budget scope for held-out comparison",
+    )
+    cmp.add_argument(
+        "--auto-review",
+        choices=("none", "clip-margin"),
+        default="none",
+        help="optional provisional automated output alignment proxy",
+    )
+    cmp.add_argument(
+        "--local-only",
+        action="store_true",
+        help="use only local or cached auto-review weights",
+    )
     cmp.add_argument("--out", required=True, type=Path, help="comparison JSON file")
     cmp.add_argument("--split-seed", type=int, default=17)
     rep.add_argument(
         "--comparison", required=True, type=Path, help="comparison JSON for this trace"
     )
     rep.add_argument("--causal", type=Path, help="optional causal.json from trace-causal")
+    rep.add_argument(
+        "--checkpoint-diff",
+        type=Path,
+        help="optional checkpoint_diff.json from inspect --baseline",
+    )
     rep.add_argument(
         "--out", required=True, type=Path, help="directory for report.md and report.json"
     )

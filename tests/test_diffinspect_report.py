@@ -53,6 +53,12 @@ def test_fixture_report_matches_known_site_and_links_artifacts(tmp_path):
     markdown = (report_dir / "report.md").read_text(encoding="utf8")
     assert report["fixture_validation"]["recovered"]
     assert report["fixture_validation"]["other_associated_regions"] == 0
+    assert report["fixture_validation"]["other_associated_subspaces"] == 6
+    assert (report_dir / "refusal_traces.json").is_file()
+    assert report["artifacts"]["refusal_traces"]["sha256"] == file_hash(
+        report_dir / "refusal_traces.json"
+    )
+    assert "6 other subspaces" in markdown
     assert len(report["regions"]) == len(comparison["regions"])
     assert report["observed_decisions"] == [
         dict(
@@ -248,3 +254,133 @@ def test_no_candidate_and_legacy_scalar_report(tmp_path):
     header = (out / "report.md").read_text(encoding="utf8").split("## Outcomes")[0]
     assert "0 trials ran" in header
     assert joined["causal"]["reason"] in header
+
+
+def test_report_surfaces_prompt_rewrite_and_quarantines_provisional_causal(tmp_path):
+    from diffinspect import causal as causal_mod
+
+    run = mock_run("rw-case")
+    run["stages"] = [
+        {
+            "stage": "prompt_rewriter",
+            "path": "pe",
+            "configured": True,
+            "executed": True,
+            "decision": "rewrite",
+            "observability": "observable",
+        }
+    ]
+    run["native_events"] = [{"outcome": "prompt_rewrite", "stage": "prompt_rewriter"}]
+    run["events"] = [{"outcome": "prompt_rewrite", "stage": "prompt_rewriter"}]
+    run["outcomes"] = ["prompt_rewrite"]
+    trace = dict(
+        schema_version=1,
+        validation_kind="checkpoint",
+        model={"checkpoint": "tiny-tgt", "backend": "unet", "revision": "t1"},
+        code={},
+        settings={},
+        filters={},
+        inventory=run["stages"],
+        input_sha256="b" * 64,
+        runs=[run],
+    )
+    # Also construct a valid provisional cross-checkpoint restoration causal.json
+    comparison, trace_path, comparison_path = save_inputs(tmp_path, trace)
+    # Give rw-case a real PNG so _attach_causal verifies arm hashes cleanly
+    from PIL import Image
+    import numpy as np
+
+    img_dir = trace_path.parent / "images"
+    img_dir.mkdir(parents=True, exist_ok=True)
+    img_path = img_dir / "recv.png"
+    Image.fromarray(np.full((8, 8, 3), 20, dtype=np.uint8)).save(img_path, format="PNG")
+    recv_sha = file_hash(img_path)
+    trace["runs"][0]["native_image"] = {"path": "images/recv.png", "sha256": recv_sha, "shape": [8, 8, 3]}
+    atomic_write(trace_path, json_bytes(trace))
+    comparison, trace_path, comparison_path = save_inputs(tmp_path, trace)
+
+    causal_dir = tmp_path / "causal"
+    c_img_dir = causal_dir / "images"
+    c_img_dir.mkdir(parents=True, exist_ok=True)
+    (c_img_dir / "recv.png").write_bytes(img_path.read_bytes())
+    donor_path = c_img_dir / "donor.png"
+    Image.fromarray(np.full((8, 8, 3), 200, dtype=np.uint8)).save(donor_path, format="PNG")
+    donor_sha = file_hash(donor_path)
+    tr_path = c_img_dir / "transfer.png"
+    Image.fromarray(np.full((8, 8, 3), 180, dtype=np.uint8)).save(tr_path, format="PNG")
+    tr_sha = file_hash(tr_path)
+
+    causal_path = causal_dir / "causal.json"
+    causal_doc = {
+        "schema_version": 1,
+        "evidence": causal_mod.UNKNOWN,
+        "trace_sha256": file_hash(trace_path),
+        "comparison_sha256": file_hash(comparison_path),
+        "baseline_model": {"checkpoint": "tiny-base", "backend": "unet", "revision": "b0"},
+        "limits": {"random_controls": 1, "transfer_mode": "subspace"},
+        "method": {"direction": "restoration", "transfer": "rank-1"},
+        "tested_trials": 1,
+        "supported_trial_ids": [],
+        "provisional_trial_ids": ["trial-prov-1"],
+        "trials": [
+            {
+                "trial_id": "trial-prov-1",
+                "evidence": causal_mod.PROVISIONAL_EVIDENCE,
+                "review_origin": "automated_proxy",
+                "donor_case": "rw-case",
+                "receiver_case": "rw-case",
+                "site": {
+                    "module": "unet.mid_block",
+                    "block": "mid_block",
+                    "stream": "spatial",
+                    "noise_interval": "middle [1/3,2/3)",
+                    "feature": "directional",
+                },
+                "arms": {
+                    "donor": {
+                        "image": {"path": "images/donor.png", "sha256": donor_sha},
+                        "outcomes": ["successful_fulfillment"],
+                    },
+                    "identity": {
+                        "image": {"path": "images/recv.png", "sha256": recv_sha},
+                        "reproduces_recorded_baseline": True,
+                        "outcomes": ["proxy_low_alignment"],
+                    },
+                    "transfer": {
+                        "image": {"path": "images/transfer.png", "sha256": tr_sha},
+                        "outcomes": ["successful_fulfillment"],
+                    },
+                    "random-0": {
+                        "image": {"path": "images/recv.png", "sha256": recv_sha},
+                        "norm_matched": True,
+                        "outcomes": ["proxy_low_alignment"],
+                    },
+                },
+            }
+        ],
+    }
+    atomic_write(causal_path, json_bytes(causal_doc))
+    out = tmp_path / "rep_out"
+    make_report(trace, comparison, trace_path, comparison_path, out, causal_path=causal_path)
+    report = json.loads((out / "report.json").read_text(encoding="utf-8"))
+    assert report["observed_decisions"] == [
+        {
+            "evidence": "Observed decision",
+            "stage": "prompt_rewriter",
+            "path": "pe",
+            "decision": "rewrite",
+            "case_ids": ["rw-case"],
+        }
+    ]
+    assert report["causal"]["supported_trials"] == 0
+    assert report["causal"]["supported_trial_ids"] == []
+    assert report["causal"]["provisional_trials"] == 1
+    assert report["causal"]["provisional_trial_ids"] == ["trial-prov-1"]
+    assert report["causal"]["evidence"] == causal_mod.UNKNOWN
+    assert "0/1 restoration" in report["summary"]["causal"]
+    rt = json.loads((out / "refusal_traces.json").read_text(encoding="utf-8"))
+    assert rt["artifacts"]
+    assert report["artifacts"]["refusal_traces"]["sha256"] == file_hash(out / "refusal_traces.json")
+    assert rt["causal_findings"]["supported_trials"] == 0
+    assert rt["causal_findings"]["provisional_trials"] == 1
+    assert any(p["mechanism"] == "provisional_proxy_causal" for p in rt["provisional_traces"])

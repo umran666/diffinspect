@@ -119,6 +119,14 @@ def build_inspection(
     subspaces_by_module = defaultdict(list)
     for i, result in enumerate(subspaces):
         subspaces_by_module[result["module"]].append(i)
+    provisional_subspaces = [
+        r
+        for r in comparison.get("provisional_subspaces", [])
+        if r.get("evidence") == "Provisional proxy subspace"
+    ]
+    provisional_by_module = defaultdict(list)
+    for i, result in enumerate(provisional_subspaces):
+        provisional_by_module[result["module"]].append(i)
 
     for path, layer in paths.items():
         bucket = layer["cases"]
@@ -140,6 +148,7 @@ def build_inspection(
         layer["observed_decisions"] = direct.get(path, [])
         layer["associated_region_indices"] = associated.get(path, [])
         layer["associated_subspace_indices"] = subspaces_by_module.get(path, [])
+        layer["provisional_subspace_indices"] = provisional_by_module.get(path, [])
         layer["refusal_evidence"] = (
             "Observed decision"
             if layer["observed_decisions"]
@@ -177,7 +186,9 @@ def build_inspection(
         "safety_components": safety,
         "associated_regions": associations,
         "associated_subspaces": subspaces,
+        "provisional_subspaces": provisional_subspaces,
         "subspaces_examined": len(comparison.get("subspaces", [])),
+        "provisional_subspaces_examined": len(comparison.get("provisional_subspaces", [])),
         "layers": [paths[p] for p in sorted(paths)],
         "stages": stages,
         "cases": cases,
