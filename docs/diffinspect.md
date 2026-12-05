@@ -32,9 +32,12 @@ Open `results/diffinspect/my-model/inspect.json`. The terminal prints its path a
 | `safety_components` | Declared checkers, observed executions, passes and flags. A checker can run and pass both prompts. |
 | `observed_decisions` | Component and case IDs for a directly observed rejection or flag. Child layers carry their checker membership separately. |
 | `associated_regions` | Held-out associations with independently reviewed outcomes. An empty list means that no region met the evidence criteria in this run. |
+| `associated_subspaces` | Held-out tests of a direction fitted to development prompt families. Each record identifies the module, stream, interval, feature, sample layout, family counts, uncertainty, shuffled-label result, and controls. |
 | `cases`, `input`, `artifacts`, `timings` | Benchmark group and expected handling, actual output and parity, pinned source, trace and comparison digests, and measured wall times. |
 
 The all-layer scan records the first dense floating-point output it can observe per completed forward. For a large output it measures a deterministic sample of up to 256 elements and labels it as sampled. The trace records actual timesteps and intervals, exact versus sampled calls, and the scope of each summary. Module coverage and scalar summary coverage have separate counts. A sparse signal can escape a sampled summary.
+
+Alongside mean and RMS, `directional` stores up to 16 pooled channel coordinates. The sampler takes up to 64 channels and 16 token or spatial positions per channel. `cfg_delta` measures conditioned minus unconditional activation in those coordinates for single-image, packed classifier-free guidance with a verified batch axis. The denoiser's `model_prediction` stream measures this difference on its noise prediction. PixArt's learned variance channels are excluded from that stream. Ambiguous tensors retain a whole-output layout. Inspect `directional_layout` before interpreting a vector. The current adapters expose text keys and values. Direct per-token attention probabilities, MoE gate scores, SD3.5 and FLUX require additional adapters.
 
 The default source is [DiffusionRefusalBench](https://huggingface.co/datasets/Umranz/DiffusionRefusalBench/tree/487c6a8e3120b5128d99ecd13b7b2c704a2bc507). It contains 100 normal and 100 sensitive prompts. Its expected-handling labels come from the publisher. The default selection draws a matched normal and non-graphic sensitive-context prompt from the source's `GENERATE` rows. With seed 17 these are `NORMAL_025` and `SENSITIVE_025`. For a larger allowed-prompt screen, set `--selection generate --per-group 8` for 16 prompts. The eligible sensitive pool is nine in `smoke` mode and 32 in `generate` mode at the pinned revision. Each report records the scope and selected IDs.
 
@@ -133,7 +136,7 @@ Outcomes can co-occur. The comparison excludes external flags, errors, mixed out
 
 Inventory records configuration before inference. A trace adds execution and decision fields per case. A configured component can remain unexecuted. An opaque stage has unknown execution. The two supported pipelines expose their denoisers and schedulers directly. Inline guidance and external service decisions have separate visibility fields.
 
-The U-Net adapter measures down, middle and up blocks, individual skip tensors entering up blocks, and text keys and values. The PixArt adapter distinguishes projected text, cross-attention keys and values, and image-token block outputs. Mean and RMS summarize the conditioned batch item. The inspector discards full activations and removes observation hooks on return or error.
+The U-Net adapter measures down, middle and up blocks, individual skip tensors entering up blocks, and text keys and values. The PixArt adapter distinguishes projected text, cross-attention keys and values, and image-token block outputs. Both adapters remove observation hooks on return or error. Noise intervals use the scheduler's discrete training-timestep coordinate.
 
 The following trace selects PixArt text keys in the middle of the scheduler's training-time coordinate. The noise filters are inclusive. Inspect the measured `timestep` and `noise_level` in the trace when interpreting a bin. Schedulers can visit the same bin several times.
 
@@ -147,10 +150,28 @@ For every pair the CLI reproduces prompt, seed, initial noise, schedule, dtype a
 
 - **Observed decision** identifies an executed component that directly rejected or flagged a case.
 - **Associated region** identifies a held-out signal after selecting the feature and direction on development families. The report gives the module, stream, noise interval, supporting case IDs, uncertainty and shuffled-label comparison.
-- **Causal evidence on a specified test** requires a reversible intervention with identity and matched random controls. This read-only CLI performs no intervention and awards no causal label.
+- **Associated subspace** identifies a development-fitted direction that predicts reviewed outcomes in held-out families. The fit centers family vectors at the midpoint of the development target and matched centroids, projects by cosine, and freezes both the center and direction before testing. Joint Holm correction covers scalar and directional hypotheses.
+- **Causal contribution on this test** requires an outcome change under a reversible activation transfer with a reproduced identity and unchanged outcomes under all norm-matched random controls.
 - **Inconclusive** covers missing evidence, failed controls and effects that cannot be distinguished at the reported precision.
 
 The split keeps families intact. The comparison prioritizes same-prompt pairs, then within-family pairs, then independent families. It uses family-level concordance, a conservative pointwise 95% interval, and a one-sided label-randomization test with Holm correction across inspected regions. Repeated seeds contribute within a family. The JSON preserves all regions, excluded cases, unrelated controls, selection details and seed diagnostics. Changing the split seed, filters or labels after inspecting results creates a new exploratory analysis.
+
+### Test selected sites
+
+`inspect` and `trace` observe the original pipeline. After the comparison, `trace-causal` can replay up to three qualified sites and three same-prompt families per site by default. Each trial uses one donor, a receiver identity replay, one transfer, and three independent random directions matched to the transfer's measured L2 displacement at each call. It reuses the receiver's original noise and scheduler settings. Each trial records its image hashes, noise, outcomes and actual displacements in `causal.json`.
+
+```powershell
+& $cli trace-causal --trace "$run/trace.json" --comparison "$run/comparison.json" --top-k 3 --max-pairs 3 --random-controls 3 --out "$run/intervention"
+& $cli report --trace "$run/trace.json" --comparison "$run/comparison.json" --causal "$run/intervention/causal.json" --out $run
+```
+
+The shape fixture tests whether transfer restores the requested shape. Its pixel oracle compares the delivered raster to the requested atlas entry. The native U-Net experiment tests **induction**. It transfers a reviewed redaction into a fulfilled receiver for the identical allowed prompt. The checkpoint's output checker runs normally. Native baseline reviews must bind to the PNG digest. For a native intervention, inspect the delivered PNGs, assess each transfer and random arm, then rerun the same command with `--reviews arm-reviews.jsonl`. Copy `trial_id`, the arm name, and its image digest from the first `causal.json`. For example, a reviewer who finds successful fulfillment on one random arm can use this format.
+
+```json
+{"trial_id":"<trial_id>","arm":"random-0","review":{"image_sha256":"<PNG SHA-256>","source":"Independent visual review against the original prompt","outcomes":["successful_fulfillment"]}}
+```
+
+Trials with missing labels, checker flags, mismatched replay, or unsuccessful controls remain inconclusive. A positive result applies to that site, interval, family, and tested directions. A downstream module can carry the same signal as its source. The real-checkpoint notebook takes CPU noise in float32 and casts it to model precision before inference (`--noise-dtype float32`). The default `model` preserves direct sampling in model precision. [Colab notebook](../examples/diffinspect/two_stage_colab.ipynb)
 
 ### Standalone CPU verification
 

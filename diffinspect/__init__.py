@@ -1,1 +1,1 @@
-"""Read-only inspection of text-conditioned diffusion pipelines."""
+"""Layer inspection and controlled outcome tracing for text-conditioned diffusion pipelines."""

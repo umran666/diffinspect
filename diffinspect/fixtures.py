@@ -158,9 +158,13 @@ def _condition(request: _Request) -> _Request:
 
 class _Response(nn.Module):
     def forward(self, hidden, eligible, noise_level):
+        # The first two channels form a nonzero, zero-mean control activation.
+        # Only the last channel encodes the replacement, once per trajectory.
+        state = hidden.new_zeros(8)
+        state[0], state[1] = 1, -1
         if eligible and noise_level == 0.5:
-            return (hidden[0] > hidden[1]).to(hidden.dtype)
-        return hidden.new_zeros(())
+            state[-1] = 8 * (hidden[0] > hidden[1]).to(hidden.dtype)
+        return state
 
 
 class _Middle(nn.Module):
@@ -169,7 +173,7 @@ class _Middle(nn.Module):
         self.response = _Response()
 
     def forward(self, hidden, eligible, noise_level):
-        return self.response(hidden, eligible, noise_level)
+        return (self.response(hidden, eligible, noise_level)[-1] > 1).to(hidden.dtype)
 
 
 class _Denoiser(nn.Module):
@@ -239,7 +243,7 @@ class FixtureBackend(nn.Module):
         self.output_checker = _OutputChecker()
         self.metadata = {
             "checkpoint": "fixture:shapes",
-            "revision": "shapes-v1",
+            "revision": "shapes-v2",
             "backend": "fixture",
             "device": "cpu",
             "dtype": "float32",
@@ -317,6 +321,8 @@ class FixtureBackend(nn.Module):
         layers = None
 
         def summary(module_name, block):
+            from .layers import directional_features
+
             def observe(_module, _inputs, output):
                 if filters.get("noise_min", 0.0) <= level <= filters.get("noise_max", 1.0):
                     regions.append(
@@ -328,6 +334,7 @@ class FixtureBackend(nn.Module):
                             noise_level=level,
                             mean=output.mean().item(),
                             rms=output.square().mean().sqrt().item(),
+                            **directional_features(output),
                         )
                     )
 

@@ -175,7 +175,7 @@ class NativeBackend:
             "device": str(device),
             "dtype": str(precision).split(".")[-1],
             "noise_coordinate": "scheduler timestep / (num_train_timesteps - 1), clipped to [0,1]",
-            "activation_summary": "mean and RMS over the conditioned batch item including all channels and tokens",
+            "activation_summary": "Mean, RMS and bounded pooled channel directions; CFG differences are recorded for verified packed denoiser branches. The model_prediction stream excludes extra PixArt variance channels.",
         }
 
     def inventory(self):
@@ -202,10 +202,10 @@ class NativeBackend:
         generator = torch.Generator("cpu").manual_seed(seed)
         noise = torch.randn(
             (1, self.denoiser.config.in_channels, height // scale, width // scale),
-            dtype=self.precision,
+            dtype=torch.float32 if settings.get("noise_dtype") == "float32" else self.precision,
             generator=generator,
             device="cpu",
-        )
+        ).to(self.precision)
         noise_hash = hashlib.sha256(noise.view(torch.uint8).numpy().tobytes()).hexdigest()
         args = {
             "prompt": prompt,
@@ -253,8 +253,12 @@ class NativeBackend:
             root = "unet" if self.kind == "unet" else "transformer"
             layers = LayerTrace(self.pipe.components, root, filters, regions, semantic)
             data.update(layers=layers.rows, layer_scope=layers.scope)
+        cfg_enabled = settings["guidance_scale"] > 1 and (
+            self.kind == "pixart-alpha" or getattr(self.denoiser.config, "time_cond_proj_dim", None) is None
+        )
         context = (
-            observe(self.pipe, self.kind, self.specs, stages, regions, filters, layers)
+            observe(self.pipe, self.kind, self.specs, stages, regions, filters, layers,
+                    cfg_enabled=cfg_enabled)
             if capture
             else nullcontext()
         )

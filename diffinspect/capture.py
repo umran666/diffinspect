@@ -10,6 +10,8 @@ from functools import wraps
 
 import torch
 
+from .layers import _first_float, directional_features
+
 
 @dataclass(frozen=True)
 class Region:
@@ -172,7 +174,7 @@ def _wrap_method(stack, target, name, entered, returned=None):
 
 
 @contextmanager
-def observe(pipe, kind, specs, stages, regions, filters, layers=None):
+def observe(pipe, kind, specs, stages, regions, filters, layers=None, *, cfg_enabled=False):
     rows = {r["path"]: r for r in stages}
     for row in stages:
         if row["observability"] in ("observable", "absent"):
@@ -193,16 +195,27 @@ def observe(pipe, kind, specs, stages, regions, filters, layers=None):
     denoiser = getattr(pipe, root)
     timestep = None
     noise = None
+    cfg_pair = False
     train_steps = pipe.scheduler.config.num_train_timesteps
 
     def start_step(module, args, kwargs):
-        nonlocal timestep, noise
+        nonlocal timestep, noise, cfg_pair
         mark(root)
         t = kwargs.get("timestep", args[1] if len(args) > 1 else None)
         timestep = float(t.reshape(-1)[0].item()) if isinstance(t, torch.Tensor) else float(t)
         noise = max(0.0, min(1.0, timestep / max(1, train_steps - 1)))
+        latent_name = "sample" if kind == "unet" else "hidden_states"
+        latents = kwargs.get(latent_name, args[0] if args else None)
+        text = kwargs.get("encoder_hidden_states", args[2] if len(args) > 2 else None)
+        # These two native adapters pack one negative and one positive input in this
+        # order. Confirm the real call layout; shape alone is not evidence of CFG.
+        cfg_pair = (
+            cfg_enabled and isinstance(latents, torch.Tensor) and latents.ndim == 4
+            and latents.shape[0] == 2 and isinstance(text, torch.Tensor)
+            and text.ndim == 3 and text.shape[0] == 2
+        )
         if layers is not None:
-            layers.set_step(timestep, noise)
+            layers.set_step(timestep, noise, cfg_pair=cfg_pair)
 
     def record(region, stream, value):
         if layers is not None:
@@ -216,8 +229,8 @@ def observe(pipe, kind, specs, stages, regions, filters, layers=None):
             return
         if not isinstance(value, torch.Tensor) or value.ndim == 0 or value.numel() == 0:
             return
-        # There is one prompt. Both supported pipelines concatenate unconditioned then conditioned items.
-        conditional = value[-1:]
+        paired = cfg_pair and value.ndim >= 2 and value.shape[0] == 2
+        conditional = value[1:2] if paired else value
         mean, rms = _summary(conditional)
         if noise < 1 / 3:
             interval = "low [0,1/3)"
@@ -236,8 +249,19 @@ def observe(pipe, kind, specs, stages, regions, filters, layers=None):
                 "shape": list(conditional.shape),
                 "mean": mean,
                 "rms": rms,
+                **directional_features(value, cfg_pair=paired),
             }
         )
+
+    def after_prediction(module, args, result):
+        value = _first_float(result)
+        if value is None or value.ndim != 4:
+            return
+        # PixArt may also predict learned variance in the second channel group.
+        # This stream represents just the scheduler's model prediction.
+        if kind == "pixart-alpha" and value.shape[1] == 2 * module.config.in_channels:
+            value = value[:, :module.config.in_channels]
+        record(Region(root, root, "model_prediction", module), "model_prediction", value)
 
     def after_region(region):
         def hook(module, args, result):
@@ -280,6 +304,8 @@ def observe(pipe, kind, specs, stages, regions, filters, layers=None):
             stack.callback(handle.remove)
 
         retain(denoiser.register_forward_pre_hook(start_step, with_kwargs=True))
+        if _matches(root, filters.get("module")) and _matches(root, filters.get("block")):
+            retain(denoiser.register_forward_hook(after_prediction))
         retain(pipe.text_encoder.register_forward_pre_hook(stage_pre("text_encoder")))
         for method in ("_call_one", "_encode_plus"):
             if callable(getattr(pipe.tokenizer, method, None)):

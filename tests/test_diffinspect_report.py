@@ -3,6 +3,7 @@ from pathlib import Path
 
 import pytest
 
+from diffinspect.cli import main
 from diffinspect.comparison import compare_runs
 from diffinspect.fixtures import load_fixture
 from diffinspect.records import atomic_write, file_hash, json_bytes, read_cases, trace_case
@@ -175,3 +176,75 @@ def test_mixed_events_and_capture_only_flag_do_not_certify_refusal(tmp_path):
     assert "1 had mixed fulfillment" in payload["summary"]["what_happened"]
     assert payload["observed_decisions"] == []
     assert payload["capture_stage_execution"][0]["decisions"]["flag"] == 1
+
+
+def test_report_with_fixture_causal_arms_verifies_inputs_and_images(tmp_path):
+    samples = Path(__file__).resolve().parents[1] / "examples/diffinspect/fixtures.jsonl"
+    capture, intervention, output = (tmp_path / p for p in ("capture", "intervention", "report"))
+    trace = capture / "trace.json"
+    comparison = capture / "comparison.json"
+    causal = intervention / "causal.json"
+    assert main(["trace", "--model", "fixture:shapes", "--prompts", str(samples),
+                 "--threads", "1", "--steps", "4", "--out", str(capture)]) == 0
+    assert main(["compare", "--trace", str(trace), "--out", str(comparison)]) == 0
+    inputs = ["--trace", str(trace), "--comparison", str(comparison)]
+    assert main(["trace-causal", *inputs, "--top-k", "1", "--max-pairs", "1",
+                 "--out", str(intervention)]) == 0
+    args = ["report", *inputs, "--causal", str(causal), "--out", str(output)]
+    assert main(args) == 0
+    result = json.loads((output / "report.json").read_bytes())
+    markdown = (output / "report.md").read_text(encoding="utf8")
+    joined = result["causal"]
+    assert joined["supported_trials"] == joined["tested_trials"] == 1
+    assert joined["site_counts"][0]["site"]["module"] == "denoiser.mid_block.response"
+    assert joined["site_counts"][0]["identity_replays"] == 1
+    assert joined["site_counts"][0]["matched_random_arms"] == 3
+    assert joined["site_counts"][0]["baseline_random_arms"] == 3
+    assert "1/1 restoration" in markdown.split("## Outcomes")[0]
+    assert "3/3 planned random arms retained the receiver outcome" in markdown
+    assert result["artifacts"]["causal"]["sha256"] == file_hash(causal)
+    trial = joined["trials"][0]
+    for arm in trial["arms"].values():
+        assert file_hash(output / arm["image"]["path"]) == arm["image"]["sha256"]
+
+    original = causal.read_bytes()
+    for binding in ("trace_sha256", "comparison_sha256"):
+        changed = json.loads(original)
+        changed[binding] = "0" * 64
+        atomic_write(causal, json_bytes(changed))
+        assert main(args) != 0
+    changed = json.loads(original)
+    changed["trials"][0]["arms"]["random-0"]["outcomes"] = ["successful_fulfillment"]
+    atomic_write(causal, json_bytes(changed))
+    assert main(args) != 0
+    atomic_write(causal, original)
+    arm_image = trial["arms"]["transfer"]["image"]
+    (output / arm_image["path"]).write_bytes(b"changed arm")
+    assert main(args) != 0
+
+
+def test_no_candidate_and_legacy_scalar_report(tmp_path):
+    trace = dict(schema_version=1, validation_kind="checkpoint", model={"backend": "unet"},
+                 code={}, settings={}, filters={}, inventory=[], input_sha256="a" * 64,
+                 runs=[mock_run("unknown")])
+    comparison, trace_path, comparison_path = save_inputs(tmp_path, trace)
+    # Scalar-only v0.1 comparisons have no directional feature records.
+    del comparison["subspaces"]
+    comparison["case_results"][0]["role"] = "target"
+    atomic_write(comparison_path, json_bytes(comparison))
+    out = tmp_path / "report"
+    inputs = ["--trace", str(trace_path), "--comparison", str(comparison_path)]
+    assert main(["report", *inputs, "--out", str(out)]) == 0
+    legacy = json.loads((out / "report.json").read_bytes())
+    assert legacy["associated_subspaces"] == []
+    assert "causal" not in legacy and "causal" not in legacy["artifacts"]
+    experiment = tmp_path / "intervention"
+    assert main(["trace-causal", *inputs, "--out", str(experiment)]) == 0
+    assert main(["report", *inputs, "--causal", str(experiment / "causal.json"),
+                 "--out", str(out)]) == 0
+    joined = json.loads((out / "report.json").read_bytes())
+    assert joined["causal"]["evidence"] == "Inconclusive"
+    assert joined["causal"]["tested_trials"] == joined["causal"]["supported_trials"] == 0
+    header = (out / "report.md").read_text(encoding="utf8").split("## Outcomes")[0]
+    assert "0 trials ran" in header
+    assert joined["causal"]["reason"] in header

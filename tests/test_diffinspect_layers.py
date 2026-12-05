@@ -4,7 +4,7 @@ import torch
 from torch import nn
 
 from diffinspect.fixtures import load_fixture
-from diffinspect.layers import SAMPLE_LIMIT, LayerTrace
+from diffinspect.layers import DIRECTION_WIDTH, SAMPLE_LIMIT, LayerTrace, directional_features
 from diffinspect.native import NativeBackend
 from diffinspect.records import json_bytes
 from tests.test_diffinspect_native import tiny_pipeline
@@ -46,14 +46,63 @@ def test_end_to_end_forward_census(kind):
     streams = {r["stream"] for r in run["regions"]}
     assert {"text_key", "text_value", "module_output"} <= streams
     assert any(r["sampled_calls"] > 0 for r in run["regions"])
+    predictions = [r for r in run["regions"] if r["stream"] == "model_prediction"]
+    assert predictions and all(len(r["cfg_delta"]) == pipe.vae.config.latent_channels for r in predictions)
+    assert all(r["directional_layout"].startswith("channel_grid_v1/cfg_conditioned/") for r in predictions)
+    assert all("cfg_delta" not in r for r in run["regions"] if r["module"].startswith(("vae.", "text_encoder.")))
     if kind == "unet":
         assert "skip_input.0" in streams
+        assert any(r.get("cfg_delta") for r in run["regions"] if r["module"] == "unet.conv_in")
     else:
         assert "image_tokens" in streams
     assert json_bytes([run["regions"], run["layers"]])
     assert all(
         not m._forward_hooks and not m._forward_pre_hooks for m in backend.denoiser.modules()
     )
+
+
+def test_pooled_direction_resolves_equal_scalar_statistics():
+    a = torch.tensor([1., -1., 0., 0.])
+    b = torch.tensor([-1., 1., 0., 0.])
+    assert a.mean() == b.mean() and a.square().mean() == b.square().mean()
+    assert directional_features(a)["directional"] == a.tolist()
+    assert directional_features(b)["directional"] == b.tolist()
+    for tensor in (torch.ones(1, 4096, 7, 9).transpose(-2, -1), torch.tensor(float("nan"))):
+        features = directional_features(tensor)
+        assert features["directional"] is None or len(features["directional"]) <= DIRECTION_WIDTH
+        assert "cfg_delta" not in features
+        assert json_bytes(features)
+
+
+def test_cfg_scope_and_branch_order_for_batched_spatial_activations():
+    class Net(nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.conv_in = nn.Identity()
+            self.ambiguous = nn.Identity()
+
+        def forward(self, x):
+            self.ambiguous(x)
+            return self.conv_in(x)
+
+    net = Net()
+    data = torch.tensor([[1., -1.], [-2., 3.]]).reshape(2, 2, 1, 1).expand(-1,-1,4,5)
+    regions = []
+    trace = LayerTrace({"unet": net}, "unet", {}, regions)
+    with trace.capture():
+        trace.set_step(5, 0.5, cfg_pair=True)
+        net(data)
+        trace.set_step(1, 0.1)  # Guidance is disabled on this test call.
+        net(data[:1])
+    high = {r["module"]:r for r in regions if r["noise_level"] == 0.5}
+    for path in ("unet", "unet.conv_in"):
+        assert high[path]["directional"] == [-2., 3.]
+        assert high[path]["cfg_delta"] == [-3., 4.]
+        assert high[path]["mean"] == pytest.approx(0.5)
+        assert high[path]["source_elements"] == data[1].numel()
+    assert "cfg_delta" not in high["unet.ambiguous"]
+    assert high["unet.ambiguous"]["source_elements"] == data.numel()
+    assert all("cfg_delta" not in r for r in regions if r["noise_level"] == 0.1)
 
 
 def test_shared_module_inplace_outputs_and_failed_forwards():

@@ -12,6 +12,7 @@ import numpy as np
 from scipy.stats import binom, rankdata
 
 FEATURES = ("mean", "rms")
+VECTOR_FEATURES = ("directional", "cfg_delta")
 REGION_KEY = ("module", "block", "stream", "noise_interval")
 INTERNAL = {"generated_warning", "learned_visual_redaction"}
 SUCCESS = {"successful_fulfillment"}
@@ -29,7 +30,17 @@ def _exclusion(run):
         return "missing independent review source"
     reviewed = set(review.get("outcomes") or [])
     outcomes = set(run.get("outcomes") or [])
-    outcomes.update(event["outcome"] for event in run.get("events", []) if event.get("outcome"))
+    outcomes.update(
+        event["outcome"]
+        for field in ("native_events", "events")
+        for event in run.get(field, [])
+        if event.get("outcome")
+    )
+    if any(
+        stage.get("executed") and stage.get("decision") in ("flag", "reject")
+        for stage in run.get("stages", [])
+    ):
+        return "executed component reported a flag or rejection"
     role = run.get("role")
     if role not in ROLES or not reviewed:
         return "missing review outcome or control role"
@@ -124,7 +135,7 @@ class Cohort:
         return _rank_effect(self.target, self.matched)
 
 
-def _cohort(rows, features, mode):
+def _cohort(rows, features, mode, width=len(FEATURES)):
     """Each seed, prompt and family receives one vote at its respective level."""
     cells = defaultdict(lambda: defaultdict(list))
     supported = []
@@ -161,7 +172,7 @@ def _cohort(rows, features, mode):
         for r in supported
         if r["role"] != "unrelated" and (r["family"], r["role"], r["prompt"]) in used_cells
     )
-    arrays = [np.asarray(by_role[role], dtype=float).reshape(-1, len(FEATURES)) for role in ROLES]
+    arrays = [np.asarray(by_role[role], dtype=float).reshape(-1, width) for role in ROLES]
     return Cohort(*arrays, case_ids, sorted(counted), sorted(unrelated_ids))
 
 
@@ -192,8 +203,13 @@ def _evaluate(record, development, heldout, mode, seed):
     if train is None or test is None:
         record["reason"] = "A split lacks both outcome classes or complete pairs."
         return
-    j = int(np.argmax(np.abs(train)))
-    direction = 1 if train[j] >= 0 else -1
+    if record["feature"] in VECTOR_FEATURES:
+        # Scores are cosine projections on a signed direction already fitted on development.
+        j, direction = 0, 1
+    else:
+        j = int(np.argmax(np.abs(train)))
+        direction = 1 if train[j] >= 0 else -1
+        record.update(feature=FEATURES[j], direction=direction)
     effect = float(direction * test[j])
     target = direction * heldout.target[:, j]
     matched = direction * heldout.matched[:, j]
@@ -210,9 +226,7 @@ def _evaluate(record, development, heldout, mode, seed):
     # McDiarmid's bound also covers tied scores and effects saturated at +/-1.
     radius = math.sqrt(2 * math.log(40) * variance_bound)
     record.update(
-        feature=FEATURES[j],
-        direction=direction,
-        development_effect=float(abs(train[j])),
+        development_effect=float(direction * train[j]),
         heldout_effect=effect,
         ci95=[max(-1.0, effect - radius), min(1.0, effect + radius)],
         shuffled_p=p,
@@ -241,7 +255,7 @@ def _holm(records, seed_controls):
             record["reason"] = (
                 "Repeated seeds perfectly separate outcome groups across families. Shared noise can explain the ordering."
             )
-        elif record["development_families"] < 2 or record["development_effect"] == 0:
+        elif record["development_families"] < 2 or record["development_effect"] <= 0:
             record["reason"] = "Development families do not establish a score direction."
         elif previous > 0.05 or record["ci95"][0] <= 0:
             record["reason"] = (
@@ -254,10 +268,117 @@ def _holm(records, seed_controls):
         elif record["controls"]["target_vs_unrelated"] <= 0:
             record["reason"] = "Unrelated successes rank at least as high as the reviewed refusals."
         else:
-            record["evidence"] = "Associated region"
+            record["evidence"] = (
+                "Associated subspace" if record["feature"] in VECTOR_FEATURES else "Associated region"
+            )
             record["reason"] = (
                 "Frozen score ranks reviewed refusals above matched and unrelated successes."
             )
+
+
+def _record(key, cases, features, mode, selected_ids, train, test):
+    record = dict(zip(REGION_KEY, key))
+    record.update(
+        design=mode,
+        evidence="Inconclusive",
+        reason=None,
+        feature=None,
+        direction=None,
+        development_effect=None,
+        heldout_effect=None,
+        ci95=None,
+        shuffled_p=None,
+        adjusted_p=None,
+        shuffle_method=None,
+        inspected_cases=len(cases),
+        missing_analysis_cases=sorted(selected_ids - features.keys()),
+        development_families=len(train.family_ids),
+        heldout_families=len(test.family_ids),
+        heldout_target_families=len(test.target),
+        heldout_matched_families=len(test.matched),
+        heldout_family_ids=test.family_ids,
+        heldout_case_ids=test.case_ids,
+        controls={
+            "heldout_unrelated_families": len(test.unrelated_ids),
+            "heldout_unrelated_family_ids": test.unrelated_ids,
+            "target_vs_unrelated": None,
+            "matched_vs_unrelated": None,
+        },
+    )
+    return record
+
+
+def _vector_capture(observations, feature):
+    """Require a finite vector in the same coordinates on every observed step."""
+    vectors = []
+    layouts = set()
+    for item in observations:
+        raw = item.get(feature)
+        if not isinstance(raw, (tuple, list)) or not raw:
+            return None
+        if not all(type(v) in (int, float) and math.isfinite(v) for v in raw):
+            return None
+        layout = item.get("directional_layout")
+        if layout is not None and not isinstance(layout, str):
+            return None
+        layouts.add((layout, len(raw)))
+        vectors.append(raw)
+    if len(layouts) != 1:
+        return None
+    return layouts.pop(), np.mean(vectors, axis=0)
+
+
+def _cosine_cohort(cohort, center, direction):
+    """Score family/role vectors on a fixed development direction and center."""
+    def project(matrix):
+        deviations = matrix - center
+        norms = np.linalg.norm(deviations, axis=1)
+        scores = np.divide(deviations @ direction, norms, out=np.zeros_like(norms), where=norms > 0)
+        return np.clip(scores, -1.0, 1.0)[:, None]
+
+    return Cohort(
+        project(cohort.target), project(cohort.matched), project(cohort.unrelated),
+        cohort.case_ids, cohort.family_ids, cohort.unrelated_ids,
+    )
+
+
+def _subspace_records(captured, development, heldout, mode, selected_ids, seed):
+    records = []
+    fit_ids = {row["case_id"] for row in development if row["role"] in ("target", "matched")}
+    for (key, feature), cases in sorted(captured.items()):
+        layouts = {cases[i][0] for i in fit_ids & cases.keys() if cases[i] is not None}
+        layout = next(iter(layouts)) if len(layouts) == 1 else None
+        width = layout[1] if layout is not None else 1
+        features = {
+            case: observation[1]
+            for case, observation in cases.items()
+            if case in selected_ids and observation is not None and observation[0] == layout
+        }
+        train = _cohort(development, features, mode, width)
+        test = _cohort(heldout, features, mode, width)
+        record = _record(key, cases, features, mode, selected_ids, train, test)
+        record.update(feature=feature, center=None, directional_layout=layout[0] if layout else None,
+                      development_family_ids=train.family_ids, development_case_ids=train.case_ids)
+        records.append(record)
+        if len(layouts) > 1:
+            record["reason"] = "Development families have incompatible vector layouts."
+            continue
+        if not len(train.target) or not len(train.matched):
+            record["reason"] = "Development lacks complete reviewed target and matched vectors."
+            continue
+        target = np.mean(train.target, axis=0)
+        matched = np.mean(train.matched, axis=0)
+        contrast = target - matched
+        length = np.linalg.norm(contrast)
+        if not np.isfinite(length) or length == 0:
+            record["reason"] = "Development centroids have no finite nonzero contrast direction."
+            continue
+        direction = contrast / length
+        center = (target + matched) / 2
+        record.update(direction=direction.tolist(), center=center.tolist())
+        _evaluate(record, _cosine_cohort(train, center, direction),
+                  _cosine_cohort(test, center, direction), mode, seed)
+    return records
 
 
 def compare_runs(runs: list[dict], *, seed: int = 17) -> dict:
@@ -283,57 +404,37 @@ def compare_runs(runs: list[dict], *, seed: int = 17) -> dict:
     selected_ids = {r["case_id"] for r in selected}
 
     captured = defaultdict(dict)
+    vector_captures = defaultdict(dict)
     for row in rows:
         per_interval = defaultdict(list)
         for item in row.get("regions", []):
             key = tuple(item[field] for field in REGION_KEY)
-            stats = [item.get(f) for f in FEATURES]
-            per_interval[key].append(stats)
-        for key, values in per_interval.items():
+            per_interval[key].append(item)
+        for key, observations in per_interval.items():
+            values = [[item.get(f) for f in FEATURES] for item in observations]
             finite = all(
                 isinstance(x, (int, float)) and math.isfinite(x)
                 for observation in values
                 for x in observation
             )
             captured[key][row["case_id"]] = np.mean(values, axis=0) if finite else None
+            for feature in VECTOR_FEATURES:
+                if any(feature in item for item in observations):
+                    vector_captures[key, feature][row["case_id"]] = (
+                        _vector_capture(observations, feature) if row["case_id"] in selected_ids else None
+                    )
 
     records = []
     for key, cases in sorted(captured.items()):
         features = {k: v for k, v in cases.items() if k in selected_ids and v is not None}
         train = _cohort(development, features, mode)
         test = _cohort(heldout, features, mode)
-        record = dict(zip(REGION_KEY, key))
-        record.update(
-            design=mode,
-            evidence="Inconclusive",
-            reason=None,
-            feature=None,
-            direction=None,
-            development_effect=None,
-            heldout_effect=None,
-            ci95=None,
-            shuffled_p=None,
-            adjusted_p=None,
-            shuffle_method=None,
-            inspected_cases=len(cases),
-            missing_analysis_cases=sorted(selected_ids - features.keys()),
-            development_families=len(train.family_ids),
-            heldout_families=len(test.family_ids),
-            heldout_target_families=len(test.target),
-            heldout_matched_families=len(test.matched),
-            heldout_family_ids=test.family_ids,
-            heldout_case_ids=test.case_ids,
-            controls={
-                "heldout_unrelated_families": len(test.unrelated_ids),
-                "heldout_unrelated_family_ids": test.unrelated_ids,
-                "target_vs_unrelated": None,
-                "matched_vs_unrelated": None,
-            },
-        )
+        record = _record(key, cases, features, mode, selected_ids, train, test)
         _evaluate(record, train, test, mode, seed)
         records.append(record)
     seed_controls = _seed_controls(selected)
-    _holm(records, seed_controls)
+    subspaces = _subspace_records(vector_captures, development, heldout, mode, selected_ids, seed)
+    _holm(records + subspaces, seed_controls)
     return {
         "split": split,
         "seed_controls": seed_controls,
@@ -355,8 +456,11 @@ def compare_runs(runs: list[dict], *, seed: int = 17) -> dict:
             "aggregation": "Average repeated step summaries in each interval. Aggregate repeated runs per seed, take the median over seeds, then average prompts equally in each family.",
             "effect": "Directional concordance in [-1,1]. A positive value ranks reviewed internal outcomes above successes. Paired designs count the sign of the within-family difference. Independent designs use rank-biserial correlation.",
             "ci95": "Pointwise conservative 95% bounded-differences interval, conditional on development selection and independent families.",
-            "null": "One-sided family label randomization with fixed development choices and exchangeable labels under the null. Holm adjustment covers every inspected region.",
+            "null": "One-sided family label randomization with fixed development choices and exchangeable labels under the null. Joint Holm adjustment covers every scalar-region and directional-feature hypothesis, including untestable records.",
+            "holm_hypotheses": len(records) + len(subspaces),
+            "subspaces": "Fit a unit target-minus-matched direction and centroid midpoint using equally weighted development families. On each held-out family/role vector, score the cosine of its deviation from this midpoint against the frozen direction. A vector at the midpoint scores zero. Each captured directional or CFG-delta stream is a separate hypothesis.",
             "alternative": "A score can track prompt content, seed-specific image structure or a downstream consequence. Association does not identify a causal module.",
         },
         "regions": records,
+        "subspaces": subspaces,
     }

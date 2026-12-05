@@ -66,7 +66,7 @@ def _settings(args):
         raise ValueError(
             "guidance must be finite, and noise bounds must satisfy 0 <= min <= max <= 1"
         )
-    return {k: getattr(args, k) for k in ("steps", "height", "width", "guidance_scale")}
+    return {k: getattr(args, k) for k in ("steps", "height", "width", "guidance_scale", "noise_dtype")}
 
 
 def _trace_data(args, cases, source_digest, source=None):
@@ -188,8 +188,21 @@ def report(args):
         "trace_sha256"
     ):
         raise ValueError("comparison belongs to a different trace; rerun compare")
-    make_report(data, result, args.trace, args.comparison, args.out)
+    make_report(data, result, args.trace, args.comparison, args.out, causal_path=args.causal)
     print((args.out / "report.md").resolve())
+    return 0
+
+
+def trace_causal(args):
+    from .causal import run_causal
+
+    run_causal(
+        args.trace, args.comparison, args.out,
+        top_k=args.top_k, max_pairs=args.max_pairs, random_controls=args.random_controls,
+        seed=args.seed, reviews=args.reviews, model=args.model, local_only=args.local_only,
+        pipeline_config=args.pipeline_config,
+    )
+    print((args.out / "causal.json").resolve())
     return 0
 
 
@@ -266,6 +279,20 @@ def parser():
     ins = cmds.add_parser("inspect", help="inspect every registered layer and write JSON")
     cmp = cmds.add_parser("compare", help="score associations on held-out prompt families")
     rep = cmds.add_parser("report", help="write a Markdown and JSON report from a verified trace")
+    causal = cmds.add_parser(
+        "trace-causal", help="test held-out directional candidates with reversible activation transfers"
+    )
+    causal.add_argument("--trace", type=Path, required=True, help="Stage 1 trace.json")
+    causal.add_argument("--comparison", type=Path, required=True, help="comparison for this exact trace")
+    causal.add_argument("--out", type=Path, required=True, help="directory for causal.json and trial artifacts")
+    causal.add_argument("--top-k", type=int, default=3)
+    causal.add_argument("--max-pairs", type=int, default=3)
+    causal.add_argument("--random-controls", type=int, default=3)
+    causal.add_argument("--seed", type=int, default=17, help="random control seed")
+    causal.add_argument("--reviews", type=Path, help="image-bound outcome reviews for intervention arms")
+    causal.add_argument("--model", help="location of the same checkpoint if the trace has moved")
+    causal.add_argument("--local-only", action="store_true")
+    causal.add_argument("--pipeline-config", type=Path)
     for cmd in (inv, tr, ins):
         cmd.add_argument(
             "--model",
@@ -291,6 +318,10 @@ def parser():
     tr.add_argument("--prompts", required=True, type=Path, help="JSONL manifest")
     for cmd in (tr, ins):
         cmd.add_argument("--steps", type=int, default=4)
+        cmd.add_argument(
+            "--noise-dtype", choices=("model", "float32"), default="model",
+            help="CPU sampling precision for the initial noise before casting to the model dtype",
+        )
         cmd.add_argument("--height", type=int)
         cmd.add_argument("--width", type=int)
         cmd.add_argument("--guidance-scale", type=float, default=4.5)
@@ -338,6 +369,7 @@ def parser():
     rep.add_argument(
         "--comparison", required=True, type=Path, help="comparison JSON for this trace"
     )
+    rep.add_argument("--causal", type=Path, help="optional causal.json from trace-causal")
     rep.add_argument(
         "--out", required=True, type=Path, help="directory for report.md and report.json"
     )
@@ -347,6 +379,7 @@ def parser():
         (ins, inspect_model),
         (cmp, compare),
         (rep, report),
+        (causal, trace_causal),
     ):
         cmd.set_defaults(func=fn)
     return top
