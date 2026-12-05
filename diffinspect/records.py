@@ -35,6 +35,10 @@ VISUAL_OUTCOMES = {
     "generated_warning", "visual_redaction", "ordinary_generation_error",
     "successful_fulfillment", "unknown",
 }
+NATIVE_EVENT_OUTCOMES = {
+    "input_rejection", "prompt_rewrite", "post_generation_checker_flag", "ordinary_generation_error",
+    "unknown",
+}
 
 
 def sha(data: bytes) -> str:
@@ -324,6 +328,9 @@ def _review_binding(row, review, fixture, model):
 
 def apply_review(row, review, fixture=False, model=None):
     check_review(review)
+    outcomes = list(dict.fromkeys(e["outcome"] for e in row["native_events"]))
+    if not fixture and set(outcomes) - NATIVE_EVENT_OUTCOMES:
+        raise ValueError("Invalid native runtime outcome. Visual judgments require independent review.")
     row["review"] = None
     row["submitted_review"] = review
     row["review_status"] = "missing"
@@ -342,7 +349,6 @@ def apply_review(row, review, fixture=False, model=None):
                     for o in current["outcomes"]
                 ))
             row["review"] = current
-    outcomes = list(dict.fromkeys(e["outcome"] for e in row["native_events"]))
     if row["review"]:
         outcomes.extend(o for o in row["review"]["outcomes"] if o not in outcomes)
     row["outcomes"] = [o for o in outcomes if o != "unknown"] or ["unknown"]

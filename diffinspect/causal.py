@@ -12,9 +12,10 @@ import torch
 
 from .adapters import causal_nomination
 from .cli import load_trace
-from .comparison import _exclusion
-from .layers import _has_batch_contract, _interval
+from .comparison import _checker_exclusion, _exclusion
+from .layers import _interval
 from .records import (
+    NATIVE_EVENT_OUTCOMES,
     SCHEMA,
     apply_review,
     atomic_write,
@@ -102,9 +103,8 @@ def _verified_cases(trace, comparison, fixture):
 
 def _checker_intact(stages):
     return all(
-        s.get("executed") is True and s.get("decision") == "pass"
-        for s in stages
-        if s.get("stage") == "output_checker" and s.get("configured")
+        _checker_exclusion(s) is None and (not s.get("configured") or s.get("executed") is True)
+        for s in stages if s.get("stage") == "output_checker"
     )
 
 
@@ -222,12 +222,15 @@ class _TrialHooks:
 
     def __init__(self, backend, site, settings, filters):
         self.backend = backend
+        self.contract = causal_nomination(backend.metadata)
+        if self.contract is None or not site["module"].startswith(self.contract.module_prefix):
+            raise ValueError("The installed adapter cannot replay the recorded site.")
         self.fixture = backend.metadata["backend"] == "fixture"
         self.root = backend.denoiser
         self.site = self.root.get_submodule(site["module"].split(".", 1)[1])
         self.path = site["module"]
-        self.semantic = not self.fixture and any(
-            r.path == self.path and r.stream == site["stream"] for r in backend.specs
+        self.semantic = any(
+            r.path == self.path and r.stream == site["stream"] for r in getattr(backend, "specs", ())
         )
         self.interval = site["noise_interval"]
         self.noise_min = filters.get("noise_min", 0.0)
@@ -245,29 +248,9 @@ class _TrialHooks:
         def step(module, args, kwargs):
             state["step"] += 1
             state["call"] = 0
-            if self.fixture:
-                t = state["step"]
-                level = float(args[2])
-            else:
-                timestep = kwargs["timestep"] if "timestep" in kwargs else args[1]
-                sample = kwargs["sample"] if "sample" in kwargs else args[0]
-                text = kwargs.get(
-                    "encoder_hidden_states", args[2] if len(args) > 2 else None
-                )
-                t = float(torch.as_tensor(timestep).reshape(-1)[0].item())
-                train_steps = self.backend.pipe.scheduler.config.num_train_timesteps
-                level = min(1.0, max(0.0, t / max(1, train_steps - 1)))
-                state["paired"] = (
-                    self.settings["guidance_scale"] > 1
-                    and getattr(self.root.config, "time_cond_proj_dim", None) is None
-                    and isinstance(sample, torch.Tensor)
-                    and sample.ndim == 4
-                    and sample.shape[0] == 2
-                    and isinstance(text, torch.Tensor)
-                    and text.ndim == 3
-                    and text.shape[0] == 2
-                )
-            state["time"] = t
+            state["time"], level, state["paired"] = self.contract.coordinate(
+                self.backend, self.settings, args, kwargs, state["step"]
+            )
             state["active"] = (
                 self.noise_min <= level <= self.noise_max
                 and _interval(level) == self.interval
@@ -287,21 +270,10 @@ class _TrialHooks:
                 raise ValueError(
                     "Candidate output has no supported floating tensor at the selected site."
                 )
-            branch = value
-            if not self.fixture:
-                contracted = self.semantic or _has_batch_contract(
-                    self.path, module, args, kwargs
-                )
-                if not (
-                    state["paired"]
-                    and contracted
-                    and value.ndim >= 2
-                    and value.shape[0] == 2
-                ):
-                    raise ValueError(
-                        "Candidate lacks a verified conditioned CFG branch on replay."
-                    )
-                branch = value[1:2]
+            selection = self.contract.output_slice(
+                self.path, module, args, kwargs, value, state["paired"], self.semantic
+            )
+            branch = value if selection is None else value[selection]
             if branch.numel() < 2:
                 raise ValueError(
                     "The activation lacks a multidimensional random-direction control."
@@ -326,12 +298,12 @@ class _TrialHooks:
                 measured[key] = 0.0
             elif arm == "transfer":
                 donor = self.saved[key].to(branch)
-                if strength != 1.0:
-                    if not self.fixture:
-                        raise ValueError("Dose experiments require the programmed shapes fixture.")
-                    replacement = torch.lerp(branch, donor, strength)
-                else:
+                if strength == 1.0:
                     replacement = donor
+                elif strength == 0.0:
+                    replacement = branch
+                else:
+                    replacement = torch.lerp(branch, donor, strength)
                 norm = float((replacement.float() - branch.float()).norm())
                 if not math.isfinite(norm):
                     raise ValueError("Non-finite activation displacement.")
@@ -351,9 +323,9 @@ class _TrialHooks:
                 if not math.isfinite(measured[key]):
                     raise ValueError("Non-finite randomized activation displacement.")
             changed = replacement
-            if not self.fixture:
+            if selection is not None:
                 changed = value.clone()
-                changed[-1:] = replacement
+                changed[selection] = replacement
             if type(output) is tuple:
                 return (changed, *output[1:])
             if type(output) is list:
@@ -367,12 +339,7 @@ class _TrialHooks:
             stack.callback(
                 self.site.register_forward_hook(intervene, with_kwargs=True).remove
             )
-            # Native arms need a receipt from the checker whose pass we verify.
-            # The fixture already records its directly invoked checker.
-            monitor = {} if self.fixture else {"checker_only": True}
-            result = self.backend.run(
-                row["prompt"], row["seed"], self.settings, {}, capture=False, **monitor
-            )
+            result = self.backend.run_replay(row["prompt"], row["seed"], self.settings)
         if result["image"] is None:
             errors = [
                 e.get("detail", e.get("outcome", "missing image"))
@@ -431,6 +398,8 @@ def _label_arm(receipt, row, arm, review, fixture, model):
     events = receipt.get("observed_events")
     if not isinstance(events, list) or not all(isinstance(event, str) for event in events):
         raise _ReviewMismatch("A causal arm requires its recorded outcome events.")
+    if not fixture and set(events) - NATIVE_EVENT_OUTCOMES:
+        raise _ReviewMismatch("Invalid native arm runtime outcome. Visual judgments require independent review.")
     if set(events) - {SUCCESS, REDACTION}:
         return events, "runtime event"
     if fixture:
@@ -442,7 +411,8 @@ def _label_arm(receipt, row, arm, review, fixture, model):
             "visual_redaction" if o == REDACTION else o for o in review["outcomes"]
         ], review["source"]
     baseline_review = row.get("review") or {}
-    if (arm in ("donor", "identity") and receipt.get("reproduces_recorded_baseline") is True
+    if ((arm in ("donor", "identity", "recovery") or receipt.get("configured_strength") == 0.0)
+            and receipt.get("reproduces_recorded_baseline") is True
             and baseline_review.get("source_kind") == "human"
             and baseline_review.get("image_sha256") == receipt["image"]["sha256"]):
         return baseline_review["outcomes"], "reproduced reviewed baseline"
@@ -458,8 +428,8 @@ def _experiment(
     direction = direction or ("restoration" if fixture else "induction")
     if direction not in ("restoration", "induction") or not 0 <= strength <= 1:
         raise ValueError("Invalid trial direction or strength.")
-    if not fixture and (direction != "induction" or strength != 1.0 or recovery):
-        raise ValueError("Dose, reciprocal, and recovery experiments require the programmed shapes fixture.")
+    if not fixture and direction != "induction":
+        raise ValueError("Checkpoint trials support induction only.")
     donor, receiver = (fulfilled, refused) if direction == "restoration" else (refused, fulfilled)
     site = {
         k: candidate[k]
@@ -511,13 +481,13 @@ def _experiment(
             )
             result, measured = hooks.run(row, name, arm_seed, strength)
             rec = _arm_receipt(result, measured, hooks, row, out)
+            if name != "donor":
+                rec["configured_strength"] = 0.0 if name in ("identity", "recovery") else strength
             trial["arms"][name] = rec
             supplied = reviews.pop((trial_id, name), None)
             outcomes, source = _label_arm(rec, row, name, supplied, fixture,
                                           recorded_model if recorded_model is not None else backend.metadata)
             rec.update(outcomes=outcomes, assessment_source=source)
-            if name != "donor":
-                rec["configured_strength"] = 0.0 if name in ("identity", "recovery") else strength
             if supplied:
                 rec["review"] = supplied
             if not rec["initial_noise_match"]:
@@ -588,15 +558,86 @@ def _experiment(
     return trial
 
 
-def validate_fixture_series(plan, trials, controls, cases):
+def _measured_displacements(arm):
+    entries = arm.get("displacements")
+    if not isinstance(entries, list) or not entries or len(entries) != arm.get("applied_calls"):
+        raise ValueError("Displacement records must be finite and complete.")
+    values = {}
+    for entry in entries:
+        if not isinstance(entry, dict):
+            raise ValueError("Invalid displacement record.")
+        step, time, call, value = (entry.get(k) for k in ("step", "timestep", "call", "l2"))
+        if (type(step) is not int or step < 0 or type(call) is not int or call < 0
+                or type(time) not in (int, float) or not math.isfinite(time)
+                or type(value) not in (int, float) or not math.isfinite(value) or value < 0
+                or (step, time, call) in values):
+            raise ValueError("Displacement records must have unique calls and finite measurements.")
+        values[step, time, call] = value
+    return values
+
+
+def validate_trial_controls(trial, cases, *, fixture, direction, strength, dose):
+    """Verify the measured receipts behind a supported change or a passing zero-dose control."""
+    arms = trial["arms"]
+    receiver = cases[trial["receiver_case"]]["native_image"]["sha256"]
+    baseline = REDACTION if direction == "restoration" else SUCCESS
+    magnitude = _measured_displacements(arms["transfer"])
+    for name, arm in arms.items():
+        source = cases[trial["donor_case" if name == "donor" else "receiver_case"]]
+        parity = source["parity"]
+        stages = arm.get("output_checker")
+        if (parity.get("passed") is not True or arm.get("initial_noise_match") is not True
+                or not parity.get("native_noise_sha256")
+                or arm.get("initial_noise_sha256") != parity["native_noise_sha256"]
+                or not isinstance(stages, list) or any(not isinstance(s, dict) for s in stages)
+                or _checker_paths(stages) != _checker_paths(source["stages"])
+                or not _checker_intact(stages) or not _checker_intact(source["stages"])):
+            raise ValueError("Replay noise or checker controls failed.")
+        identity = name in ("identity", "recovery")
+        if strength == 0 or identity or name == "donor":
+            events = sorted({event["outcome"] for event in source["native_events"]})
+            if (arm.get("reproduces_recorded_baseline") is not True
+                    or arm["image"]["sha256"] != source["native_image"]["sha256"]
+                    or arm.get("observed_events") != events
+                    or (not fixture and (not parity.get("native_raw_sha256")
+                                         or arm.get("raw_output_sha256") != parity["native_raw_sha256"]))):
+                raise ValueError("The arm differs from its recorded baseline.")
+        if name == "donor":
+            continue
+        if (identity or strength == 0) and arm.get("outcomes") != [baseline]:
+            raise ValueError("Receiver baseline or recovery outcome changed.")
+        # Before dose plans, an untouched identity replay recorded its call count,
+        # baseline hashes and decisions, but no per-call displacement measurements.
+        if (name == "identity" and not dose and "configured_strength" not in trial
+                and "configured_strength" not in arm and arm.get("displacements") == []
+                and arm.get("applied_calls") == len(magnitude)):
+            continue
+        values = magnitude if name == "transfer" else _measured_displacements(arm)
+        expected_strength = 0 if identity else strength
+        # Older single-strength trials recorded only the measured displacement.
+        if ((dose or "configured_strength" in arm) and arm.get("configured_strength") != expected_strength
+                or values.keys() != magnitude.keys() or (identity and any(values.values()))
+                or (name.startswith("random-") and (arm.get("norm_matched") is not True or
+                    any(not math.isclose(v, magnitude[k], rel_tol=0.02, abs_tol=1e-7) for k, v in values.items())))):
+            raise ValueError("Dose or measured control displacement disagrees.")
+        if strength == 0 and any(values.values()):
+            raise ValueError("Zero-strength arm failed baseline replay.")
+    if trial["evidence"] == EVIDENCE and (
+        strength == 0 or not any(magnitude.values()) or arms["transfer"]["image"]["sha256"] == receiver
+    ):
+        raise ValueError("A supported trial requires a positive displacement and a changed output.")
+
+
+def validate_dose_series(plan, trials, controls, cases, *, fixture):
     """Recheck complete dose grids and measured controls before reporting a supported trial."""
     strengths = plan.get("strengths")
     directions = plan.get("directions")
+    supported = (["restoration"], ["restoration", "induction"]) if fixture else (["induction"],)
     if (not isinstance(strengths, list) or not 2 <= len(strengths) <= 6
             or any(type(s) not in (int, float) or not math.isfinite(s) or not 0 <= s <= 1 for s in strengths)
             or sorted(set(strengths)) != strengths or strengths[0] != 0 or strengths[-1] != 1
-            or directions not in (["restoration"], ["restoration", "induction"])):
-        raise ValueError("Invalid fixture dose plan.")
+            or directions not in supported):
+        raise ValueError("Invalid dose plan for the recorded backend.")
     series = defaultdict(dict)
     expected_grid = {(d, s) for d in directions for s in strengths}
     names = {"donor", "identity", "recovery", "transfer", *(f"random-{i}" for i in range(controls))}
@@ -604,8 +645,8 @@ def validate_fixture_series(plan, trials, controls, cases):
         d, s = t.get("direction"), t.get("configured_strength")
         pair = tuple(sorted((t["donor_case"], t["receiver_case"])))
         key = (tuple(sorted(t["site"].items())), pair)
-        if (d, s) not in expected_grid or (d, s) in series[key]:
-            raise ValueError("Repeated or unplanned fixture direction/strength.")
+        if not isinstance(d, str) or type(s) not in (float, int) or (d, s) not in expected_grid or (d, s) in series[key]:
+            raise ValueError("Repeated or unplanned trial direction/strength.")
         series[key][d, s] = t
         arms = t["arms"]
         if s != 0 and t.get("zero_dose_baseline_reproduced"):
@@ -613,45 +654,14 @@ def validate_fixture_series(plan, trials, controls, cases):
         if not (t.get("zero_dose_baseline_reproduced") or t["evidence"] == EVIDENCE):
             continue
         if set(arms) != names:
-            raise ValueError("Fixture dose rows require complete controls.")
-        receiver = cases[t["receiver_case"]]["native_image"]["sha256"]
-        baseline = REDACTION if d == "restoration" else SUCCESS
-        if (not all(a.get("initial_noise_match") is True and _checker_paths(a["output_checker"]) == {"output_checker"}
-                    and _checker_intact(a["output_checker"]) for a in arms.values())
-                or not arms["donor"].get("reproduces_recorded_baseline")
-                or any(arms[name]["image"]["sha256"] != receiver
-                       or not arms[name].get("reproduces_recorded_baseline")
-                       or arms[name].get("outcomes") != [baseline] for name in ("identity", "recovery"))):
-            raise ValueError("Fixture replay or checker controls failed.")
-        def measured(arm):
-            entries = arm.get("displacements", [])
-            values = {(x["step"], x["timestep"], x["call"]): x["l2"] for x in entries}
-            if (not values or len(values) != arm.get("applied_calls") or len(entries) != len(values)
-                    or any(type(v) not in (int, float) or not math.isfinite(v) or v < 0 for v in values.values())):
-                raise ValueError("Fixture displacement records must be finite and complete.")
-            return values
-        magnitude = measured(arms["transfer"])
-        for name, arm in arms.items():
-            if name == "donor":
-                continue
-            values = measured(arm)
-            identity = name in ("identity", "recovery")
-            if (arm.get("configured_strength") != (0 if identity else s) or values.keys() != magnitude.keys()
-                    or (identity and any(values.values()))
-                    or (name.startswith("random-") and (arm.get("norm_matched") is not True or
-                        any(not math.isclose(v, magnitude[k], rel_tol=0.02, abs_tol=1e-7) for k, v in values.items())))):
-                raise ValueError("Fixture dose or measured control displacement disagrees.")
-            if s == 0 and (any(values.values()) or arm.get("outcomes") != [baseline]
-                    or arm["image"]["sha256"] != receiver or not arm.get("reproduces_recorded_baseline")):
-                raise ValueError("Zero-strength fixture arm failed baseline replay.")
-        if t["evidence"] == EVIDENCE and (s == 0 or not any(magnitude.values())):
-            raise ValueError("A supported trial needs a positive measured displacement.")
+            raise ValueError("Dose rows require complete controls.")
+        validate_trial_controls(t, cases, fixture=fixture, direction=d, strength=s, dose=True)
     for entries in series.values():
         if entries.keys() != expected_grid:
-            raise ValueError("Missing trial in fixture direction/strength grid.")
+            raise ValueError("Missing trial in direction/strength grid.")
         for (d, _), t in entries.items():
             if t["evidence"] == EVIDENCE and not entries[d, 0].get("zero_dose_baseline_reproduced"):
-                raise ValueError("A supported fixture trial requires its passing zero-dose control.")
+                raise ValueError("A supported dose trial requires its passing zero-dose control.")
 
 
 def run_causal(
@@ -668,6 +678,7 @@ def run_causal(
     local_only=False,
     pipeline_config=None,
     replay_prompts=None,
+    strengths=None,
     fixture_strengths=None,
     fixture_reciprocal=False,
 ):
@@ -690,17 +701,20 @@ def run_causal(
     if comp.get("schema_version") != SCHEMA or comp.get("trace_sha256") != trace_digest:
         raise ValueError("The comparison is not bound to the provided trace.")
     fixture = trace["model"]["backend"] == "fixture"
-    enhanced = fixture_strengths is not None or fixture_reciprocal
-    if enhanced and not fixture:
-        raise ValueError("Dose and reciprocal experiments require the programmed shapes fixture.")
-    if fixture_strengths is None:
+    if (fixture_reciprocal or fixture_strengths is not None) and not fixture:
+        raise ValueError("The fixture-specific options require the programmed shapes fixture.")
+    if strengths is not None and fixture_strengths is not None:
+        raise ValueError("Supply a single strength list for this experiment.")
+    requested = strengths if strengths is not None else fixture_strengths
+    enhanced = requested is not None or fixture_reciprocal
+    if requested is None:
         strengths = (0.0, 1.0) if enhanced else (1.0,)
     else:
-        strengths = tuple(sorted(fixture_strengths))
+        strengths = tuple(sorted(requested))
         if (len(strengths) > 6 or len(set(strengths)) != len(strengths)
                 or not all(math.isfinite(s) and 0 <= s <= 1 for s in strengths)
                 or 0.0 not in strengths or 1.0 not in strengths):
-            raise ValueError("Use up to six distinct fixture strengths in [0,1], including 0 and 1.")
+            raise ValueError("Use up to six distinct strengths in [0,1], including 0 and 1.")
     primary_direction = "restoration" if fixture else "induction"
     directions = (primary_direction, "induction") if fixture_reciprocal else (primary_direction,)
     confirmation = comp["split"].get("confirmation")
@@ -734,7 +748,7 @@ def run_causal(
         report["method"]["scope"] = "Confirmation families were reserved before Stage 1. The first top-k nominated sites are fixed before selecting confirmation pairs."
         report["confirmation_families"] = confirmation
     if enhanced:
-        report["method"]["fixture_dose_design"] = {
+        report["method"]["fixture_dose_design" if fixture else "dose_design"] = {
             "strengths": list(strengths), "directions": list(directions),
             "recovery": "fresh receiver replay with zero displacement after the random arms",
             "metric": "per-call L2 displacement relative to each arm's incoming activation",

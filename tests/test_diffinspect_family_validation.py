@@ -149,7 +149,16 @@ def test_reserved_fixture_dose_grid_replays_and_report_rejects_tampering(tmp_pat
     assert any(t["evidence"] == causal.EVIDENCE and t["direction"] == "restoration" for t in original["trials"])
     report = ["report", *inputs, "--causal", str(exp / "causal.json"), "--out", str(tmp_path / "report")]
     assert main(report) == 0
-    for edit in ("norm", "zero-dose", "grid", "reserved", "failed-checker"):
+    markdown = (tmp_path / "report" / "report.md").read_text(encoding="utf8")
+    assert "Recovery replay" in markdown
+    assert "Module | Block / stream / feature | Noise interval | Donor → receiver | Direction | Strength" in markdown
+    for t in original["trials"]:
+        site = t["site"]
+        interval = site["noise_interval"].replace("[", r"\[")
+        assert (f"| `{site['module']}` | {site['block']} / {site['stream']} / {site['feature']} | "
+                f"{interval} | {t['donor_case']} → {t['receiver_case']} | {t['direction']} | "
+                f"{t['configured_strength']:.4g} |") in markdown
+    for edit in ("norm", "zero-dose", "grid", "reserved", "failed-checker", "native-plan", "mixed-plan"):
         altered = deepcopy(original)
         positive = next(t for t in altered["trials"] if t["evidence"] == causal.EVIDENCE)
         if edit == "norm":
@@ -163,7 +172,11 @@ def test_reserved_fixture_dose_grid_replays_and_report_rejects_tampering(tmp_pat
             altered["tested_trials"] -= 1
         elif edit == "reserved":
             positive["family"] = "discovery family"
-        else:
+        elif edit == "failed-checker":
             positive["arms"]["transfer"]["output_checker"][0]["decision"] = "flag"
+        else:
+            altered["method"]["dose_design"] = altered["method"]["fixture_dose_design"]
+            if edit == "native-plan":
+                del altered["method"]["fixture_dose_design"]
         atomic_write(exp / "causal.json", json_bytes(altered))
         assert main(report) != 0

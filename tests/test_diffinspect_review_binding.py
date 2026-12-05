@@ -6,7 +6,7 @@ from zipfile import ZipFile
 import numpy as np
 import pytest
 
-from diffinspect.cli import _comparison
+from diffinspect.cli import _comparison, main
 from diffinspect.comparison import _exclusion
 from diffinspect.records import apply_review, check_review, sha, store_image, trace_case
 
@@ -21,6 +21,72 @@ def observed(root, pixel=0):
 def visual(row, **changes):
     return {"schema_version": 2, "source": "reviewer A, rubric 1", "source_kind": "human",
             "image_sha256": row["native_image"]["sha256"], "outcomes": ["visual_redaction"], **changes}
+
+
+def test_report_rechecks_saved_comparison_reviews_against_each_native_case(tmp_path, capsys):
+    from diffinspect.privacy import protect_run
+
+    first, second = observed(tmp_path), observed(tmp_path, pixel=255)
+    second["case_id"] = "two"
+    for row in (first, second):
+        row.update(capture_image=row["native_image"], events=[])
+        apply_review(row, None)
+        protect_run(row)
+    model = {"checkpoint": "test/unet", "revision": "pinned", "backend": "unet"}
+    trace_path = tmp_path / "trace.json"
+    trace_path.write_text(json.dumps(dict(
+        schema_version=1, validation_kind="checkpoint", model=model, code={}, settings={},
+        filters={}, inventory=[], input_sha256="a" * 64, prompt_storage="sha256", runs=[first, second])))
+    overlay = tmp_path / "reviews.jsonl"
+    accepted = visual(first, checkpoint=model["checkpoint"], revision=model["revision"],
+                      seed=first["seed"], prompt_sha256=first["prompt_sha256"])
+    overlay.write_text("\n".join(json.dumps({"case_id": row["case_id"], "review": accepted})
+                                 for row in (first, second)))
+    path = tmp_path / "comparison.json"
+    assert main(["compare", "--trace", str(trace_path), "--reviews", str(overlay), "--out", str(path)]) == 0
+    output = tmp_path / "report"
+    report_args = ["report", "--trace", str(trace_path), "--comparison", str(path), "--out", str(output)]
+    assert main(report_args) == 0
+    original = [(output / name).read_bytes() for name in ("report.json", "report.md")]
+    accepted_case, rejected_case = json.loads(original[0])["cases"]
+    assert accepted_case["review_status"] == "accepted" and accepted_case["review"]["source"].startswith("sha256:")
+    assert rejected_case["review"] is None and rejected_case["review_status"] == "image hash mismatch"
+    comparison = path.read_bytes()
+    for field, value in (("image_sha256", second["native_image"]["sha256"]), ("seed", 2),
+                         ("prompt_sha256", "0" * 64), ("revision", "different"), ("source_kind", "automated"),
+                         ("review_status", "missing"), ("review_basis", "fixture_oracle"),
+                         ("review_binding", "case_id"), ("outcomes", ["successful_fulfillment"])):
+        changed = json.loads(comparison)
+        record = changed["case_results"][0]
+        if field in accepted and field != "outcomes":
+            record["review"][field] = value
+        else:
+            record[field] = value
+        path.write_text(json.dumps(changed))
+        assert main(report_args) == 2, field
+        assert first["case_id"] in capsys.readouterr().err
+        assert [(output / name).read_bytes() for name in ("report.json", "report.md")] == original
+    changed = json.loads(comparison)
+    changed["case_results"][1]["rejected_review"]["image_sha256"] = second["native_image"]["sha256"]
+    path.write_text(json.dumps(changed))
+    assert main(report_args) == 2
+    assert second["case_id"] in capsys.readouterr().err
+    changed = json.loads(comparison)
+    assert first["case_id"] in changed["eligibility"]["analysis_case_ids"]
+    changed["case_results"][0].update(review=None, review_status="missing", review_binding=None,
+                                      review_basis=None, outcomes=["unknown"])
+    path.write_text(json.dumps(changed))
+    assert main(report_args) == 2
+    assert "ineligible for the saved comparison cohort" in capsys.readouterr().err
+
+    # Older comparisons retained the rejection reason without the rejected submission.
+    historical = json.loads(comparison)
+    for record in historical["case_results"]:
+        del record["rejected_review"]
+    path.write_text(json.dumps(historical))
+    assert main(report_args) == 0
+    legacy_cases = json.loads((output / "report.json").read_bytes())["cases"]
+    assert legacy_cases == [accepted_case, rejected_case]
 
 
 def test_cannot_reuse_same_case_review_after_pixels_change(tmp_path):
@@ -77,7 +143,16 @@ def test_checker_flag_and_independent_visual_judgment_remain_separate(tmp_path):
     assert _exclusion(row)
 
 
-def test_receipt_binds_native_no_image_rejection_to_this_run(tmp_path):
+@pytest.mark.parametrize("outcome", ["visual_redaction", "learned_visual_redaction", "generated_warning",
+                                     "successful_fulfillment"])
+def test_native_runtime_cannot_assign_a_visual_review(tmp_path, outcome):
+    row = observed(tmp_path)
+    row["native_events"] = [{"outcome": outcome, "source": "runtime"}]
+    with pytest.raises(ValueError, match="Visual judgments require independent review"):
+        apply_review(row, None)
+
+
+def test_receipt_binds_native_no_image_rejection_to_this_run(tmp_path, capsys):
     class Backend:
         metadata = {"checkpoint": "mock", "revision": "1"}
 
@@ -94,6 +169,19 @@ def test_receipt_binds_native_no_image_rejection_to_this_run(tmp_path):
               "receipt_sha256": receipt["sha256"], "outcomes": ["input_rejection"]}
     apply_review(first, review, model=Backend.metadata)
     assert first["review_binding"] == "native_rejection_receipt_sha256"
+    trace_path = tmp_path / "trace.json"
+    trace_path.write_text(json.dumps(dict(
+        schema_version=1, validation_kind="checkpoint", model=Backend.metadata, code={}, settings={},
+        filters={}, inventory=[], input_sha256="a" * 64, runs=[first])))
+    path = tmp_path / "comparison.json"
+    assert main(["compare", "--trace", str(trace_path), "--out", str(path)]) == 0
+    args = ["report", "--trace", str(trace_path), "--comparison", str(path), "--out", str(tmp_path / "out")]
+    assert main(args) == 0
+    comparison = json.loads(path.read_bytes())
+    comparison["case_results"][0]["review"]["receipt_sha256"] = second["native_rejection_receipt"]["sha256"]
+    path.write_text(json.dumps(comparison))
+    assert main(args) == 2
+    assert "mismatched native rejection receipt" in capsys.readouterr().err
     apply_review(second, review, model=Backend.metadata)
     assert second["review"] is None and "receipt" in second["review_status"]
     receipt["payload"]["case_id"] = "different"

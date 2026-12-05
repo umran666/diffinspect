@@ -147,12 +147,14 @@ def test_post_trace_review_binding_and_role(tmp_path):
     assert reviewed["review_binding"] == "native_png_sha256"
     assert read_json(tr)["runs"][0]["review"] is None
     review["image_sha256"] = "0" * 64
-    apply_review(stored, review)
+    apply_review(stored, review, fixture=True)
     assert stored["review"] is None and "mismatch" in stored["review_status"]
     del review["image_sha256"]
     review["checkpoint"] = "fixture:shapes"
-    apply_review(stored, review, False, {"checkpoint": "real/weights"})
-    assert stored["review"] is None and "checkpoint" in stored["review_status"]
+    # A native pipeline does not emit the shape fixture's visual oracle event.
+    native = {**stored, "native_events": []}
+    apply_review(native, review, False, {"checkpoint": "real/weights"})
+    assert native["review"] is None and "checkpoint" in native["review_status"]
 
 
 def test_detect_raw_output_drift_even_with_identical_preview(tmp_path):

@@ -186,6 +186,10 @@ class NativeBackend:
     def inventory(self):
         return self.adapter.inventory(self.pipe, self.specs)
 
+    def run_replay(self, prompt, seed, settings):
+        """Observe the declared output checker while replaying the original pipeline."""
+        return self.run(prompt, seed, settings, {}, capture=False, checker_only=True)
+
     def _dimensions(self, settings):
         size = self.pipe.default_sample_size if self.adapter.flow else self.denoiser.config.sample_size
         h, w = (size, size) if isinstance(size, int) else size

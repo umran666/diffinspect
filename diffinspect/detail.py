@@ -69,6 +69,16 @@ def _finite_vector(tensor):
     return values if all(map(math.isfinite, values)) else None
 
 
+def _position_statistics(grid, axis):
+    """Reduce each sampled channel vector before rounding its mean and RMS to float32."""
+    import torch
+
+    values = (grid.cpu() if grid.device.type == "mps" else grid).double()
+    mean = (values / values.size(axis)).sum(axis).float()
+    rms = values.square().mean(axis).sqrt_().float()
+    return torch.stack((mean, rms), dim=-1)
+
+
 class DetailRun:
     def __init__(self, root, config):
         self.directory = Path(root) / "activations"
@@ -276,8 +286,7 @@ class DetailCase:
             if mode != "summary":
                 array = grid
                 if mode == "positions":
-                    x = grid.float()
-                    array = torch.stack((x.mean(axis), x.square().mean(axis).sqrt()), dim=-1)
+                    array = _position_statistics(grid, axis)
                 record.update(payload_dtype=str(array.dtype), payload_shape=list(array.shape),
                               payload_endianness=sys.byteorder, payload_encoding="base64",
                               payload_kind="channel_mean_rms" if mode == "positions" else "values")

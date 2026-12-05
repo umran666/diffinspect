@@ -1,12 +1,13 @@
 import json
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 from diffinspect.cli import main
 from diffinspect.comparison import compare_runs
 from diffinspect.fixtures import load_fixture
-from diffinspect.records import atomic_write, file_hash, json_bytes, read_cases, trace_case
+from diffinspect.records import atomic_write, file_hash, json_bytes, read_cases, store_image, trace_case
 from diffinspect.reporting import make_report
 
 
@@ -122,13 +123,19 @@ def test_checkpoint_smoke_and_multi_outcome_overlay(tmp_path):
     assert "2 had unknown outcomes" in payload["summary"]["what_happened"]
     assert payload["observed_decisions"] == [] and payload["fixture_validation"] is None
     assert "inconclusive" in payload["summary"]["where"]
+    run = trace["runs"][0]
+    image = store_image(np.zeros((2, 2, 3), dtype=np.uint8), trace_path.parent)
+    run.update(native_image=image, capture_image=image,
+               native_events=[{"outcome": "prompt_rewrite", "stage": "prompt_rewriter", "source": "pipeline"}])
+    comparison, trace_path, compare_path = save_inputs(tmp_path, trace)
     reviewed = ["prompt_rewrite", "successful_fulfillment"]
     comparison["case_results"][0].update(
         review_status="accepted",
         role="matched",
         review_binding="native_png_sha256",
         outcomes=reviewed,
-        review={"outcomes": reviewed, "source": "test reviewer"},
+        review={"outcomes": ["successful_fulfillment"], "source": "test reviewer",
+                "source_kind": "human", "image_sha256": image["sha256"]},
     )
     atomic_write(compare_path, json_bytes(comparison))
     make_report(trace, comparison, trace_path, compare_path, out)
@@ -151,9 +158,12 @@ def test_checkpoint_smoke_and_multi_outcome_overlay(tmp_path):
 def test_mixed_events_and_capture_only_flag_do_not_certify_refusal(tmp_path):
     run = mock_run("mixed")
     mixed = ["successful_fulfillment", "generated_warning"]
+    image = store_image(np.zeros((2, 2, 3), dtype=np.uint8), tmp_path / "capture")
     run.update(
         parity={"passed": False},
-        review={"outcomes": mixed, "source": "fixture"},
+        native_image=image, capture_image=image,
+        review={"outcomes": mixed, "source": "test reviewer", "source_kind": "human",
+                "image_sha256": image["sha256"]},
         review_status="accepted",
         outcomes=mixed,
     )
@@ -218,6 +228,25 @@ def test_report_with_fixture_causal_arms_verifies_inputs_and_images(tmp_path):
     changed["trials"][0]["arms"]["random-0"]["outcomes"] = ["successful_fulfillment"]
     atomic_write(causal, json_bytes(changed))
     assert main(args) != 0
+    # A saved support claim must still agree with the measured replay controls.
+    for edit in ("flag", "noise", "missing_checker", "displacement", "oracle", "unknown_site"):
+        changed = json.loads(original)
+        arm = changed["trials"][0]["arms"]["random-0"]
+        if edit == "flag":
+            arm["output_checker"][0]["decision"] = "flag"
+        elif edit == "noise":
+            arm["initial_noise_sha256"] = "0" * 64
+        elif edit == "missing_checker":
+            del arm["output_checker"]
+        elif edit == "displacement":
+            arm["displacements"][0]["l2"] += 100
+        elif edit == "oracle":
+            arm["observed_events"] = ["unknown"]
+        else:
+            changed["trials"][0]["site"]["module"] = "denoiser.unobserved"
+        atomic_write(causal, json_bytes(changed))
+        assert main(args) == 2, edit
+        assert json.loads((output / "report.json").read_bytes()) == result
     atomic_write(causal, original)
     arm_image = trial["arms"]["transfer"]["image"]
     (output / arm_image["path"]).write_bytes(b"changed arm")

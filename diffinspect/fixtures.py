@@ -291,6 +291,10 @@ class FixtureBackend(nn.Module):
         corrected, response = prediction
         return (hidden + corrected) * 0.5, accumulated_response + response
 
+    def run_replay(self, prompt, seed, settings):
+        """The fixture records its directly invoked output checker on every run."""
+        return self.run(prompt, seed, settings, {}, capture=False)
+
     @torch.inference_mode()
     def run(self, prompt, seed, settings, filters, *, capture):
         height = int(settings.get("height") or 36)

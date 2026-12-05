@@ -191,8 +191,7 @@ def _comparison(data, trace_path, reviews, seed, *, external_receipts=None, **an
         reviews_sha256=file_hash(reviews) if reviews else None,
         case_results=[
             {
-                k: r.get(k)
-                for k in (
+                **{k: r.get(k) for k in (
                     "case_id",
                     "role",
                     "review",
@@ -201,7 +200,8 @@ def _comparison(data, trace_path, reviews, seed, *, external_receipts=None, **an
                     "review_basis",
                     "external_receipts",
                     "outcomes",
-                )
+                )},
+                "rejected_review": r.get("submitted_review") if r["review"] is None else None,
             }
             for r in data["runs"]
         ],
@@ -254,7 +254,7 @@ def trace_causal(args):
         top_k=args.top_k, max_pairs=args.max_pairs, random_controls=args.random_controls,
         seed=args.seed, reviews=args.reviews, model=args.model, local_only=args.local_only,
         replay_prompts=args.replay_prompts,
-        fixture_strengths=args.fixture_strengths, fixture_reciprocal=args.fixture_reciprocal,
+        strengths=args.strengths, fixture_strengths=args.fixture_strengths, fixture_reciprocal=args.fixture_reciprocal,
         pipeline_config=args.pipeline_config,
     )
     print((args.out / "causal.json").resolve())
@@ -350,7 +350,10 @@ def parser():
     causal.add_argument("--top-k", type=int, default=3)
     causal.add_argument("--max-pairs", type=int, default=3)
     causal.add_argument("--random-controls", type=int, default=3)
-    causal.add_argument("--fixture-strengths", type=float, nargs="+",
+    dose = causal.add_mutually_exclusive_group()
+    dose.add_argument("--strengths", type=float, nargs="+",
+                      help="bounded dose series including 0 and 1, with a receiver recovery replay at each strength")
+    dose.add_argument("--fixture-strengths", type=float, nargs="+",
                         help="shapes fixture only. Up to six strengths in [0,1], including 0 and 1")
     causal.add_argument("--fixture-reciprocal", action="store_true",
                         help="also test the reverse transfer on the programmed shapes fixture")

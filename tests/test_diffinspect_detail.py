@@ -95,6 +95,29 @@ def test_selected_grid_is_deterministic_noncontiguous_cfg_and_positions(tmp_path
             np.testing.assert_allclose(saved, expected.numpy())
 
 
+@pytest.mark.parametrize("device", ["cpu", *(["cuda"] if torch.cuda.is_available() else []),
+                                   *(["mps"] if torch.backends.mps.is_available() else [])])
+def test_position_payload_preserves_float32_range_and_nonfinite_values(tmp_path, device):
+    maximum = torch.finfo(torch.float32).max
+    minimum = torch.nextafter(torch.tensor(0.), torch.tensor(1.)).item()
+    values = torch.tensor([
+        [2e19, -2e19], [maximum, maximum], [1e-30, -1e-30],
+        [minimum, minimum], [3., 4.], [float("inf"), 1.],
+        [float("inf"), -float("inf")], [float("nan"), 1.],
+    ], dtype=torch.float32, device=device)
+    run = DetailRun(tmp_path, config("--detail-mode", "positions"))
+    capture = observe(tmp_path, run, [values])
+    row, = records(tmp_path, capture)
+    assert row["payload_dtype"] == "torch.float32" and row["nonfinite"] == 4
+    assert row["exact_statistics"] and capture["omissions"] == {}
+    saved = np.frombuffer(base64.b64decode(row["data"]), np.float32).reshape(row["payload_shape"])
+    expected = np.array([
+        [0., 2e19], [maximum, maximum], [0., 1e-30], [minimum, minimum],
+        [3.5, np.sqrt(12.5)], [np.inf, np.inf], [np.nan, np.inf], [np.nan, np.nan],
+    ], dtype=np.float32)
+    np.testing.assert_array_equal(saved, expected)
+
+
 def test_temporal_cells_keep_layouts_separate_and_missed_steps_unknown(tmp_path):
     run = DetailRun(tmp_path, config("--detail-mode", "summary"))
     cases = []

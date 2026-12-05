@@ -22,12 +22,50 @@ class Region:
 
 @dataclass(frozen=True)
 class CausalNomination:
+    """Installed replay contract. Only the declared nomination fields enter trace JSON."""
+
     module_prefix: str
     require_cfg_conditioned: bool
     require_case_capture: bool
 
+    def coordinate(self, backend, settings, args, kwargs, index):
+        """Return the model timestep, noise level and whether a packed CFG pair was observed."""
+        raise ValueError("The adapter has no installed replay coordinate contract.")
 
-FIXTURE_NOMINATION = CausalNomination("denoiser.", require_cfg_conditioned=False, require_case_capture=False)
+    def output_slice(self, path, module, args, kwargs, value, paired, semantic):
+        """Return the verified batch slice, or None when using the whole output."""
+        if not self.require_cfg_conditioned:
+            return None
+        from .layers import _has_batch_contract
+
+        if (not paired or value.ndim < 2 or value.shape[0] != 2
+                or not (semantic or _has_batch_contract(path, module, args, kwargs))):
+            raise ValueError("Candidate lacks a verified conditioned CFG branch on replay.")
+        return slice(1, 2)
+
+
+class _FixtureReplay(CausalNomination):
+    def coordinate(self, backend, settings, args, kwargs, index):
+        return index, float(args[2]), False
+
+
+class _UNetReplay(CausalNomination):
+    def coordinate(self, backend, settings, args, kwargs, index):
+        timestep = kwargs["timestep"] if "timestep" in kwargs else args[1]
+        sample = kwargs.get("sample", args[0] if args else None)
+        text = kwargs.get("encoder_hidden_states", args[2] if len(args) > 2 else None)
+        time = float(torch.as_tensor(timestep).reshape(-1)[0].item())
+        time, level, _ = backend.adapter.step(backend.pipe.scheduler, time, index)
+        paired = (
+            settings["guidance_scale"] > 1
+            and getattr(backend.denoiser.config, "time_cond_proj_dim", None) is None
+            and isinstance(sample, torch.Tensor) and sample.ndim == 4 and sample.shape[0] == 2
+            and isinstance(text, torch.Tensor) and text.ndim == 3 and text.shape[0] == 2
+        )
+        return time, level, paired
+
+
+FIXTURE_NOMINATION = _FixtureReplay("denoiser.", require_cfg_conditioned=False, require_case_capture=False)
 
 
 def _flow_regions(denoiser):
@@ -131,7 +169,7 @@ class _Base:
 
 class UNetAdapter(_Base):
     kind, pipeline, root = "unet", "StableDiffusionPipeline", "unet"
-    causal_nomination = CausalNomination("unet.", require_cfg_conditioned=True, require_case_capture=True)
+    causal_nomination = _UNetReplay("unet.", require_cfg_conditioned=True, require_case_capture=True)
     streams = ("spatial", "skip_input", "text_key", "text_value", "text_conditioning", "model_prediction")
 
     def discover(self, denoiser):

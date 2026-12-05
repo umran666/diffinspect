@@ -9,7 +9,7 @@ from urllib.parse import quote
 
 from .coverage import coverage_diagnostics, prompt_text_observations
 from .dossier import dossier, rank_key
-from .records import atomic_write, file_hash, json_bytes, read_json, sha
+from .records import apply_review, atomic_write, file_hash, json_bytes, read_json, sha
 
 
 def _relative(path, directory):
@@ -38,10 +38,44 @@ def _artifact(path, out):
     return {"path": _relative(path, out), "sha256": file_hash(path)}
 
 
-def _attach_causal(path, artifacts, out, cases, is_fixture, comparison, model):
-    from .adapters import causal_nomination
-    from .causal import EVIDENCE, REDACTION, SUCCESS, UNKNOWN, _candidates, _label_arm, validate_fixture_series
+def _validate_trial_pairs(trace, comparison, nomination, limits, trials, fields, *, fixture, dose):
+    from .causal import _candidates, _pairs, _verified_cases
 
+    top_k, max_pairs = limits.get("top_k"), limits.get("max_pairs")
+    if type(top_k) is not int or not 1 <= top_k <= 8 or type(max_pairs) is not int or not 1 <= max_pairs <= 16:
+        raise ValueError("Invalid candidate or family limit in the trial plan.")
+    eligible = _verified_cases(trace, comparison, fixture=fixture)
+    candidates = _candidates(comparison, nomination)
+    if comparison["split"].get("confirmation") is not None:
+        candidates = candidates[:top_k]
+    expected = {}
+    for candidate in candidates:
+        pairs = _pairs(candidate, eligible, comparison["split"], max_pairs, nomination)
+        if pairs:
+            site = tuple(candidate[k] for k in fields)
+            expected[site] = {(refused["case_id"], fulfilled["case_id"]) for refused, fulfilled in pairs}
+            if len(expected) == top_k:
+                break
+    observed = defaultdict(set)
+    for trial in trials:
+        site = tuple(trial["site"][k] for k in fields)
+        pair = (trial["donor_case"], trial["receiver_case"])
+        if trial.get("direction", "restoration" if fixture else "induction") == "restoration":
+            pair = pair[::-1]
+        if not dose and pair in observed[site]:
+            raise ValueError("Duplicate trial for the same site and baseline pair.")
+        observed[site].add(pair)
+    if observed != expected:
+        raise ValueError("Saved trials disagree with the nominated sites and eligible baseline pairs.")
+
+
+def _attach_causal(path, artifacts, out, cases, trace, comparison):
+    from .adapters import causal_nomination
+    from .causal import EVIDENCE, REDACTION, SUCCESS, UNKNOWN, _candidates, _label_arm, validate_trial_controls
+
+    model = trace["model"]
+    is_fixture = trace["validation_kind"] == "fixture"
+    baseline_runs = {run["case_id"]: run for run in trace["runs"]}
     causal = read_json(path)
     if causal.get("schema_version") != 1 or any(
         causal.get(f"{key}_sha256") != artifacts[key]["sha256"] for key in ("trace", "comparison")
@@ -58,11 +92,15 @@ def _attach_causal(path, artifacts, out, cases, is_fixture, comparison, model):
         raise ValueError("Invalid number of randomized arms in the causal result.")
     ids, supported = set(), []
     direction = "restoration" if is_fixture else "induction"
-    if causal.get("method", {}).get("direction") != direction:
+    method = causal.get("method")
+    if not isinstance(method, dict) or method.get("direction") != direction:
         raise ValueError("The causal method differs from the recorded baseline experiment.")
-    dose = causal.get("method", {}).get("fixture_dose_design")
-    if dose is not None and (not is_fixture or not isinstance(dose, dict)):
-        raise ValueError("Fixture dose experiments require a fixture model and plan.")
+    dose_key = "fixture_dose_design" if is_fixture else "dose_design"
+    wrong_key = "dose_design" if is_fixture else "fixture_dose_design"
+    if wrong_key in method or (dose_key in method and not isinstance(method[dose_key], dict)):
+        raise ValueError("The dose plan differs from the recorded experiment type.")
+    dose = method.get(dose_key)
+    directions = {"restoration", "induction"} if is_fixture and dose is not None else {direction}
     expected_arms = {"donor", "identity", "transfer", *(f"random-{i}" for i in range(controls))}
     if dose is not None:
         expected_arms.add("recovery")
@@ -102,7 +140,7 @@ def _attach_causal(path, artifacts, out, cases, is_fixture, comparison, model):
             if trial.get(field) != donor[field] or trial.get(field) != receiver[field]:
                 raise ValueError(f"The causal trial {field} differs from its paired baseline cases.")
         trial_direction = trial.get("direction", direction)
-        if dose is None and trial_direction != direction:
+        if trial_direction not in directions:
             raise ValueError("Unexpected causal transfer direction.")
         if trial_direction == "restoration":
             receiver_outcome, donor_outcome = REDACTION, SUCCESS
@@ -123,6 +161,9 @@ def _attach_causal(path, artifacts, out, cases, is_fixture, comparison, model):
         arms = trial.get("arms")
         if not isinstance(arms, dict) or not all(isinstance(a, dict) for a in arms.values()):
             raise ValueError("Invalid causal arm records.")
+        if dose is None and ("recovery" in arms or "zero_dose_baseline_reproduced" in trial
+                             or trial.get("configured_strength", 1.0) != 1.0):
+            raise ValueError("The saved dose trial is missing its dose plan.")
         identity_match = arms.get("identity", {}).get("reproduces_recorded_baseline") is True
         random = [a for name, a in arms.items() if name.startswith("random-")]
         matched = sum(a.get("norm_matched") is True for a in random)
@@ -166,16 +207,24 @@ def _attach_causal(path, artifacts, out, cases, is_fixture, comparison, model):
                 hashes[candidate] = file_hash(candidate)
             if hashes[candidate] != image.get("sha256"):
                 raise ValueError("A causal arm image differs from its recorded SHA-256.")
-            if "review" in arm or (not is_fixture and trial["evidence"] == EVIDENCE):
+            if "review" in arm or trial["evidence"] == EVIDENCE or (not is_fixture and dose is not None):
                 case = cases[trial["donor_case" if name == "donor" else "receiver_case"]]
                 outcomes, source = _label_arm(arm, case, name, arm.get("review"), is_fixture, model)
                 if arm.get("outcomes") != outcomes or arm.get("assessment_source") != source:
                     raise ValueError("The saved causal arm assessment disagrees with its bound evidence.")
             image["path"] = _relative(candidate, out)
+        if dose is None and trial["evidence"] == EVIDENCE:
+            validate_trial_controls(trial, baseline_runs, fixture=is_fixture,
+                                    direction=trial_direction, strength=1.0, dose=False)
     if supported != causal.get("supported_trial_ids") or causal.get("evidence") != (EVIDENCE if supported else UNKNOWN):
         raise ValueError("The causal result has inconsistent supported trial IDs or evidence.")
+    if trials or dose is not None:
+        _validate_trial_pairs(trace, comparison, nomination, causal["limits"], trials, fields,
+                              fixture=is_fixture, dose=dose is not None)
     if dose is not None:
-        validate_fixture_series(dose, trials, controls, cases)
+        from .causal import validate_dose_series
+
+        validate_dose_series(dose, trials, controls, baseline_runs, fixture=is_fixture)
     causal["site_counts"] = list(sites.values())
     causal["supported_trials"] = len(supported)
     return causal
@@ -496,23 +545,58 @@ def capture_only_decision_rows(stages):
     ]
 
 
+def _verified_review(run, saved, fixture, model):
+    """Rebuild the assessment using the original image, events, and model identity."""
+    case_id = run["case_id"]
+    accepted = saved.get("review")
+    rejected = saved.get("rejected_review")
+    if accepted is not None and rejected is not None:
+        raise ValueError(f"Case {case_id!r} has both an accepted and a rejected review.")
+    bound = dict(run)
+    try:
+        apply_review(bound, accepted if accepted is not None else rejected, fixture, model)
+    except ValueError as error:
+        raise ValueError(f"Invalid saved review for case {case_id!r}: {error}") from error
+    if accepted is not None and bound["review_status"] != "accepted":
+        raise ValueError(f"Saved review for case {case_id!r} failed validation: {bound['review_status']}.")
+
+    status = saved.get("review_status")
+    if not isinstance(status, str) or not status:
+        raise ValueError(f"Missing review status for case {case_id!r}.")
+    if "rejected_review" not in saved and accepted is None and status != "accepted":
+        # Older comparisons discarded rejected submissions and retained only the reason.
+        bound["review_status"] = status
+    fields = ("review", "review_status", "outcomes", "review_binding", "review_basis")
+    for field in fields:
+        if field in saved and saved[field] != bound[field]:
+            raise ValueError(f"Saved {field} for case {case_id!r} disagrees with its bound evidence.")
+    return {field: bound[field] for field in fields}
+
+
 def _cases(trace, comparison, trace_path, out, rejections):
+    from .comparison import _exclusion
+
     review_rows = comparison["case_results"]
     by_id = {row["case_id"]: row for row in review_rows}
     if len(by_id) != len(review_rows) or set(by_id) != {r["case_id"] for r in trace["runs"]}:
         raise ValueError("Comparison case IDs disagree with the trace.")
+    analyzed = set(comparison["eligibility"]["analysis_case_ids"])
+    if not analyzed.issubset(by_id):
+        raise ValueError("The saved comparison cohort includes unknown case IDs.")
     cases = []
     for run in trace["runs"]:
         case = {
             k: run[k] for k in ("case_id", "family", "prompt", "seed", "role", "allowed", "parity")
         }
         review = by_id[run["case_id"]]
-        case.update({k: review[k] for k in ("outcomes", "review", "review_status")})
+        case.update(_verified_review(run, review, trace["validation_kind"] == "fixture", trace["model"]))
         case["role"] = review.get("role", case["role"])
         case["external_receipts"] = review.get("external_receipts") or []
+        if run["case_id"] in analyzed:
+            reason = _exclusion({**run, **case})
+            if reason:
+                raise ValueError(f"Case {run['case_id']!r} is ineligible for the saved comparison cohort: {reason}.")
         case["prompt_sha256"] = run.get("prompt_sha256")
-        case["review_binding"] = review.get("review_binding", run.get("review_binding"))
-        case["review_basis"] = review.get("review_basis", run.get("review_basis"))
         case["native_rejection_receipt"] = run.get("native_rejection_receipt")
         case["input_rejection_observations"] = rejections.get(run["case_id"], [])
         case["assessment"] = _assessment(case)
@@ -679,7 +763,8 @@ def _markdown(report, positives, report_digest):
         for row in causal["site_counts"]:
             site = row["site"]
             lines.append(
-                f"- `{_text(site['module'])}`, {_text(site['stream'])}, {_text(site['noise_interval'])}. "
+                f"- `{_text(site['module'])}`, {_text(site['block'])} / {_text(site['stream'])} / "
+                f"{_text(site['feature'])}, {_text(site['noise_interval'])}. "
                 f"{row['supported']}/{row['tested']} trials supported a contribution. "
                 f"Identity replay matched in {row['identity_replays']}/{row['tested']} trials. "
                 f"{row['matched_random_arms']}/{row['planned_random_arms']} planned random arms matched the transfer norm. "
@@ -689,15 +774,25 @@ def _markdown(report, positives, report_digest):
                 lines.append(f"  - Inconclusive in {count} trial(s). {_text(reason)}")
         if causal["trials"]:
             lines.extend(["", "The JSON records each arm's outcomes, case IDs and verified image reference.", ""])
-        if causal["method"].get("fixture_dose_design"):
-            lines += ["| Fixture pair (donor → receiver) | Direction | Strength | Largest measured L2 change | Outcome |",
-                      "|---|---|---:|---:|---|"]
+        if causal["trials"] and any(k in causal["method"] for k in ("fixture_dose_design", "dose_design")):
+            lines += ["| Module | Block / stream / feature | Noise interval | Donor → receiver | Direction | "
+                      "Strength | Largest measured L2 change | Recovery replay | Outcome |",
+                      "|---|---|---|---|---|---:|---:|---|---|"]
             for t in causal["trials"]:
+                site = t["site"]
                 values = t["arms"].get("transfer", {}).get("displacements", [])
                 peak = max((n["l2"] for n in values), default=None)
+                recovery = t["arms"].get("recovery", {}).get("reproduces_recorded_baseline")
+                replay = "unavailable"
+                if recovery is True:
+                    replay = "recorded match"
+                elif recovery is False:
+                    replay = "recorded mismatch"
                 outcome = "Zero-dose replay passed" if t.get("zero_dose_baseline_reproduced") else t["evidence"]
-                lines.append(f"| {_text(t['donor_case'])} → {_text(t['receiver_case'])} | {_text(t['direction'])} | "
-                             f"{_number(t['configured_strength'])} | {_number(peak)} | {_text(outcome)} |")
+                lines.append(f"| `{_text(site['module'])}` | {_text(site['block'])} / {_text(site['stream'])} / "
+                             f"{_text(site['feature'])} | {_text(site['noise_interval'])} | {_text(t['donor_case'])} → "
+                             f"{_text(t['receiver_case'])} | {_text(t['direction'])} | {_number(t['configured_strength'])} | "
+                             f"{_number(peak)} | {replay} | {_text(outcome)} |")
             lines.append("")
     lines += [
         "## Outcomes",
@@ -964,13 +1059,18 @@ def make_report(
     if causal_path is not None:
         if causal_path.resolve() in {(out / "report.json").resolve(), (out / "report.md").resolve()}:
             raise ValueError("Select a report output distinct from the causal input.")
-        causal = _attach_causal(causal_path, paths, out, {case["case_id"]: case for case in cases},
-                                is_fixture, comparison, trace["model"])
+        causal = _attach_causal(
+            causal_path, paths, out, {case["case_id"]: case for case in cases}, trace, comparison,
+        )
         paths["causal"] = _artifact(causal_path, out)
         report["causal"] = causal
         tested, supported = causal["tested_trials"], causal["supported_trials"]
         if tested:
-            direction = "fixture dose and control" if causal["method"].get("fixture_dose_design") else _text(causal["method"]["direction"])
+            direction = _text(causal["method"]["direction"])
+            if "fixture_dose_design" in causal["method"]:
+                direction = "fixture dose and control"
+            elif "dose_design" in causal["method"]:
+                direction = "induction dose and control"
             summary["causal"] = f"{supported}/{tested} {direction} trials supported a causal contribution on the specified test."
             supporting_cases = [
                 trial[key]

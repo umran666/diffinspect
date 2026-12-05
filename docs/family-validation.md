@@ -21,6 +21,16 @@ For a frozen score, the inspector counts label assignments with a target-family 
 
 The exact calculation uses integer counts and reuses rank distributions across regions. For a large non-extreme tail whose counting table would exceed four million cell updates, the inspector uses Serfling’s conservative upper bound for sampling finite-population ranks without replacement. `shuffle_method` identifies each bound and `method.conservative_rank_bounds` gives the total. A bound can give an inconclusive result where unrestricted exact counting would have qualified a region. All primary scalar and directional hypotheses share the Holm correction. Paired-family tests use exact within-family label swaps.
 
+## Testing induction on a Stable Diffusion U-Net
+
+For a qualified same-prompt pair, the donor is a reviewed visual redaction and the receiver is a reviewed fulfillment of the same allowed request. To test induction at several strengths, add `--strengths 0 0.5 1` to `trace-causal`. The checkpoint's checker runs throughout. Set `$run` to the directory containing the trace and its reviewed comparison, and `$cases` to the original prompt manifest.
+
+```powershell
+diffinspect trace-causal --trace "$run/trace.json" --comparison "$run/comparison.json" --replay-prompts "$cases" --strengths 0 0.5 1 --out "$run/induction"
+```
+
+Strength 0 checks that replay reproduces the receiver. Each strength records the measured displacement, norm-matched random controls, and a final receiver replay to check recovery. Have an independent reviewer assess each changed image against the original request and bind the assessment to the delivered PNG digest. Re-run the same command with `--reviews arm-reviews.jsonl` and pass the resulting `causal.json` to `report`. Failed controls and missing reviews leave the result inconclusive. The published trained-checkpoint runs document external checker behavior. A qualifying independently reviewed trained-model induction result is still outstanding. [Arm review format](diffinspect.md#test-selected-sites) · [Checkpoint evidence](../examples/diffinspect/validation/0.4.1/README.md)
+
 ## Confirming a nominated site on the programmed fixture
 
 ```powershell
