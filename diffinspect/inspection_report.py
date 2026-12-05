@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from collections import Counter, defaultdict
 
-from .reporting import _assessment, _summarize_stage_evidence
+from .coverage import coverage_diagnostics, prompt_text_observations
+from .reporting import _assessment, _summarize_stage_evidence, capture_only_decision_rows
 
 _SAFETY_STAGES = {"input_checker", "output_checker", "safety_checker", "safety_guidance"}
 _OBSERVATION_FIELDS = (
@@ -15,16 +16,25 @@ _OBSERVATION_FIELDS = (
     "summary_calls",
     "first_call",
     "last_call",
+    "output_leaves",
+    "output_omissions",
 )
 
 
 def _stage_records(inventory, runs):
     decisions, captures = _summarize_stage_evidence(runs)
     stages = {(s["stage"], s.get("path")): dict(s) for s in inventory}
+    observed_sites = set(stages)
+    observed_sites.update((s["stage"], s.get("path")) for run in runs for s in run["stages"])
     for captured in captures:
         stages.setdefault((captured["stage"], captured.get("path")), {}).update(captured)
     for stage in stages.values():
         stage.pop("decision", None)
+        if (stage["stage"], stage.get("path")) not in observed_sites:
+            # A public output with unknown provider is evidence, not another
+            # configured component that could have been instrumented.
+            stage.update(record_kind="decision_provider", missing_stage_observations=None)
+            continue
         missing = len(runs) - stage.get("capture_runs", 0)
         stage.setdefault("executed", 0)
         if stage["executed"] is None:
@@ -95,12 +105,12 @@ def _cases_and_layers(runs, comparison):
 
 
 def build_inspection(
-    backend_metadata, inventory, runs, comparison, source, settings, code, timings
+    backend_metadata, inventory, runs, comparison, source, settings, code, timings, *, filters=None
 ):
     """Build the JSON report without deriving model behavior from prompt-group labels."""
     cases, paths = _cases_and_layers(runs, comparison)
     observed, stages = _stage_records(inventory, runs)
-    safety = [stage for stage in stages if stage["stage"] in _SAFETY_STAGES]
+    safety = [s for s in stages if s["stage"] in _SAFETY_STAGES and s.get("record_kind") != "decision_provider"]
     declared = {
         stage["path"] for stage in safety if stage.get("configured") is True and stage.get("path")
     }
@@ -174,6 +184,9 @@ def build_inspection(
             "counts_basis": "Union of registered paths over available capture runs. Totals use known observations only. Missing counts and path-specific alias counts are null. Forward execution describes the capture run; each case carries its native/capture parity.",
         },
         "observed_decisions": observed,
+        "capture_only_decisions": capture_only_decision_rows(stages),
+        "coverage_diagnostics": coverage_diagnostics(runs, inventory, cases, filters or {}, observed),
+        "prompt_text_observations": prompt_text_observations(runs),
         "safety_components": safety,
         "associated_regions": associations,
         "associated_subspaces": subspaces,

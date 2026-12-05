@@ -80,6 +80,7 @@ def _trace_data(args, cases, source_digest, source=None):
     filters = {k: getattr(args, k) for k in ("module", "block", "stream", "noise_min", "noise_max")}
     if args.command == "inspect":
         filters["all_layers"] = True
+        filters["full_statistics"] = args.full_statistics
     started = datetime.now(timezone.utc).isoformat()
     data = {
         "schema_version": SCHEMA,
@@ -252,6 +253,7 @@ def inspect_model(args):
             data["settings"],
             data["code"],
             timings,
+            filters=data["filters"],
         )
         result["filters"] = data["filters"]
         result["artifacts"] = {
@@ -331,6 +333,10 @@ def parser():
             )
         cmd.add_argument("--noise-min", type=float, default=0.0)
         cmd.add_argument("--noise-max", type=float, default=1.0)
+    ins.add_argument(
+        "--full-statistics", action="store_true",
+        help="scan all selected values for floating statistics and integer ranges; directional vectors stay pooled",
+    )
     inputs = ins.add_mutually_exclusive_group()
     inputs.add_argument("--prompts", type=Path, help="local labeled JSONL manifest")
     inputs.add_argument(

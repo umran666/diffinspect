@@ -24,6 +24,10 @@ def test_scoped_source_manifest_and_default_public_smoke():
     assert args[args.index("--device") + 1] == "cuda"
     assert args[args.index("--dataset") + 1] == runner.DATASET
     assert args[args.index("--per-group") + 1] == "1"
+    assert "--full-statistics" not in args
+    assert "--full-statistics" in runner.inspection_args(
+        runner.MODEL, runner.MODEL_REVISION, runner.DATASET_REVISION, 1, "out", full_statistics=True
+    )
     with pytest.raises(ValueError, match="--revision"):
         runner.inspection_args(
             "different/model", runner.MODEL_REVISION, runner.DATASET_REVISION, 1, "out"

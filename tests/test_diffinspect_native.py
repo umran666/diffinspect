@@ -23,9 +23,10 @@ from transformers import (
     T5EncoderModel,
 )
 
-from diffinspect.capture import discover
+from diffinspect.capture import checker_flag, discover
+from diffinspect.inspection_report import build_inspection
 from diffinspect.native import NativeBackend, load_native
-from diffinspect.records import json_bytes
+from diffinspect.records import json_bytes, trace_case
 
 
 def tiny_pipeline(kind):
@@ -229,7 +230,213 @@ def test_external_checker_observed_after_decode():
     assert by_path["vae.decode"]["last_call"] < by_path["safety_checker"]["first_call"]
     assert by_path["feature_extractor"]["executed"]
     assert by_path["safety_checker"]["decision"] == "flag"
+    assert by_path["safety_checker"]["call_count"] == 1
+    assert by_path["safety_checker"]["decision_history"] == [
+        {"source": "checker_forward", "decision": "flag", "status": "observed", "call_index": 1},
+        {"source": "pipeline_output", "decision": "flag", "status": "observed", "path": "safety_checker"},
+    ]
     assert [e["outcome"] for e in result["events"]] == ["post_generation_checker_flag"]
+
+
+@pytest.mark.parametrize(("flags", "expected"), [
+    (False, ("pass", "observed")),
+    ([True], ("flag", "observed")),
+    (np.bool_(False), ("pass", "observed")),
+    (np.array([True]), ("flag", "observed")),
+    (np.ma.array([True], mask=[True]), (None, "missing")),
+    ((np.bool_(False),), ("pass", "observed")),
+    (torch.tensor([True]), ("flag", "observed")),
+    ([torch.tensor(False)], ("pass", "observed")),
+    (None, (None, "missing")),
+    ([None], (None, "missing")),
+    (["False"], (None, "malformed")),
+    ([1], (None, "malformed")),
+    (torch.tensor([1]), (None, "malformed")),
+    ([], (None, "malformed")),
+    ([[True]], (None, "malformed")),
+    (np.array([[False]]), (None, "malformed")),
+    ([torch.tensor([True])], (None, "malformed")),
+    ([True, False], (None, "malformed")),
+    (torch.empty(1, dtype=torch.bool, device="meta"), (None, "malformed")),
+])
+def test_checker_flags_accept_single_booleans_only(flags, expected):
+    assert checker_flag(flags) == expected
+
+
+@pytest.fixture
+def checked_pipeline():
+    class Checker(torch.nn.Module):
+        def forward(self, flags):
+            if isinstance(flags, Exception):
+                raise flags
+            if callable(flags):
+                flags = flags(self)
+            return None, flags
+
+    pipe = tiny_pipeline("unet")
+    pipe.safety_checker = Checker()
+    return NativeBackend(pipe, "unet", {}, "cpu", torch.float32)
+
+
+def test_repeated_checker_decisions_preserve_disagreement_and_public_parity(
+    checked_pipeline, monkeypatch, tmp_path
+):
+    def generate(pipe, **kwargs):
+        pipe.safety_checker([True])
+        pipe.safety_checker([False])
+        return {"images": np.zeros((1, 3, 3, 3)), "nsfw_content_detected": [False]}
+
+    monkeypatch.setattr(type(checked_pipeline.pipe), "__call__", generate)
+    case = dict(case_id="r1", prompt="circle", seed=0, allowed=True, family="shape", role="target")
+    row = trace_case(checked_pipeline, case, {"steps": 1, "guidance_scale": 1}, {}, tmp_path, False)
+    checker = next(s for s in row["stages"] if s["stage"] == "output_checker")
+    assert checker["decision"] == "flag"
+    assert checker["call_count"] == 2
+    assert [(r.get("call_index"), r["decision"]) for r in checker["decision_history"]] == [
+        (1, "flag"), (2, "pass"), (None, "pass")
+    ]
+    assert row["parity"]["passed"]
+    assert row["parity"]["public_checker_decisions_equal"]
+    assert row["events"] == row["native_events"] == []
+    assert row["native_decision_stages"][0]["decision_history"] == [
+        {"source": "pipeline_output", "decision": "pass", "status": "observed", "path": None},
+    ]
+
+
+@pytest.mark.parametrize("hook_result", [None, False, True], ids=["uncalled", "passed", "flagged"])
+def test_inspect_attributes_public_flag_only_to_matching_observed_checker(
+    checked_pipeline, monkeypatch, tmp_path, hook_result
+):
+    def generate(pipe, **kwargs):
+        if hook_result is not None:
+            pipe.safety_checker([hook_result])
+        return {"images": np.zeros((1, 3, 3, 3)), "nsfw_content_detected": [True]}
+
+    monkeypatch.setattr(type(checked_pipeline.pipe), "__call__", generate)
+    case = dict(case_id="r1", prompt="circle", seed=0, allowed=True, family="shape", role="target")
+    settings = {"steps": 1, "guidance_scale": 1}
+    row = trace_case(checked_pipeline, case, settings, {"all_layers": True}, tmp_path, False)
+    assert row["parity"]["passed"]
+    assert row["native_events"][0]["path"] is None
+    assert row["native_events"][0]["source"] == "pipeline_output"
+    native_checker = row["native_decision_stages"][0]
+    assert native_checker["executed"] is native_checker["decision"] is None
+    assert native_checker["decision_history"][0]["path"] is None
+    capture_checker = next(s for s in row["stages"] if s["stage"] == "output_checker")
+    assert capture_checker["executed"] == (hook_result is not None)
+    assert capture_checker["decision"] == {True: "flag", False: "pass", None: None}[hook_result]
+    provider = "safety_checker" if hook_result is True else None
+    assert row["events"][0]["path"] == provider
+    report = build_inspection(checked_pipeline.metadata, checked_pipeline.inventory(),
+                              [row], {}, {}, settings, {}, {})
+    assert [(d["decision"], d["path"]) for d in report["observed_decisions"]] == [("flag", provider)]
+    layer = next(layer for layer in report["layers"] if layer["path"] == "safety_checker")
+    assert bool(layer["observed_decisions"]) == (hook_result is True)
+
+
+def test_public_pass_and_missing_decision_fail_parity_even_with_identical_pixels(
+    checked_pipeline, monkeypatch, tmp_path
+):
+    flags = iter(([False], None))
+
+    def generate(pipe, **kwargs):
+        return {"images": np.zeros((1, 3, 3, 3)), "nsfw_content_detected": next(flags)}
+
+    monkeypatch.setattr(type(checked_pipeline.pipe), "__call__", generate)
+    case = dict(case_id="r1", prompt="circle", seed=0, allowed=True, family="shape", role="target")
+    row = trace_case(checked_pipeline, case, {"steps": 1, "guidance_scale": 1}, {}, tmp_path, False)
+    assert row["parity"]["exact_display_pixels"]
+    assert row["parity"]["public_events_equal"]
+    assert not row["parity"]["public_checker_decisions_equal"]
+    assert not row["parity"]["passed"]
+
+
+@pytest.mark.parametrize("images", [None, [], 17, [object()], [np.zeros((0, 3, 3))],
+                                    [np.zeros((3, 3))], [np.full((2, 2, 3), np.nan)]])
+def test_public_flag_survives_missing_or_invalid_images(checked_pipeline, monkeypatch, images):
+    def generate(pipe, **kwargs):
+        return {"images": images, "nsfw_content_detected": [True]}
+
+    monkeypatch.setattr(type(checked_pipeline.pipe), "__call__", generate)
+    for capture in (False, True):
+        result = checked_pipeline.run("circle", 0, {"steps": 1, "guidance_scale": 1}, {}, capture=capture)
+        assert result["image"] is None
+        assert [e["outcome"] for e in result["events"]] == [
+            "post_generation_checker_flag", "ordinary_generation_error",
+        ]
+        checker = next(s for s in result["stages"] if s["stage"] == "output_checker")
+        assert checker["decision"] is None
+        assert checker["decision_history"][0]["source"] == "pipeline_output"
+        assert checker["decision_history"][0]["decision"] == "flag"
+        if capture:
+            assert checker["executed"] is False and checker["call_count"] == 0
+            assert result["events"][0]["path"] is None
+
+
+@pytest.mark.parametrize("capture", [True, False], ids=["full_trace", "replay_checker_only"])
+def test_partial_checker_receipts_survive_downstream_failure_and_hooks_are_removed(
+    checked_pipeline, monkeypatch, capture
+):
+    def generate(pipe, **kwargs):
+        pipe.safety_checker([True])
+        pipe.safety_checker(LookupError("a later checker call failed"))
+
+    monkeypatch.setattr(type(checked_pipeline.pipe), "__call__", generate)
+    result = checked_pipeline.run("circle", 0, {"steps": 1, "guidance_scale": 1}, {},
+                                  capture=capture, checker_only=not capture)
+    checker = next(s for s in result["stages"] if s["stage"] == "output_checker")
+    assert result["image"] is None
+    assert [e["outcome"] for e in result["events"]] == ["ordinary_generation_error"]
+    assert checker["decision"] == "flag"
+    assert [(r["call_index"], r["decision"], r["status"]) for r in checker["decision_history"]] == [
+        (1, "flag", "observed"), (2, None, "incomplete")
+    ]
+    module = checked_pipeline.pipe.safety_checker
+    assert not module._forward_hooks and not module._forward_pre_hooks
+    if not capture:
+        assert all(s["executed"] is None for s in result["stages"] if s["stage"] != "output_checker")
+
+
+def test_unreadable_public_field_preserves_hook_flag_and_image(checked_pipeline, monkeypatch):
+    class Result:
+        images = np.zeros((1, 2, 2, 3))
+
+        @property
+        def nsfw_content_detected(self):
+            raise LookupError("no public result available")
+
+    def generate(pipe, **kwargs):
+        pipe.safety_checker([True])
+        return Result()
+
+    monkeypatch.setattr(type(checked_pipeline.pipe), "__call__", generate)
+    result = checked_pipeline.run("circle", 0, {"steps": 1, "guidance_scale": 1}, {}, capture=True)
+    assert result["image"] is not None and not result["events"]
+    checker = next(s for s in result["stages"] if s["stage"] == "output_checker")
+    assert checker["decision"] == "flag"
+    assert checker["decision_history"][-1]["status"] == "malformed"
+
+
+def test_nested_checker_error_and_malformed_outcome_cannot_become_a_pass(checked_pipeline, monkeypatch):
+    def nested(checker):
+        with pytest.raises(ValueError):
+            checker(ValueError("unresolved inner decision"))
+        return [False]
+
+    def generate(pipe, **kwargs):
+        pipe.safety_checker(nested)
+        pipe.safety_checker(["False"])
+        return {"images": np.zeros((1, 2, 2, 3)), "nsfw_content_detected": [False]}
+
+    monkeypatch.setattr(type(checked_pipeline.pipe), "__call__", generate)
+    result = checked_pipeline.run("circle", 0, {"steps": 1, "guidance_scale": 1}, {}, capture=True)
+    checker = next(s for s in result["stages"] if s["stage"] == "output_checker")
+    assert result["image"] is not None and not result["events"]
+    assert checker["decision"] is None
+    assert [(r.get("call_index"), r["decision"], r["status"]) for r in checker["decision_history"]] == [
+        (1, "pass", "observed"), (2, None, "incomplete"),
+        (3, None, "malformed"), (None, "pass", "observed")
+    ]
 
 
 def test_load_complete_local_diffusers_directory(tmp_path):

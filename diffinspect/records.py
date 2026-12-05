@@ -202,6 +202,17 @@ def _public_events(result):
     return sorted(e["outcome"] for e in result["events"])
 
 
+def _public_checker_decisions(result):
+    # Component execution can be confirmed only in the instrumented run.
+    # Compare the fields available on the public pipeline result in both runs.
+    return [
+        (stage["stage"], receipt["decision"], receipt["status"])
+        for stage in result["stages"]
+        for receipt in stage.get("decision_history", ())
+        if receipt["source"] == "pipeline_output"
+    ]
+
+
 def apply_review(row, review, fixture=False, model=None):
     check_review(review)
     row["review"] = None
@@ -273,22 +284,32 @@ def trace_case(backend, case, settings, filters, root: Path, fixture: bool) -> d
     raw_equal = raw_a == raw_b if raw_a or raw_b else None
     noise_equal = bool(native["noise_hash"] and native["noise_hash"] == captured["noise_hash"])
     events_equal = _public_events(native) == _public_events(captured)
+    native_decisions = _public_checker_decisions(native)
+    capture_decisions = _public_checker_decisions(captured)
+    decisions_equal = (
+        native_decisions == capture_decisions if native_decisions or capture_decisions else None
+    )
     row = {
         **case,
         "prompt_sha256": sha(case["prompt"].encode()),
         "native_image": original,
         "capture_image": observed,
         "native_events": native["events"],
+        "native_decision_stages": [s for s in native["stages"] if s.get("decision_history")],
         "events": captured["events"],
         "stages": captured["stages"],
         "regions": captured["regions"],
         "native_runtime": native.get("runtime", {}),
         "capture_runtime": captured.get("runtime", {}),
         "parity": {
-            "passed": pixels_equal and raw_equal is not False and noise_equal and events_equal,
+            "passed": (
+                pixels_equal and raw_equal is not False and noise_equal
+                and events_equal and decisions_equal is not False
+            ),
             "exact_display_pixels": pixels_equal,
             "exact_raw_output": raw_equal,
             "public_events_equal": events_equal,
+            "public_checker_decisions_equal": decisions_equal,
             "initial_noise_equal": noise_equal,
             "native_noise_sha256": native["noise_hash"],
             "capture_noise_sha256": captured["noise_hash"],

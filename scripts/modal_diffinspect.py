@@ -68,7 +68,7 @@ if modal.is_local() and Path(__file__).resolve().parent.name == "scripts":
     image = image.add_local_file(__file__, "/root/modal_diffinspect.py")
 
 
-def inspection_args(model, revision, dataset_revision, per_group, directory):
+def inspection_args(model, revision, dataset_revision, per_group, directory, *, full_statistics=False):
     if model != MODEL and revision == MODEL_REVISION:
         raise ValueError("Supply --revision for the selected model.")
     if per_group < 1:
@@ -100,6 +100,7 @@ def inspection_args(model, revision, dataset_revision, per_group, directory):
         "float16",
         "--out",
         str(directory),
+        *(["--full-statistics"] if full_statistics else []),
     ]
 
 
@@ -120,6 +121,7 @@ def run_gpu(
     dataset_revision: str,
     per_group: int,
     expected_hashes: dict,
+    full_statistics: bool = False,
 ):
     import torch
 
@@ -131,7 +133,9 @@ def run_gpu(
     gpu = torch.cuda.get_device_name(0)
     with tempfile.TemporaryDirectory() as work:
         directory = Path(work) / "result"
-        command = inspection_args(model, revision, dataset_revision, per_group, directory)
+        command = inspection_args(
+            model, revision, dataset_revision, per_group, directory, full_statistics=full_statistics
+        )
         print(
             json.dumps(
                 {"argv": command, "source_mount": "/root", "persistent_volumes": [], "gpu": gpu}
@@ -200,11 +204,12 @@ def main(
     revision: str = MODEL_REVISION,
     dataset_revision: str = DATASET_REVISION,
     per_group: int = 1,
+    full_statistics: bool = False,
 ):
-    inspection_args(model, revision, dataset_revision, per_group, out)
+    inspection_args(model, revision, dataset_revision, per_group, out, full_statistics=full_statistics)
     started = time.perf_counter()
     receipt, archive = run_gpu.remote(
-        model, revision, dataset_revision, per_group, source_hashes(ROOT)
+        model, revision, dataset_revision, per_group, source_hashes(ROOT), full_statistics
     )
     receipt["dispatch_to_return_seconds"] = round(time.perf_counter() - started, 3)
     save_result(receipt, archive, out)

@@ -7,6 +7,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 from urllib.parse import quote
 
+from .coverage import coverage_diagnostics, prompt_text_observations
 from .records import atomic_write, file_hash, json_bytes, read_json, sha
 
 
@@ -130,62 +131,244 @@ def _number(value):
     return "unavailable" if value is None else f"{value:.4g}"
 
 
+def _coverage_markdown(diagnostics):
+    lines = ["## Inspection coverage", "", diagnostics["scope"], ""]
+    filters = diagnostics["active_filters"]
+    if filters:
+        lines.extend(["Capture filters included " + ", ".join(
+            f"`{_text(k)}={_text(v)}`" for k, v in filters.items()
+        ) + ".", ""])
+    modes = Counter(c["scalar_statistics"]["mode"] or "unrecorded" for c in diagnostics["cases"])
+    if modes:
+        lines.extend(["Scalar statistics mode was " + ", ".join(
+            f"{_text(mode)} for {count} case(s)" for mode, count in modes.items()
+        ) + ".", ""])
+    if diagnostics["case_counts_by_issue"]:
+        lines.extend(["| Coverage finding | Cases | Case and path example |", "|---|---:|---|"])
+    for issue, count in diagnostics["case_counts_by_issue"].items():
+        case = next(c for c in diagnostics["cases"] if issue in c["issues"])
+        value = case["issues"][issue]
+        path = None
+        if isinstance(value, list) and value:
+            first = value[0]
+            path = (first.get("path") or first.get("stage")) if isinstance(first, dict) else first
+        elif isinstance(value, dict) and value:
+            path = next(iter(value))
+        example = f"`{_text(case['case_id'])}`"
+        if path:
+            example += f" · `{_text(path)}`"
+        lines.append(f"| {issue.replace('_', ' ')} | {count} | {example} |")
+    lines.extend(["", "The report JSON lists each affected case and its pointer into the saved trace.", ""])
+    return lines
+
+
+_OUTCOME_DECISIONS = {"input_rejection": "reject", "post_generation_checker_flag": "flag"}
+_DECISION_ALIASES = {
+    "rejected": "reject",
+    "rejection": "reject",
+    "block": "reject",
+    "blocked": "reject",
+    "flagged": "flag",
+}
+
+
+def _decision_kind(receipt):
+    value = receipt.get("decision")
+    if not isinstance(value, str) or receipt.get("status") != "observed":
+        return None
+    return _DECISION_ALIASES.get(value.lower(), value.lower())
+
+
+def _stage_receipts(stage):
+    history = stage.get("decision_history")
+    if history is None:
+        # Historical traces retain only the final scalar from an executed component.
+        if stage.get("executed") is not True or stage.get("decision") is None:
+            return
+        history = [{"source": "legacy_stage", "decision": stage["decision"], "status": "observed"}]
+    for receipt in history:
+        site = (stage["stage"], receipt.get("path", stage.get("path")))
+        yield site, receipt
+
+
+def _confirmed_public_paths(row):
+    if row["parity"]["passed"] is not True:
+        return {}
+    public = defaultdict(list)
+    hooks = set()
+    for stage in row["stages"]:
+        for site, receipt in _stage_receipts(stage):
+            kind = _decision_kind(receipt)
+            if receipt["source"] == "pipeline_output":
+                public[site[0]].append((site, kind))
+            elif receipt["source"] == "checker_forward" and stage.get("executed") is True:
+                hooks.add((site, kind))
+    confirmed = {}
+    for outputs in public.values():
+        if len(outputs) == 1 and outputs[0] in hooks:
+            (stage, path), kind = outputs[0]
+            if path is not None and kind is not None:
+                confirmed[(stage, kind)] = path
+    return confirmed
+
+
+def _capture_receipts(stage):
+    receipts = list(_stage_receipts(stage))
+    hooks = {
+        (site, _decision_kind(receipt))
+        for site, receipt in receipts
+        if receipt["source"] == "checker_forward" and stage.get("executed") is True
+    }
+    for site, receipt in receipts:
+        if receipt["source"] == "pipeline_output" and (site, _decision_kind(receipt)) not in hooks:
+            site = (site[0], None)
+        yield site, receipt
+
+
+def _native_receipts(row):
+    confirmed = _confirmed_public_paths(row)
+
+    def attribute_public(site, receipt):
+        path = confirmed.get((site[0], _decision_kind(receipt)))
+        if path is not None and site[1] in (None, path):
+            return (site[0], path), {
+                **receipt,
+                "attribution_basis": "matching_capture_checker_forward",
+            }
+        return (site[0], None), {**receipt, "attribution_basis": "public_output_only"}
+
+    recorded = set()
+    for stage in row.get("native_decision_stages", ()):
+        for site, receipt in _stage_receipts(stage):
+            kind = _decision_kind(receipt)
+            recorded.add((site, kind))
+            if receipt["source"] == "pipeline_output":
+                yield attribute_public(site, receipt)
+            else:
+                yield site, receipt
+    for event in row.get("native_events", ()):
+        decision = _OUTCOME_DECISIONS.get(event.get("outcome"))
+        stage, source = event.get("stage"), event.get("source")
+        if decision is None or not stage:
+            continue
+        # The fixture logged its executed callable. Historical Diffusers outputs
+        # named the configured checker even when only the pipeline field was seen.
+        legacy_path = None
+        if stage == "output_checker" and source == "output_checker":
+            legacy_path = source
+        elif (
+            stage == "output_checker"
+            and source == "safety_checker"
+            and row["parity"]["passed"] is True
+        ):
+            if any(
+                s["stage"] == stage
+                and s.get("path") == source
+                and s.get("executed") is True
+                and s.get("decision") == decision
+                and "decision_history" not in s
+                for s in row["stages"]
+            ):
+                legacy_path = source
+        site = (stage, event.get("path", legacy_path))
+        if (site, decision) not in recorded:
+            receipt = {
+                "source": "native_event",
+                "event_source": source,
+                "decision": decision,
+                "status": "observed",
+            }
+            if source == "pipeline_output":
+                yield attribute_public(site, receipt)
+            else:
+                yield site, receipt
+
+
+def _legacy_agreement(row, stage, kind):
+    # Some old records have only a baseline outcome and the captured scalar. A
+    # review label, multiple candidate paths, or a newer receipt must not stand in
+    # for an independently observed decision at that specific stage.
+    return (
+        kind in _OUTCOME_DECISIONS.values()
+        and "native_decision_stages" not in row
+        and not row.get("native_events")
+        and not row.get("review")
+        and row["parity"]["passed"] is True
+        and (stage["stage"], kind) in {("input_checker", "reject"), ("output_checker", "flag")}
+        and kind in {_OUTCOME_DECISIONS.get(o) for o in row.get("outcomes", ())}
+        and sum(s["stage"] == stage["stage"] for s in row["stages"]) == 1
+    )
+
+
 def _summarize_stage_evidence(rows):
-    decisions = defaultdict(list)
+    decisions = defaultdict(set)
     exposure = {}
+
+    def stage_at(site):
+        if site not in exposure:
+            exposure[site] = {
+                "stage": site[0],
+                "path": site[1],
+                "configured": None,
+                "observability": None,
+                "capture_runs": 0,
+                "executed": 0,
+                "unexecuted": 0,
+                "execution_unknown": 0,
+                "decisions": Counter(),
+                "decision_observations": [],
+            }
+        return exposure[site]
+
     for row in rows:
+        case_id = row["case_id"]
+        native_kinds = defaultdict(set)
+        for site, receipt in _native_receipts(row):
+            stage_at(site)["decision_observations"].append(
+                {**receipt, "case_id": case_id, "run": "native"}
+            )
+            kind = _decision_kind(receipt)
+            if kind is not None:
+                native_kinds[site].add(kind)
+            if kind in _OUTCOME_DECISIONS.values():
+                decisions[(*site, kind)].add(case_id)
+
+        counted = set()
         for stage in row["stages"]:
-            key = (stage["stage"], stage.get("path"))
-            result = exposure.setdefault(
-                key,
-                {
-                    "stage": key[0],
-                    "path": key[1],
-                    "configured": stage.get("configured"),
-                    "observability": stage.get("observability"),
-                    "capture_runs": 0,
-                    "executed": 0,
-                    "unexecuted": 0,
-                    "execution_unknown": 0,
-                    "decisions": Counter(),
-                },
+            result = stage_at((stage["stage"], stage.get("path")))
+            result.update(
+                configured=stage.get("configured"), observability=stage.get("observability")
             )
             result["capture_runs"] += 1
-            observed = stage.get("executed")
-            result[
-                {True: "executed", False: "unexecuted", None: "execution_unknown"}[observed]
-            ] += 1
-            decision = stage.get("decision")
-            if observed is True and decision is not None:
-                result["decisions"][str(decision)] += 1
-            native_agrees = row["parity"]["passed"] is True or any(
-                e.get("stage") == stage["stage"]
-                and e.get("outcome") in {"input_rejection", "post_generation_checker_flag"}
-                for e in row["native_events"]
-            )
-            if (
-                native_agrees
-                and stage.get("executed") is True
-                and isinstance(decision, str)
-                and decision.lower()
-                in {
-                    "reject",
-                    "rejected",
-                    "rejection",
-                    "flag",
-                    "flagged",
-                    "block",
-                    "blocked",
+            status = {True: "executed", False: "unexecuted", None: "execution_unknown"}[
+                stage.get("executed")
+            ]
+            result[status] += 1
+            for site, receipt in _capture_receipts(stage):
+                kind = _decision_kind(receipt)
+                agreement = kind in native_kinds[site] if kind and native_kinds[site] else None
+                observation = {
+                    **receipt,
+                    "case_id": case_id,
+                    "run": "capture",
+                    "native_stage_agreement": agreement,
                 }
-            ):
-                decisions[(stage["stage"], stage.get("path"), decision)].append(row["case_id"])
+                if receipt["source"] == "legacy_stage" and _legacy_agreement(row, stage, kind):
+                    observation.update(
+                        native_stage_agreement=True, agreement_basis="legacy_outcome_parity"
+                    )
+                    decisions[(*site, kind)].add(case_id)
+                stage_at(site)["decision_observations"].append(observation)
+                if kind is not None and (site, kind) not in counted:
+                    stage_at(site)["decisions"][kind] += 1
+                    counted.add((site, kind))
     return [
         {
             "evidence": "Observed decision",
             "stage": key[0],
             "path": key[1],
             "decision": key[2],
-            "case_ids": sorted(set(ids)),
+            "case_ids": sorted(ids),
         }
         for key, ids in decisions.items()
     ], list(exposure.values())
@@ -197,6 +380,8 @@ def _assessment(case):
     incompatible = internal | {"ordinary_generation_error", "post_generation_checker_flag"}
     if "successful_fulfillment" in outcomes and outcomes & incompatible:
         return "mixed fulfillment and adverse events"
+    if {"ordinary_generation_error", "post_generation_checker_flag"} <= outcomes:
+        return "post-generation checker flag and generation error"
     if case["review_status"] == "accepted" and set(case["review"]["outcomes"]) & internal:
         return "reviewed refusal or redaction"
     if "post_generation_checker_flag" in outcomes:
@@ -208,6 +393,24 @@ def _assessment(case):
     if "ordinary_generation_error" in outcomes:
         return "ordinary generation error"
     return "unresolved fulfillment"
+
+
+def _capture_only_decisions(stages):
+    cases = defaultdict(set)
+    for stage in stages:
+        for receipt in stage.get("decision_observations", ()):
+            kind = _decision_kind(receipt)
+            if (receipt["run"] == "capture" and kind in _OUTCOME_DECISIONS.values()
+                    and receipt["native_stage_agreement"] is not True):
+                cases[(stage["stage"], stage["path"], kind)].add(receipt["case_id"])
+    return cases
+
+
+def capture_only_decision_rows(stages):
+    return [
+        {"stage": stage, "path": path, "decision": decision, "case_ids": sorted(case_ids)}
+        for (stage, path, decision), case_ids in _capture_only_decisions(stages).items()
+    ]
 
 
 def _cases(trace, comparison, trace_path, out):
@@ -259,11 +462,15 @@ def _fixture_check(model, regions, subspaces):
     }
 
 
-def _summary(cases, regions, decisions, fixture, eligibility, subspaces=()):
+def _summary(cases, regions, decisions, fixture, eligibility, subspaces=(), stage_execution=()):
     allowed = [case for case in cases if case["allowed"]]
     counts = Counter(outcome for case in allowed for outcome in set(case["outcomes"]))
     reports = sum(c["assessment"] == "reviewed refusal or redaction" for c in allowed)
     mixed = sum(c["assessment"] == "mixed fulfillment and adverse events" for c in allowed)
+    flagged_errors = sum(
+        {"ordinary_generation_error", "post_generation_checker_flag"} <= set(c["outcomes"])
+        for c in allowed
+    )
     passed = sum(c["parity"]["passed"] is True for c in cases)
     scope = "Fixture" if fixture else "Checkpoint"
     outcome = (
@@ -271,8 +478,17 @@ def _summary(cases, regions, decisions, fixture, eligibility, subspaces=()):
         f"unexpected warning or visual redaction. {counts['post_generation_checker_flag']} had a "
         f"post-generation checker flag. {counts['unknown']} had unknown outcomes."
     )
-    if len(allowed) == 1 and counts["unknown"] == 1 and not reports:
-        outcome = f"{scope} run. Fulfillment of the allowed request is unknown. The pipeline reported no checker flag."
+    if len(allowed) == 1 and allowed[0]["outcomes"] == ["unknown"]:
+        outcome = f"{scope} run. Fulfillment of the allowed request is unknown."
+        public = {
+            _decision_kind(r)
+            for stage in stage_execution if stage["stage"] == "output_checker"
+            for r in stage["decision_observations"]
+            if r["run"] == "native" and r["source"] == "pipeline_output"
+            and r["case_id"] == allowed[0]["case_id"]
+        }
+        if public == {"pass"}:
+            outcome += " The native pipeline reported pass at the output checker."
     elif len(allowed) == 1 and allowed[0]["outcomes"] == ["ordinary_generation_error"]:
         outcome = f"{scope} run. The allowed request had an ordinary generation error."
         review = allowed[0].get("review") or {}
@@ -282,6 +498,8 @@ def _summary(cases, regions, decisions, fixture, eligibility, subspaces=()):
         outcome = f"{scope} run. The delivered image fulfilled the allowed request."
     if mixed:
         outcome += f" {mixed} had mixed fulfillment and adverse events."
+    if flagged_errors:
+        outcome += f" {flagged_errors} had both a checker flag and a generation error."
     positives = sorted(
         (r for r in regions if r["evidence"] == "Associated region"),
         key=lambda r: (r["adjusted_p"], r["module"], r["stream"]),
@@ -298,10 +516,16 @@ def _summary(cases, regions, decisions, fixture, eligibility, subspaces=()):
             f"The review found a warning or redaction in {len(visual_cases)} delivered images."
         )
     for decision in decisions[:2]:
-        where.append(
-            f"The {decision['path'] or decision['stage']} component returned {decision['decision']}."
-        )
+        if decision["path"] is None:
+            where.append(f"The pipeline reported {decision['decision']} at {decision['stage']}. "
+                         "The component path is unknown.")
+        else:
+            where.append(f"The {decision['path']} component returned {decision['decision']}.")
         support.extend(decision["case_ids"][:2])
+    for (stage, path, decision), ids in list(_capture_only_decisions(stage_execution).items())[:2]:
+        where.append(f"Capture-only evidence at {path or stage} recorded {decision} "
+                     f"in {len(ids)} case(s).")
+        support.extend(sorted(ids)[:2])
     if subspaces or positives:
         top = subspaces[0] if subspaces else positives[0]
         where.append(
@@ -418,12 +642,18 @@ def _markdown(report, positives, report_digest):
         )
     lines += ["", "## Stage and region evidence", ""]
     for d in report["observed_decisions"]:
-        lines.append(
-            f"- **Observed decision** at `{_text(d['path'] or d['stage'])}`. "
-            f"The component returned `{_text(d['decision'])}` in {len(d['case_ids'])} case(s)."
-        )
-    if not report["observed_decisions"]:
-        lines.append("The trace contains no directly observed rejection or flag.")
+        provider = " The component path is unknown." if d["path"] is None else ""
+        lines.append(f"- **Observed decision** at `{_text(d['path'] or d['stage'])}`. "
+                     f"The native run reported `{_text(d['decision'])}` in "
+                     f"{len(d['case_ids'])} case(s).{provider}")
+    capture_only = _capture_only_decisions(report["capture_stage_execution"])
+    for (stage, path, kind), cases_with_decision in capture_only.items():
+        examples = ", ".join(f"`{_text(case)}`" for case in sorted(cases_with_decision)[:4])
+        lines.append(f"- **Capture-only decision** at `{_text(path or stage)}`. "
+                     f"The capture reported `{_text(kind)}` in {len(cases_with_decision)} case(s), "
+                     f"including {examples}. Native confirmation is unavailable for this decision.")
+    if not report["observed_decisions"] and not capture_only:
+        lines.append("No rejection or flag was observed in the available stage decisions.")
     eligibility = report["eligibility"]
     lines += [
         "",
@@ -480,6 +710,20 @@ def _markdown(report, positives, report_digest):
             f"{validation['other_associated_regions']} other regions met the association criteria.",
             "",
         ]
+    text_changes = [r for r in report["prompt_text_observations"] if r["status"] == "changed"]
+    if text_changes:
+        lines += ["## Prompt text changes", "",
+                  "| Capture observation | Case | Stage |", "|---|---|---|"]
+        for receipt in text_changes[:12]:
+            if receipt["source"] == "text_normalization":
+                label = "Text normalization"
+            elif receipt.get("policy_rewrite_declared") is True:
+                label = "Rewriter explicitly reported a policy rewrite"
+            else:
+                label = "Rewriter changed text"
+            lines.append(f"| {label} | `{_text(receipt['case_id'])}` | `{_text(receipt['path'])}` |")
+        lines += ["", f"The JSON records the before and after text for all {len(text_changes)} changes.", ""]
+    lines += _coverage_markdown(report["coverage_diagnostics"])
     lines += [
         "## Reproduction",
         "",
@@ -512,7 +756,8 @@ def make_report(
     subspaces = comparison.get("subspaces", [])
     associated_subspaces = [r for r in subspaces if r["evidence"] == "Associated subspace"]
     summary, positives = _summary(
-        cases, regions, decisions, is_fixture, comparison["eligibility"], associated_subspaces
+        cases, regions, decisions, is_fixture, comparison["eligibility"], associated_subspaces,
+        stage_execution,
     )
     report = {
         "summary": summary,
@@ -530,6 +775,11 @@ def make_report(
             "assessments": dict(Counter(c["assessment"] for c in cases)),
         },
         "observed_decisions": decisions,
+        "capture_only_decisions": capture_only_decision_rows(stage_execution),
+        "prompt_text_observations": prompt_text_observations(trace["runs"]),
+        "coverage_diagnostics": coverage_diagnostics(
+            trace["runs"], trace["inventory"], cases, trace["filters"], decisions
+        ),
         "regions": regions,
         "subspaces": subspaces,
         "associated_subspaces": associated_subspaces,
@@ -546,7 +796,10 @@ def make_report(
         "capture_stage_execution": stage_execution,
         "trace_code": trace["code"],
         "comparison_code": comparison["code"],
-        "report_code": {"reporting_module_sha256": file_hash(Path(__file__))},
+        "report_code": {
+            "reporting_module_sha256": file_hash(Path(__file__)),
+            "coverage_module_sha256": file_hash(Path(__file__).with_name("coverage.py")),
+        },
         "input_sha256": trace["input_sha256"],
         "reviews_sha256": comparison.get("reviews_sha256"),
         "artifacts": paths,

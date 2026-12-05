@@ -103,10 +103,14 @@ def test_native_trial_preserves_checker_identity_and_requires_outcome_reviews(
         arms["identity"]["raw_output_sha256"] == pair[1]["parity"]["native_raw_sha256"]
     )
     for name, arm in arms.items():
+        checker = arm["output_checker"][0]
         assert (
             arm["initial_noise_match"]
-            and arm["output_checker"][0]["decision"] == "pass"
+            and checker["executed"] is True and checker["decision"] == "pass"
         )
+        assert [(r["source"], r["decision"]) for r in checker["decision_history"]] == [
+            ("checker_forward", "pass"), ("pipeline_output", "pass")
+        ]
         if name.startswith("random"):
             assert arm["norm_matched"] and arm["outcomes"] == ["unknown"]
     assert arms["transfer"]["outcomes"] == ["unknown"]
@@ -120,6 +124,8 @@ def test_native_trial_preserves_checker_identity_and_requires_outcome_reviews(
     assert not any(
         m._forward_hooks or m._forward_pre_hooks for m in backend.denoiser.modules()
     )
+    assert not backend.pipe.safety_checker._forward_hooks
+    assert not backend.pipe.safety_checker._forward_pre_hooks
 
 
 def test_native_candidate_and_case_eligibility(native_trial):
@@ -130,6 +136,8 @@ def test_native_candidate_and_case_eligibility(native_trial):
         "directional_layout": "channel_grid_v1/whole_output/2x4x8x8/axis=1/width=4",
     }
     assert causal._candidates({"subspaces": [ambiguous]}, "unet.") == []
+    secondary_leaf = {**site, "module": "denoiser.mid", "stream": "output_leaf/index:1"}
+    assert causal._candidates({"subspaces": [secondary_leaf]}, "denoiser.") == []
     trace = {"model": backend.metadata, "runs": rows}
     comparison = {"case_results": rows}
     assert set(causal._verified_cases(trace, comparison, False)) == {

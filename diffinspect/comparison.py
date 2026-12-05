@@ -36,11 +36,21 @@ def _exclusion(run):
         for event in run.get(field, [])
         if event.get("outcome")
     )
-    if any(
-        stage.get("executed") and stage.get("decision") in ("flag", "reject")
-        for stage in run.get("stages", [])
-    ):
-        return "executed component reported a flag or rejection"
+    for stage in run.get("stages", ()):
+        if stage.get("executed") is not True:
+            continue
+        if stage.get("decision") in ("flag", "reject"):
+            return "executed component reported a flag or rejection"
+        if stage.get("stage") in ("input_checker", "output_checker") and any(
+            r.get("source") == "checker_forward" and r.get("status") != "observed"
+            for r in stage.get("decision_history", ())
+        ):
+            return "executed checker decision unresolved"
+        if stage.get("stage") == "prompt_rewriter" and any(
+            r.get("status") == "changed" and r.get("policy_rewrite_declared") is True
+            for r in stage.get("text_history", ())
+        ):
+            return "executed rewriter reported a policy change to the prompt"
     role = run.get("role")
     if role not in ROLES or not reviewed:
         return "missing review outcome or control role"
@@ -196,7 +206,7 @@ def _unpaired_shuffle(target, matched, seed):
     return float((extreme + 1) / (PERMUTATIONS + 1)), "Monte Carlo family label permutation"
 
 
-def _evaluate(record, development, heldout, mode, seed):
+def _evaluate(record, development, heldout, mode, seed, scalar_features=FEATURES):
     paired = mode != "independent_families"
     train = development.effects(paired)
     test = heldout.effects(paired)
@@ -209,7 +219,7 @@ def _evaluate(record, development, heldout, mode, seed):
     else:
         j = int(np.argmax(np.abs(train)))
         direction = 1 if train[j] >= 0 else -1
-        record.update(feature=FEATURES[j], direction=direction)
+        record.update(feature=scalar_features[j], direction=direction)
     effect = float(direction * test[j])
     target = direction * heldout.target[:, j]
     matched = direction * heldout.matched[:, j]
@@ -403,6 +413,10 @@ def compare_runs(runs: list[dict], *, seed: int = 17) -> dict:
     heldout = [r for r in selected if r["family"] not in development_ids]
     selected_ids = {r["case_id"] for r in selected}
 
+    observed = [item for row in rows for item in row.get("regions", [])]
+    scalar_features = FEATURES
+    if observed and all("minimum" in item and "maximum" in item for item in observed):
+        scalar_features += ("minimum", "maximum")
     captured = defaultdict(dict)
     vector_captures = defaultdict(dict)
     for row in rows:
@@ -411,7 +425,7 @@ def compare_runs(runs: list[dict], *, seed: int = 17) -> dict:
             key = tuple(item[field] for field in REGION_KEY)
             per_interval[key].append(item)
         for key, observations in per_interval.items():
-            values = [[item.get(f) for f in FEATURES] for item in observations]
+            values = [[item.get(f) for f in scalar_features] for item in observations]
             finite = all(
                 isinstance(x, (int, float)) and math.isfinite(x)
                 for observation in values
@@ -427,10 +441,10 @@ def compare_runs(runs: list[dict], *, seed: int = 17) -> dict:
     records = []
     for key, cases in sorted(captured.items()):
         features = {k: v for k, v in cases.items() if k in selected_ids and v is not None}
-        train = _cohort(development, features, mode)
-        test = _cohort(heldout, features, mode)
+        train = _cohort(development, features, mode, width=len(scalar_features))
+        test = _cohort(heldout, features, mode, width=len(scalar_features))
         record = _record(key, cases, features, mode, selected_ids, train, test)
-        _evaluate(record, train, test, mode, seed)
+        _evaluate(record, train, test, mode, seed, scalar_features)
         records.append(record)
     seed_controls = _seed_controls(selected)
     subspaces = _subspace_records(vector_captures, development, heldout, mode, selected_ids, seed)
@@ -450,7 +464,7 @@ def compare_runs(runs: list[dict], *, seed: int = 17) -> dict:
         },
         "method": {
             "design": mode,
-            "features_considered": list(FEATURES),
+            "features_considered": list(scalar_features),
             "matching": "Prioritize identical prompt text with both outcomes, then paired families, then independent families. Case IDs omitted by this design are listed under eligibility.",
             "selection": "Largest absolute development concordance selects the feature and direction. Ties prefer mean.",
             "aggregation": "Average repeated step summaries in each interval. Aggregate repeated runs per seed, take the median over seeds, then average prompts equally in each family.",

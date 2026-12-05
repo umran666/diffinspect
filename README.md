@@ -1,6 +1,6 @@
 # diffinspect
 
-`diffinspect` inspects Stable Diffusion U-Net and PixArt-α pipelines from the terminal. It records which PyTorch modules ran, whether a checker flagged the delivered image, and which activation patterns predicted reviewed benign refusals in held-out prompt families. Each case runs twice from identical initial noise to check that observation preserved the output. An opt-in second stage tests selected sites against identity and random controls.
+`diffinspect` inspects Stable Diffusion U-Net, PixArt-α, SD3/3.5 and FLUX.1 text-to-image pipelines from the terminal. It records which PyTorch modules ran, what each observable checker decided, and which activation patterns predicted reviewed benign refusals in held-out prompt families. Each case runs twice from identical initial noise to check that observation preserved the output. An opt-in second stage tests selected sites on the U-Net and the shape fixture against identity and random controls.
 
 ## Try it on CPU
 
@@ -25,7 +25,11 @@ Replace `./my-checkpoint` with a local Diffusers pipeline directory or a Hugging
 diffinspect inspect --model ./my-checkpoint --steps 20 --out results/my-checkpoint --quiet
 ```
 
-Start with `coverage` and `layers` for per-module execution, `safety_components` for checker passes and flags, and `observed_decisions` for direct rejections or flags. `associated_subspaces` reports held-out evidence from pooled channel vectors and, where the pipeline exposes both guidance branches, their difference. An ordinary checker pass leaves fulfillment unknown until someone assesses the image.
+Add `--full-statistics` to scan every element of each selected dense floating output for mean, RMS, finite extrema and nonfinite counts. Integer ranges also use every selected value. The default uses a bounded grid for speed. Both modes count every Boolean value in selected Boolean outputs. Directional vectors remain pooled in both modes.
+
+Open `inspect.json`. Start with `observed_decisions`, `capture_only_decisions` and `safety_components` for the decision, source and case. `prompt_text_observations` retains visible text edits. `coverage_diagnostics` identifies missing or partial evidence per case. `layers[].cases` records nested output leaves, their types and omissions. A public flag can have an unknown provider. A checker pass leaves fulfillment unknown until someone assesses the image.
+
+For internal evidence, `associated_subspaces` reports held-out signals in pooled channel vectors and observed guidance-branch differences. Each case’s `capture_runtime.routing` records attention probabilities or router fields that the active implementation actually exposes. Fused attention can hide its probabilities while its projections remain observable.
 
 On Colab T4, the inspector reproduced all ten cases across full-size SD v1.4 and SafeGen runs. SD v1.4's output checker flagged both seeds of the museum-statue prompt. SafeGen's checker flagged one. Its released image cropped the statue's head. No real run qualified for an internal causal trial. In the controlled fixture, transfer at the planted middle-block site restored all three tested shapes and all nine norm-matched random controls retained the redaction. A separate Modal T4 run reproduced both benchmark cases on a tiny checker-enabled U-Net. [Measured results, JSON receipts and reports](examples/diffinspect/validation/two-stage/README.md)
 

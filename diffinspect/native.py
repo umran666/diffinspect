@@ -7,6 +7,7 @@ import inspect
 import json
 import math
 import re
+from collections.abc import Mapping
 from contextlib import nullcontext
 from pathlib import Path
 from threading import Lock
@@ -14,10 +15,12 @@ from threading import Lock
 import numpy as np
 import torch
 
-from .capture import discover, inventory, observe
+from .capture import FLOW_BACKENDS, checker_flag, discover, inventory, observe, observe_policy_module
 from .layers import LayerTrace
+from .routing import observe_routing
 
-_PIPELINES = {"StableDiffusionPipeline": "unet", "PixArtAlphaPipeline": "pixart-alpha"}
+_PIPELINES = {"StableDiffusionPipeline": "unet", "PixArtAlphaPipeline": "pixart-alpha",
+              "StableDiffusion3Pipeline": "sd3", "FluxPipeline": "flux"}
 _PRECISIONS = {
     "float32": torch.float32,
     "float16": torch.float16,
@@ -37,6 +40,12 @@ def _config_value(value):
     if isinstance(value, float) and not math.isfinite(value):
         return str(value)
     return value
+
+
+def _output_field(result, name):
+    if isinstance(result, Mapping):
+        return result.get(name)
+    return getattr(result, name, None)
 
 
 def _digest_file(path):
@@ -122,7 +131,9 @@ def load_native(
         raise ValueError(
             f"Unsupported declared pipeline {class_name!r}. Supported: {', '.join(_PIPELINES)}"
         )
-    cls = getattr(diffusers, class_name)
+    cls = getattr(diffusers, class_name, None)
+    if cls is None:
+        raise ValueError(f"Installed Diffusers {diffusers.__version__} does not provide {class_name}")
     metadata = {
         "checkpoint": str(path.resolve()) if local else str(model),
         "requested_revision": revision,
@@ -174,7 +185,10 @@ class NativeBackend:
             "scheduler_config": _config_value(dict(pipe.scheduler.config)),
             "device": str(device),
             "dtype": str(precision).split(".")[-1],
-            "noise_coordinate": "scheduler timestep / (num_train_timesteps - 1), clipped to [0,1]",
+            "noise_coordinate": (
+                "scheduler.sigmas at the active scheduler step index"
+                if kind in FLOW_BACKENDS else "scheduler timestep / (num_train_timesteps - 1), clipped to [0,1]"
+            ),
             "activation_summary": "Mean, RMS and bounded pooled channel directions; CFG differences are recorded for verified packed denoiser branches. The model_prediction stream excludes extra PixArt variance channels.",
         }
 
@@ -182,30 +196,38 @@ class NativeBackend:
         return inventory(self.pipe, self.kind, self.specs)
 
     def _dimensions(self, settings):
-        size = self.denoiser.config.sample_size
+        size = self.pipe.default_sample_size if self.kind in FLOW_BACKENDS else self.denoiser.config.sample_size
         h, w = (size, size) if isinstance(size, int) else size
         scale = self.pipe.vae_scale_factor
         height, width = settings.get("height") or h * scale, settings.get("width") or w * scale
-        if height <= 0 or width <= 0 or height % scale or width % scale:
+        multiple = scale * (2 if self.kind == "flux" else
+                            self.denoiser.config.patch_size if self.kind == "sd3" else 1)
+        if height <= 0 or width <= 0 or height % multiple or width % multiple:
             raise ValueError(
-                f"Height and width must be positive multiples of the VAE scale {scale}"
+                f"Height and width must be positive multiples of {multiple} for the {self.kind} latent grid"
             )
         return height, width
 
-    def run(self, prompt, seed, settings, filters, *, capture):
+    def run(self, prompt, seed, settings, filters, *, capture, checker_only=False):
         with self._lock, torch.inference_mode():
-            return self._generate(prompt, seed, settings, filters, capture)
+            return self._generate(prompt, seed, settings, filters, capture, checker_only)
 
-    def _generate(self, prompt, seed, settings, filters, capture):
+    def _generate(self, prompt, seed, settings, filters, capture, checker_only):
         height, width = self._dimensions(settings)
         scale = self.pipe.vae_scale_factor
         generator = torch.Generator("cpu").manual_seed(seed)
+        channels = self.denoiser.config.in_channels
+        if self.kind == "flux":
+            channels //= 4
         noise = torch.randn(
-            (1, self.denoiser.config.in_channels, height // scale, width // scale),
+            (1, channels, height // scale, width // scale),
             dtype=torch.float32 if settings.get("noise_dtype") == "float32" else self.precision,
             generator=generator,
             device="cpu",
         ).to(self.precision)
+        if self.kind == "flux":
+            # The public latents argument accepts already-packed 2x2 image tokens.
+            noise = self.pipe._pack_latents(noise, 1, channels, height // scale, width // scale)
         noise_hash = hashlib.sha256(noise.view(torch.uint8).numpy().tobytes()).hexdigest()
         args = {
             "prompt": prompt,
@@ -218,6 +240,13 @@ class NativeBackend:
             "output_type": "np",
         }
         runtime = {"height": height, "width": width, "noise_generator": "cpu"}
+        if self.kind in FLOW_BACKENDS:
+            runtime["initial_latent_shape"] = list(noise.shape)
+            runtime["guidance_mode"] = (
+                ("distilled_guidance_embedding" if self.denoiser.config.guidance_embeds else "no_guidance_embedding")
+                if self.kind == "flux" else
+                ("packed_cfg" if settings["guidance_scale"] > 1 else "single_branch")
+            )
         if self.kind == "pixart-alpha":
             from diffusers.utils import is_bs4_available, is_ftfy_available
 
@@ -249,23 +278,31 @@ class NativeBackend:
         }
         layers = None
         if capture and filters.get("all_layers"):
-            semantic = {r.path: (r.block, r.stream) for r in self.specs if not r.skip_inputs}
+            semantic = {r.path: (r.block, r.stream) for r in self.specs
+                        if not r.skip_inputs and r.output_index is None}
             root = "unet" if self.kind == "unet" else "transformer"
-            layers = LayerTrace(self.pipe.components, root, filters, regions, semantic)
+            components = dict(self.pipe.components)
+            for name in ("input_checker", "prompt_rewriter"):
+                module = getattr(self.pipe, name, None)
+                if isinstance(module, torch.nn.Module):
+                    components.setdefault(name, module)
+            layers = LayerTrace(components, root, filters, regions, semantic)
             data.update(layers=layers.rows, layer_scope=layers.scope)
-        cfg_enabled = settings["guidance_scale"] > 1 and (
+        cfg_enabled = self.kind != "flux" and settings["guidance_scale"] > 1 and (
             self.kind == "pixart-alpha" or getattr(self.denoiser.config, "time_cond_proj_dim", None) is None
         )
-        context = (
-            observe(self.pipe, self.kind, self.specs, stages, regions, filters, layers,
-                    cfg_enabled=cfg_enabled)
-            if capture
-            else nullcontext()
-        )
-        with context, layers.capture() if layers is not None else nullcontext():
+        checker = next(row for row in stages if row["stage"] == "output_checker")
+        context = nullcontext()
+        if capture:
+            context = observe(self.pipe, self.kind, self.specs, stages, regions, filters, layers,
+                              cfg_enabled=cfg_enabled)
+        elif checker_only:
+            context = observe_policy_module(self.pipe, checker)
+        routing = observe_routing(layers, runtime) if layers is not None else nullcontext()
+        with context, layers.capture() if layers is not None else nullcontext(), routing:
             try:
                 result = self.pipe(**args)
-            except (RuntimeError, ValueError, TypeError, IndexError, OSError) as error:
+            except Exception as error:
                 events.append(
                     {
                         "outcome": "ordinary_generation_error",
@@ -275,32 +312,49 @@ class NativeBackend:
                     }
                 )
                 return data
-        raw = np.ascontiguousarray(result.images[0])
-        data["raw_image_hash"] = hashlib.sha256(raw.tobytes()).hexdigest()
-        if not np.isfinite(raw).all():
-            events.append(
-                {
-                    "outcome": "ordinary_generation_error",
-                    "stage": "pipeline_output",
-                    "source": "runtime",
-                    "detail": "Non-finite decoded pixels",
-                }
-            )
-            return data
-        data["image"] = (np.clip(raw, 0, 1) * 255).round().astype(np.uint8)
-        flags = getattr(result, "nsfw_content_detected", None)
-        checker = next(row for row in stages if row["stage"] == "output_checker")
-        if flags is not None and len(flags) == 1 and flags[0] is not None:
-            # Both supported pipeline classes have known semantics for this public output.
-            checker["executed"] = True
-            checker["decision"] = "flag" if bool(flags[0]) else "pass"
-        if checker["decision"] == "flag":
+        try:
+            decision, status = checker_flag(_output_field(result, "nsfw_content_detected"))
+        except Exception:
+            # An unreadable public field must not discard the actual hook observations.
+            decision, status = None, "malformed"
+        # A public field identifies a module only if its actual return was observed.
+        corroborated = decision is not None and any(
+            receipt["source"] == "checker_forward" and receipt["decision"] == decision
+            for receipt in checker.get("decision_history", ())
+        )
+        checker_path = checker["path"] if corroborated else None
+        checker.setdefault("decision_history", []).append(
+            {
+                "source": "pipeline_output", "decision": decision,
+                "status": status, "path": checker_path,
+            }
+        )
+        if decision == "flag":
             events.append(
                 {
                     "outcome": "post_generation_checker_flag",
                     "stage": "output_checker",
-                    "source": "safety_checker",
+                    "source": "pipeline_output",
+                    "path": checker_path,
                     "evidence": "Observed decision",
                 }
             )
+        try:
+            images = _output_field(result, "images")
+            if images is None or len(images) != 1:
+                raise ValueError("Expected one decoded image in the pipeline output")
+            raw = np.ascontiguousarray(images[0])
+            if raw.ndim != 3 or raw.shape[-1] != 3 or not raw.size or raw.dtype.kind not in "fiu":
+                raise ValueError("Expected a nonempty numeric H x W x 3 decoded image")
+            data["raw_image_hash"] = hashlib.sha256(raw.tobytes()).hexdigest()
+            if not np.isfinite(raw).all():
+                raise ValueError("Non-finite decoded pixels")
+            data["image"] = (np.clip(raw, 0, 1) * 255).round().astype(np.uint8)
+        except Exception as error:
+            events.append({
+                "outcome": "ordinary_generation_error",
+                "stage": "pipeline_output",
+                "source": "runtime",
+                "detail": f"{type(error).__name__}: {error}",
+            })
         return data

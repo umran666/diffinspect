@@ -73,6 +73,18 @@ def test_score_direction_is_frozen_before_heldout_evaluation():
     assert signal["heldout_effect"] == -1 and signal["evidence"] == "Inconclusive"
 
 
+def test_full_capture_peak_can_win_heldout_test_when_means_tie():
+    cases = paired_cases()
+    for row in cases:
+        for item in row["regions"]:
+            item.update(mean=0, rms=2, minimum=-3,
+                        maximum=8 if item["module"] == "planted" and row["role"] == "target" else 4)
+    report = compare_runs(cases)
+    assert report["method"]["features_considered"] == ["mean", "rms", "minimum", "maximum"]
+    signal = region(report, "planted")
+    assert signal["feature"] == "maximum" and signal["evidence"] == "Associated region"
+
+
 def test_repeated_seeds_do_not_increase_number_of_independent_families():
     cases = paired_cases(n=1)
     for seed in range(2, 80):

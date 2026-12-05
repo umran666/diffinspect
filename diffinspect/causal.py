@@ -130,7 +130,8 @@ def _candidates(comparison, prefix):
             row.get("design") != "same_prompt_pairs"
             or not row["module"].startswith(prefix)
             or row["noise_interval"] == "outside_denoising"
-            or row["stream"].startswith("skip_input")
+            # The intervention hook addresses the primary output only.
+            or row["stream"].startswith(("skip_input", "output_leaf/"))
         ):
             continue
         if prefix == "unet." and "/cfg_conditioned/" not in (
@@ -345,8 +346,11 @@ class _TrialHooks:
             stack.callback(
                 self.site.register_forward_hook(intervene, with_kwargs=True).remove
             )
+            # Native arms need a receipt from the checker whose pass we verify.
+            # The fixture already records its directly invoked checker.
+            monitor = {} if self.fixture else {"checker_only": True}
             result = self.backend.run(
-                row["prompt"], row["seed"], self.settings, {}, capture=False
+                row["prompt"], row["seed"], self.settings, {}, capture=False, **monitor
             )
         if result["image"] is None:
             errors = [
