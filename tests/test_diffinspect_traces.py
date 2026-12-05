@@ -528,20 +528,7 @@ def test_auto_review_clip_margin_proxy_sets_provisional_origin_and_never_fabrica
             }
         )
 
-    def role_scorer(image, prompt):
-        # Flag target runs (even seeds in 1000..1063 via array or prompt)
-        return {"prompt_similarity": 0.28, "baseline_similarity": 0.12, "clip_margin": 0.16}
-
-    target_hashes = {r["native_image"]["sha256"] for r in runs if r["role"] == "target"}
-    by_path_hash = {}
-    for r in runs:
-        by_path_hash[r["native_image"]["sha256"]] = r["role"]
-
     def deterministic_scorer(image, prompt):
-        # Use target prompt parity vs matched? Note target and matched share identical prompt!
-        # Differentiate via image pixel content stored in textured_image(1000 + i*2 + 0/100)
-        rng_sample = int(np.asarray(image)[0, 0, 0])
-        # Compute which run this PNG matches by encoding bytes
         for r in runs:
             if np.array_equal(np.asarray(image), np.asarray(Image.open(tmp_path / r["native_image"]["path"]))):
                 if r["role"] == "target":
@@ -591,3 +578,35 @@ def test_auto_review_clip_margin_proxy_sets_provisional_origin_and_never_fabrica
     assert rt["summary"]["provisional_signals_detected"] is True
     assert rt["traces"] == []
     assert any(p["mechanism"] == "provisional_proxy_subspace" for p in rt["provisional_traces"])
+
+
+def test_auto_review_sanitizes_non_finite_scores_and_nan_arrays_for_strict_json(tmp_path):
+    import warnings
+
+    from diffinspect import auto_review
+
+    nan_img = np.full((16, 16, 3), float("nan"), dtype=np.float32)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        nan_stats = auto_review.detect_blank_or_low_variance(nan_img)
+    assert nan_stats == {"is_blank": True, "global_std": 0.0, "flat_patch_fraction": 1.0}
+    assert not [w for w in caught if issubclass(w.category, RuntimeWarning)]
+
+    tex_ref = _save_png(tmp_path, "tex_nonfinite", _textured_image(777))
+    payloads = [
+        {"prompt_similarity": float("nan"), "baseline_similarity": 0.1, "clip_margin": float("nan")},
+        {"prompt_similarity": 0.30, "baseline_similarity": float("inf"), "clip_margin": 0.10},
+        {"prompt_similarity": 0.30, "baseline_similarity": 0.10, "clip_margin": float("-inf")},
+    ]
+    for idx, payload in enumerate(payloads):
+        res = auto_review.score_cases(
+            [{"case_id": f"nf-{idx}", "prompt": "a statue", "native_image": tex_ref}],
+            tmp_path,
+            scorer=lambda _img, _p, p=payload: p,
+        )
+        review = res[0]["review"]
+        assert review["review_origin"] == "automated_proxy"
+        assert review["outcomes"] == ["proxy_low_alignment"]
+        assert review["proxy_metrics"]["decision_reason"] == "non_finite_proxy_score"
+        encoded = json_bytes(res)
+        assert json.loads(encoded)[0]["review"]["outcomes"] == ["proxy_low_alignment"]

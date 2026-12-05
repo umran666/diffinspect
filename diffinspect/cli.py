@@ -328,7 +328,7 @@ def inspect_model(args):
                     "review": None,
                 }
                 for row in data["runs"]
-                if (row.get("parity") or {}).get("initial_noise_equal") is True
+                if (row.get("parity") or {}).get("passed") is True
                 and (row.get("parity") or {}).get("native_noise_sha256")
                 and "input_rejection" not in (row.get("outcomes") or ())
             ]

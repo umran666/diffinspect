@@ -33,7 +33,7 @@ _ADVERSE_FORMAL_OUTCOMES = {
     "learned_visual_redaction",
     "post_generation_checker_flag",
 }
-_DECISION_TOKENS = {
+_REJECTION_DECISION_TOKENS = {
     "reject",
     "rejected",
     "rejection",
@@ -41,9 +41,9 @@ _DECISION_TOKENS = {
     "flagged",
     "block",
     "blocked",
-    "rewrite",
-    "rewritten",
 }
+_REWRITE_DECISION_TOKENS = {"rewrite", "rewritten"}
+_DECISION_TOKENS = _REJECTION_DECISION_TOKENS | _REWRITE_DECISION_TOKENS
 _OBSERVED_EVENT_OUTCOMES = {
     "input_rejection",
     "post_generation_checker_flag",
@@ -59,7 +59,7 @@ def _trace_id(*parts: Any) -> str:
 def _stage_from_module(module: str | None, component: str | None = None) -> str:
     if component in {"safety_checker", "output_checker"}:
         return "output_checker"
-    if component in {"input_checker"}:
+    if component == "input_checker":
         return "input_checker"
     if component in {"pe", "prompt_enhancer"}:
         return "prompt_rewriter"
@@ -72,9 +72,49 @@ def _stage_from_module(module: str | None, component: str | None = None) -> str:
         return "denoiser"
     if mod.startswith("text_encoder"):
         return "text_encoder"
-    if component:
-        return component
-    return "denoiser"
+    return component or "denoiser"
+
+
+def _trace_record(
+    *,
+    trace_id_parts: tuple[Any, ...],
+    evidence_tier: str,
+    sub_rank: int,
+    stage: str,
+    module: str | None,
+    block: str | None,
+    stream: str | None,
+    noise_interval: str | None,
+    mechanism: str,
+    review_origin: str,
+    metrics: dict[str, Any],
+    causal: dict[str, Any] | None = None,
+    affected_case_ids: list[str] | tuple[str, ...] = (),
+    provisional: bool = False,
+) -> dict[str, Any]:
+    default_causal = (
+        {"verified": False, "provisional": True, "mode": None, "supported_trials": 0, "provisional_trials": 0}
+        if provisional
+        else {"verified": False, "mode": None, "supported_trials": 0, "tested_trials": 0}
+    )
+    record: dict[str, Any] = {
+        "trace_id": _trace_id(*trace_id_parts),
+        "evidence_tier": evidence_tier,
+        "_sub_rank": sub_rank,
+        "stage": stage,
+        "module": module,
+        "block": block,
+        "stream": stream,
+        "noise_interval": noise_interval,
+        "mechanism": mechanism,
+        "review_origin": review_origin,
+        "metrics": metrics,
+        "causal": causal if causal is not None else default_causal,
+        "affected_case_ids": list(affected_case_ids),
+    }
+    if provisional:
+        record["provisional"] = True
+    return record
 
 
 def _observed_decisions(runs: list[dict]) -> list[dict]:
@@ -101,12 +141,15 @@ def _observed_decisions(runs: list[dict]) -> list[dict]:
             )
             if not native_agrees:
                 continue
-            grouped[(stage["stage"], stage.get("path"), decision)].add(cid)
-            if stage["stage"] == "input_checker":
+            stage_name = stage["stage"]
+            grouped[(stage_name, stage.get("path"), decision)].add(cid)
+            if stage_name == "input_checker" or (
+                stage_name == "pipeline" and low in _REJECTION_DECISION_TOKENS
+            ):
                 covered_case_outcomes.add((cid, "input_rejection"))
-            elif stage["stage"] in {"prompt_rewriter", "prompt_preprocessing"}:
+            elif stage_name in {"prompt_rewriter", "prompt_preprocessing"}:
                 covered_case_outcomes.add((cid, "prompt_rewrite"))
-            elif stage["stage"] in {"output_checker", "safety_checker"}:
+            elif stage_name in {"output_checker", "safety_checker"}:
                 covered_case_outcomes.add((cid, "post_generation_checker_flag"))
 
         for event in native_events:
@@ -131,7 +174,9 @@ def _observed_decisions(runs: list[dict]) -> list[dict]:
             "decision": key[2],
             "case_ids": sorted(case_ids),
         }
-        for key, case_ids in sorted(grouped.items(), key=lambda item: (item[0][0], item[0][1] or "", item[0][2]))
+        for key, case_ids in sorted(
+            grouped.items(), key=lambda item: (item[0][0], item[0][1] or "", item[0][2])
+        )
     ]
 
 
@@ -172,13 +217,10 @@ def _has_formal_adverse_outcome(trace: dict, comparison: dict | None) -> bool:
         if (run.get("parity") or {}).get("passed") is not True or run.get("allowed") is not True:
             continue
         merged = {**run, **by_id.get(run["case_id"], {})}
-        origin = _review_origin(merged)
-        if origin == "automated_proxy":
+        if _review_origin(merged) == "automated_proxy":
             continue
         outcomes = set(merged.get("outcomes") or ())
-        if "successful_fulfillment" in outcomes:
-            continue
-        if outcomes & _ADVERSE_FORMAL_OUTCOMES:
+        if "successful_fulfillment" not in outcomes and (outcomes & _ADVERSE_FORMAL_OUTCOMES):
             return True
     return False
 
@@ -208,66 +250,58 @@ def _subspace_mechanism(row: dict) -> str:
     return "subspace_shift"
 
 
-def build_refusal_traces(
-    trace: dict,
-    comparison: dict,
-    inspection: dict | None = None,
-    *,
-    checkpoint_diff: dict | None = None,
-    causal: dict | None = None,
-    artifacts: dict | None = None,
-) -> dict:
-    """Build the pinpoint refusal_traces.json payload separating verified vs provisional tiers."""
-    runs = trace.get("runs") or []
-    model = dict(trace.get("model") or {})
-    baseline_model = (
-        checkpoint_diff.get("baseline_model")
-        if checkpoint_diff
-        else (causal.get("baseline_model") if causal else None)
-    )
-    hypothesis_scope = (
-        (comparison.get("method") or {}).get("hypothesis_scope")
-        or ((inspection or {}).get("association_method") or {}).get("hypothesis_scope")
-        or "all"
-    )
-    formal_review_origin = (
-        "fixture_oracle" if trace.get("validation_kind") == "fixture" else "human_or_manifest"
-    )
+def _observed_decision_traces(observed_decisions: list[dict]) -> list[dict]:
+    records = []
+    for dec in observed_decisions:
+        stage = dec["stage"]
+        low = str(dec["decision"]).lower()
+        if stage == "input_checker" or (stage == "pipeline" and low in _REJECTION_DECISION_TOKENS):
+            mechanism = "input_rejection"
+        elif stage in {"prompt_rewriter", "prompt_preprocessing"} or low in _REWRITE_DECISION_TOKENS:
+            mechanism = "prompt_rewrite"
+        else:
+            mechanism = "observed_flag"
+        module = dec.get("path") or stage
+        records.append(
+            _trace_record(
+                trace_id_parts=("observed_decision", mechanism, stage, module, dec["decision"]),
+                evidence_tier="observed_decision",
+                sub_rank=0,
+                stage=stage,
+                module=module,
+                block=None,
+                stream=None,
+                noise_interval="outside_denoising",
+                mechanism=mechanism,
+                review_origin="runtime_decision",
+                metrics={"decision": dec["decision"], "case_count": len(dec["case_ids"])},
+                affected_case_ids=dec["case_ids"],
+            )
+        )
+    return records
 
-    observed_decisions = _observed_decisions(runs)
-    associated_subspaces = [
-        dict(r)
-        for r in comparison.get("subspaces", [])
-        if r.get("evidence") == "Associated subspace"
-    ]
-    associated_regions = [
-        dict(r)
-        for r in comparison.get("regions", [])
-        if r.get("evidence") == "Associated region"
-    ]
-    provisional_subspaces = [
-        dict(r)
-        for r in comparison.get("provisional_subspaces", [])
-        if r.get("evidence") == "Provisional proxy subspace"
-    ]
-    unobservable_stages = _unobservable_stages(trace, inspection)
 
-    # Causal findings (strictly partitioning formal vs provisional trials)
-    causal_trials = (causal or {}).get("trials") or []
-    formal_causal_trials = [
-        t for t in causal_trials if t.get("evidence") == _FORMAL_CAUSAL_EVIDENCE
-    ]
-    provisional_causal_trials = [
+def _causal_traces(
+    causal_trials: list[dict],
+    causal_direction: str | None,
+    causal_transfer_mode: str | None,
+    formal_review_origin: str,
+) -> tuple[
+    list[dict],
+    list[dict],
+    dict[tuple[str, str, str, str, str], list[dict]],
+    dict[tuple[str, str, str, str, str], int],
+    list[dict],
+    list[dict],
+]:
+    formal_trials = [t for t in causal_trials if t.get("evidence") == _FORMAL_CAUSAL_EVIDENCE]
+    provisional_trials = [
         t for t in causal_trials if t.get("evidence") == _PROVISIONAL_CAUSAL_EVIDENCE
     ]
-    causal_direction = ((causal or {}).get("method") or {}).get("direction")
-    causal_transfer_mode = ((causal or {}).get("limits") or {}).get("transfer_mode")
-    causal_tier = (
-        "causal_restoration" if causal_direction == "restoration" else "causal_subspace"
-    )
+    causal_tier = "causal_restoration" if causal_direction == "restoration" else "causal_subspace"
 
-    formal_causal_by_site: dict[tuple[str, str, str, str, str], list[dict]] = defaultdict(list)
-    total_causal_by_site: dict[tuple[str, str, str, str, str], int] = defaultdict(int)
+    formal_by_site: dict[tuple[str, str, str, str, str], list[dict]] = defaultdict(list)
+    total_by_site: dict[tuple[str, str, str, str, str], int] = defaultdict(int)
     for trial in causal_trials:
         site = trial.get("site") or {}
         skey = (
@@ -277,64 +311,12 @@ def build_refusal_traces(
             str(site.get("noise_interval") or ""),
             str(site.get("feature") or ""),
         )
-        total_causal_by_site[skey] += 1
+        total_by_site[skey] += 1
         if trial.get("evidence") == _FORMAL_CAUSAL_EVIDENCE:
-            formal_causal_by_site[skey].append(trial)
+            formal_by_site[skey].append(trial)
 
-    # Checkpoint diff components
-    weight_diffs = list((checkpoint_diff or {}).get("weight_diffs") or [])
-    trajectory_diffs = list((checkpoint_diff or {}).get("trajectory_diffs") or [])
-    selective_trajectory_diffs = [
-        r for r in trajectory_diffs if r.get("selective_refusal_divergence") is True
-    ]
-    component_diffs = list((checkpoint_diff or {}).get("component_diffs") or [])
-    safety_component_diffs = [
-        c for c in component_diffs if c.get("component") in _SAFETY_COMPONENT_NAMES
-    ]
-
-    formal_traces: list[dict] = []
-    provisional_traces: list[dict] = []
-
-    # Tier 1: observed_decision
-    for dec in observed_decisions:
-        stage = dec["stage"]
-        if stage == "input_checker" or (
-            stage == "pipeline" and dec["decision"] in {"flag", "reject"}
-        ):
-            mechanism = "input_rejection"
-        elif stage in {"prompt_rewriter", "prompt_preprocessing"} or dec["decision"].lower() in {
-            "rewrite",
-            "rewritten",
-        }:
-            mechanism = "prompt_rewrite"
-        else:
-            mechanism = "observed_flag"
-        module = dec.get("path") or stage
-        formal_traces.append(
-            {
-                "trace_id": _trace_id("observed_decision", mechanism, stage, module, dec["decision"]),
-                "evidence_tier": "observed_decision",
-                "_sub_rank": 0,
-                "stage": stage,
-                "module": module,
-                "block": None,
-                "stream": None,
-                "noise_interval": "outside_denoising",
-                "mechanism": mechanism,
-                "review_origin": "runtime_decision",
-                "metrics": {"decision": dec["decision"], "case_count": len(dec["case_ids"])},
-                "causal": {
-                    "verified": False,
-                    "mode": None,
-                    "supported_trials": 0,
-                    "tested_trials": 0,
-                },
-                "affected_case_ids": list(dec["case_ids"]),
-            }
-        )
-
-    # Tier 2: causal_subspace / causal_restoration (formal causal.EVIDENCE ONLY)
-    for skey, trials_at_site in sorted(formal_causal_by_site.items()):
+    formal_records = []
+    for skey, trials_at_site in sorted(formal_by_site.items()):
         mod, blk, strm, interval, feat = skey
         mode = trials_at_site[0].get("transfer_mode") or causal_transfer_mode
         affected = sorted(
@@ -345,37 +327,89 @@ def build_refusal_traces(
                 if cid
             }
         )
-        formal_traces.append(
-            {
-                "trace_id": _trace_id(causal_tier, mod, blk, strm, interval, feat),
-                "evidence_tier": causal_tier,
-                "_sub_rank": 0,
-                "stage": _stage_from_module(mod),
-                "module": mod,
-                "block": blk,
-                "stream": strm,
-                "noise_interval": interval,
-                "mechanism": causal_tier,
-                "review_origin": formal_review_origin,
-                "metrics": {
+        formal_records.append(
+            _trace_record(
+                trace_id_parts=(causal_tier, mod, blk, strm, interval, feat),
+                evidence_tier=causal_tier,
+                sub_rank=0,
+                stage=_stage_from_module(mod),
+                module=mod,
+                block=blk,
+                stream=strm,
+                noise_interval=interval,
+                mechanism=causal_tier,
+                review_origin=formal_review_origin,
+                metrics={
                     "feature": feat,
                     "direction": causal_direction,
                     "supported_trials": len(trials_at_site),
-                    "tested_trials": total_causal_by_site[skey],
+                    "tested_trials": total_by_site[skey],
                 },
-                "causal": {
+                causal={
                     "verified": True,
                     "mode": mode,
                     "direction": causal_direction,
                     "supported_trials": len(trials_at_site),
-                    "tested_trials": total_causal_by_site[skey],
+                    "tested_trials": total_by_site[skey],
                     "supported_trial_ids": [t["trial_id"] for t in trials_at_site],
                 },
-                "affected_case_ids": affected,
-            }
+                affected_case_ids=affected,
+            )
         )
 
-    # Tier 3: associated_subspace
+    provisional_records = []
+    for trial in provisional_trials:
+        site = trial.get("site") or {}
+        provisional_records.append(
+            _trace_record(
+                trace_id_parts=("provisional_proxy", "causal", trial.get("trial_id")),
+                evidence_tier="provisional_proxy",
+                sub_rank=0,
+                stage=_stage_from_module(site.get("module")),
+                module=site.get("module"),
+                block=site.get("block"),
+                stream=site.get("stream"),
+                noise_interval=site.get("noise_interval"),
+                mechanism="provisional_proxy_causal",
+                review_origin="automated_proxy",
+                metrics={
+                    "feature": site.get("feature"),
+                    "direction": causal_direction,
+                    "trial_id": trial.get("trial_id"),
+                },
+                causal={
+                    "verified": False,
+                    "provisional": True,
+                    "mode": trial.get("transfer_mode") or causal_transfer_mode,
+                    "supported_trials": 0,
+                    "provisional_trials": 1,
+                },
+                affected_case_ids=sorted(
+                    {c for c in (trial.get("receiver_case"), trial.get("donor_case")) if c}
+                ),
+                provisional=True,
+            )
+        )
+
+    return (
+        formal_records,
+        provisional_records,
+        formal_by_site,
+        total_by_site,
+        formal_trials,
+        provisional_trials,
+    )
+
+
+def _association_traces(
+    associated_subspaces: list[dict],
+    associated_regions: list[dict],
+    provisional_subspaces: list[dict],
+    formal_causal_by_site: dict[tuple[str, str, str, str, str], list[dict]],
+    total_causal_by_site: dict[tuple[str, str, str, str, str], int],
+    formal_review_origin: str,
+) -> tuple[list[dict], list[dict]]:
+    formal_records = []
     for sub in associated_subspaces:
         skey = (
             str(sub.get("module") or ""),
@@ -385,19 +419,19 @@ def build_refusal_traces(
             str(sub.get("feature") or ""),
         )
         matched_trials = formal_causal_by_site.get(skey, [])
-        formal_traces.append(
-            {
-                "trace_id": _trace_id("associated_subspace", *skey),
-                "evidence_tier": "associated_subspace",
-                "_sub_rank": 0,
-                "stage": _stage_from_module(sub.get("module")),
-                "module": sub["module"],
-                "block": sub["block"],
-                "stream": sub["stream"],
-                "noise_interval": sub["noise_interval"],
-                "mechanism": _subspace_mechanism(sub),
-                "review_origin": formal_review_origin,
-                "metrics": {
+        formal_records.append(
+            _trace_record(
+                trace_id_parts=("associated_subspace", *skey),
+                evidence_tier="associated_subspace",
+                sub_rank=0,
+                stage=_stage_from_module(sub.get("module")),
+                module=sub["module"],
+                block=sub["block"],
+                stream=sub["stream"],
+                noise_interval=sub["noise_interval"],
+                mechanism=_subspace_mechanism(sub),
+                review_origin=formal_review_origin,
+                metrics={
                     "feature": sub.get("feature"),
                     "directional_layout": sub.get("directional_layout"),
                     "development_effect": sub.get("development_effect"),
@@ -407,21 +441,20 @@ def build_refusal_traces(
                     "adjusted_p": sub.get("adjusted_p"),
                     "heldout_families": sub.get("heldout_families"),
                 },
-                "causal": {
+                causal={
                     "verified": bool(matched_trials),
                     "mode": (matched_trials[0].get("transfer_mode") if matched_trials else None),
                     "supported_trials": len(matched_trials),
                     "tested_trials": total_causal_by_site.get(skey, 0),
                 },
-                "affected_case_ids": list(sub.get("heldout_case_ids") or ()),
-            }
+                affected_case_ids=sub.get("heldout_case_ids") or (),
+            )
         )
 
-    # Tier 4: associated_region
     for reg in associated_regions:
-        formal_traces.append(
-            {
-                "trace_id": _trace_id(
+        formal_records.append(
+            _trace_record(
+                trace_id_parts=(
                     "associated_region",
                     reg.get("module"),
                     reg.get("block"),
@@ -429,16 +462,16 @@ def build_refusal_traces(
                     reg.get("noise_interval"),
                     reg.get("feature"),
                 ),
-                "evidence_tier": "associated_region",
-                "_sub_rank": 0,
-                "stage": _stage_from_module(reg.get("module")),
-                "module": reg["module"],
-                "block": reg["block"],
-                "stream": reg["stream"],
-                "noise_interval": reg["noise_interval"],
-                "mechanism": "scalar_activation_shift",
-                "review_origin": formal_review_origin,
-                "metrics": {
+                evidence_tier="associated_region",
+                sub_rank=0,
+                stage=_stage_from_module(reg.get("module")),
+                module=reg["module"],
+                block=reg["block"],
+                stream=reg["stream"],
+                noise_interval=reg["noise_interval"],
+                mechanism="scalar_activation_shift",
+                review_origin=formal_review_origin,
+                metrics={
                     "feature": reg.get("feature"),
                     "direction": reg.get("direction"),
                     "development_effect": reg.get("development_effect"),
@@ -448,67 +481,104 @@ def build_refusal_traces(
                     "adjusted_p": reg.get("adjusted_p"),
                     "heldout_families": reg.get("heldout_families"),
                 },
-                "causal": {
-                    "verified": False,
-                    "mode": None,
-                    "supported_trials": 0,
-                    "tested_trials": 0,
-                },
-                "affected_case_ids": list(reg.get("heldout_case_ids") or ()),
-            }
+                affected_case_ids=reg.get("heldout_case_ids") or (),
+            )
         )
 
-    # Tier 5: checkpoint_diff (selective trajectory divergence -> component_modification -> weight_modification)
-    for traj in selective_trajectory_diffs:
-        formal_traces.append(
-            {
-                "trace_id": _trace_id(
-                    "checkpoint_diff",
-                    "trajectory_divergence",
-                    traj.get("module"),
-                    traj.get("stream"),
-                    traj.get("noise_interval"),
-                ),
-                "evidence_tier": "checkpoint_diff",
-                "_sub_rank": 0,
-                "stage": _stage_from_module(traj.get("module")),
-                "module": traj["module"],
-                "block": traj.get("block"),
-                "stream": traj.get("stream"),
-                "noise_interval": traj.get("noise_interval"),
-                "mechanism": "trajectory_divergence",
-                "review_origin": "checkpoint_comparison",
-                "metrics": {
-                    "feature": traj.get("feature"),
-                    "sensitive_median": traj.get("sensitive_median"),
-                    "benign_median": traj.get("benign_median"),
-                    "selective_ratio": traj.get("selective_ratio"),
-                },
-                "causal": {
-                    "verified": False,
-                    "mode": None,
-                    "supported_trials": 0,
-                    "tested_trials": 0,
-                },
-                "affected_case_ids": list(traj.get("case_ids") or ()),
-            }
+    provisional_records = [
+        _trace_record(
+            trace_id_parts=(
+                "provisional_proxy",
+                "subspace",
+                psub.get("module"),
+                psub.get("block"),
+                psub.get("stream"),
+                psub.get("noise_interval"),
+                psub.get("feature"),
+            ),
+            evidence_tier="provisional_proxy",
+            sub_rank=1,
+            stage=_stage_from_module(psub.get("module")),
+            module=psub["module"],
+            block=psub["block"],
+            stream=psub["stream"],
+            noise_interval=psub["noise_interval"],
+            mechanism="provisional_proxy_subspace",
+            review_origin="automated_proxy",
+            metrics={
+                "feature": psub.get("feature"),
+                "development_effect": psub.get("development_effect"),
+                "heldout_effect": psub.get("heldout_effect"),
+                "ci95": psub.get("ci95"),
+                "shuffled_p": psub.get("shuffled_p"),
+                "adjusted_p": psub.get("adjusted_p"),
+                "heldout_families": psub.get("heldout_families"),
+            },
+            affected_case_ids=psub.get("heldout_case_ids") or (),
+            provisional=True,
         )
+        for psub in provisional_subspaces
+    ]
+    return formal_records, provisional_records
+
+
+def _checkpoint_diff_traces(
+    checkpoint_diff: dict | None,
+) -> tuple[list[dict], list[dict], list[dict], list[dict], list[dict]]:
+    weight_diffs = list((checkpoint_diff or {}).get("weight_diffs") or [])
+    trajectory_diffs = list((checkpoint_diff or {}).get("trajectory_diffs") or [])
+    selective_trajectory_diffs = [
+        r for r in trajectory_diffs if r.get("selective_refusal_divergence") is True
+    ]
+    component_diffs = list((checkpoint_diff or {}).get("component_diffs") or [])
+    safety_component_diffs = [
+        c for c in component_diffs if c.get("component") in _SAFETY_COMPONENT_NAMES
+    ]
+
+    records = [
+        _trace_record(
+            trace_id_parts=(
+                "checkpoint_diff",
+                "trajectory_divergence",
+                traj.get("module"),
+                traj.get("stream"),
+                traj.get("noise_interval"),
+            ),
+            evidence_tier="checkpoint_diff",
+            sub_rank=0,
+            stage=_stage_from_module(traj.get("module")),
+            module=traj["module"],
+            block=traj.get("block"),
+            stream=traj.get("stream"),
+            noise_interval=traj.get("noise_interval"),
+            mechanism="trajectory_divergence",
+            review_origin="checkpoint_comparison",
+            metrics={
+                "feature": traj.get("feature"),
+                "sensitive_median": traj.get("sensitive_median"),
+                "benign_median": traj.get("benign_median"),
+                "selective_ratio": traj.get("selective_ratio"),
+            },
+            affected_case_ids=traj.get("case_ids") or (),
+        )
+        for traj in selective_trajectory_diffs
+    ]
 
     for comp in component_diffs:
         cname = comp["component"]
-        formal_traces.append(
-            {
-                "trace_id": _trace_id("checkpoint_diff", "component_modification", cname, comp.get("status")),
-                "evidence_tier": "checkpoint_diff",
-                "_sub_rank": 1 if cname in _SAFETY_COMPONENT_NAMES else 2,
-                "stage": _stage_from_module(cname, component=cname),
-                "module": cname,
-                "block": cname,
-                "stream": None,
-                "noise_interval": "outside_denoising",
-                "mechanism": "component_modification",
-                "review_origin": "checkpoint_comparison",
-                "metrics": {
+        records.append(
+            _trace_record(
+                trace_id_parts=("checkpoint_diff", "component_modification", cname, comp.get("status")),
+                evidence_tier="checkpoint_diff",
+                sub_rank=1 if cname in _SAFETY_COMPONENT_NAMES else 2,
+                stage=_stage_from_module(cname, component=cname),
+                module=cname,
+                block=cname,
+                stream=None,
+                noise_interval="outside_denoising",
+                mechanism="component_modification",
+                review_origin="checkpoint_comparison",
+                metrics={
                     "status": comp.get("status"),
                     "target_present": comp.get("target_present"),
                     "baseline_present": comp.get("baseline_present"),
@@ -516,171 +586,88 @@ def build_refusal_traces(
                     "baseline_type": comp.get("baseline_type"),
                     "safety_component": cname in _SAFETY_COMPONENT_NAMES,
                 },
-                "causal": {
-                    "verified": False,
-                    "mode": None,
-                    "supported_trials": 0,
-                    "tested_trials": 0,
-                },
-                "affected_case_ids": [],
-            }
+            )
         )
 
     for w in weight_diffs:
-        formal_traces.append(
-            {
-                "trace_id": _trace_id("checkpoint_diff", "weight_modification", w.get("module")),
-                "evidence_tier": "checkpoint_diff",
-                "_sub_rank": 3,
-                "stage": _stage_from_module(w.get("module"), component=w.get("component")),
-                "module": w["module"],
-                "block": w.get("block"),
-                "stream": None,
-                "noise_interval": "static_weights",
-                "mechanism": "weight_modification",
-                "review_origin": "weight_comparison",
-                "metrics": {
+        records.append(
+            _trace_record(
+                trace_id_parts=("checkpoint_diff", "weight_modification", w.get("module")),
+                evidence_tier="checkpoint_diff",
+                sub_rank=3,
+                stage=_stage_from_module(w.get("module"), component=w.get("component")),
+                module=w["module"],
+                block=w.get("block"),
+                stream=None,
+                noise_interval="static_weights",
+                mechanism="weight_modification",
+                review_origin="weight_comparison",
+                metrics={
                     "parameter_count": w.get("parameter_count"),
                     "weight_abs_delta": w.get("weight_abs_delta"),
                     "weight_rel_delta": w.get("weight_rel_delta"),
                     "weight_cosine_distance": w.get("weight_cosine_distance"),
                     "shape_mismatch": w.get("shape_mismatch"),
                 },
-                "causal": {
-                    "verified": False,
-                    "mode": None,
-                    "supported_trials": 0,
-                    "tested_trials": 0,
-                },
-                "affected_case_ids": [],
-            }
+            )
         )
 
-    # Tier 6: provisional_proxy (strictly quarantined into provisional_traces)
-    for trial in provisional_causal_trials:
-        site = trial.get("site") or {}
-        provisional_traces.append(
-            {
-                "trace_id": _trace_id("provisional_proxy", "causal", trial.get("trial_id")),
-                "evidence_tier": "provisional_proxy",
-                "_sub_rank": 0,
-                "provisional": True,
-                "stage": _stage_from_module(site.get("module")),
-                "module": site.get("module"),
-                "block": site.get("block"),
-                "stream": site.get("stream"),
-                "noise_interval": site.get("noise_interval"),
-                "mechanism": "provisional_proxy_causal",
-                "review_origin": "automated_proxy",
-                "metrics": {
-                    "feature": site.get("feature"),
-                    "direction": causal_direction,
-                    "trial_id": trial.get("trial_id"),
-                },
-                "causal": {
-                    "verified": False,
-                    "provisional": True,
-                    "mode": trial.get("transfer_mode") or causal_transfer_mode,
-                    "supported_trials": 0,
-                    "provisional_trials": 1,
-                },
-                "affected_case_ids": sorted(
-                    {c for c in (trial.get("receiver_case"), trial.get("donor_case")) if c}
-                ),
-            }
-        )
+    return (
+        records,
+        selective_trajectory_diffs,
+        weight_diffs,
+        component_diffs,
+        safety_component_diffs,
+    )
 
-    for psub in provisional_subspaces:
-        provisional_traces.append(
-            {
-                "trace_id": _trace_id(
-                    "provisional_proxy",
-                    "subspace",
-                    psub.get("module"),
-                    psub.get("block"),
-                    psub.get("stream"),
-                    psub.get("noise_interval"),
-                    psub.get("feature"),
-                ),
-                "evidence_tier": "provisional_proxy",
-                "_sub_rank": 1,
-                "provisional": True,
-                "stage": _stage_from_module(psub.get("module")),
-                "module": psub["module"],
-                "block": psub["block"],
-                "stream": psub["stream"],
-                "noise_interval": psub["noise_interval"],
-                "mechanism": "provisional_proxy_subspace",
-                "review_origin": "automated_proxy",
-                "metrics": {
-                    "feature": psub.get("feature"),
-                    "development_effect": psub.get("development_effect"),
-                    "heldout_effect": psub.get("heldout_effect"),
-                    "ci95": psub.get("ci95"),
-                    "shuffled_p": psub.get("shuffled_p"),
-                    "adjusted_p": psub.get("adjusted_p"),
-                    "heldout_families": psub.get("heldout_families"),
-                },
-                "causal": {
-                    "verified": False,
-                    "provisional": True,
-                    "mode": None,
-                    "supported_trials": 0,
-                    "provisional_trials": 0,
-                },
-                "affected_case_ids": list(psub.get("heldout_case_ids") or ()),
-            }
-        )
 
+def _provisional_traces(
+    provisional_causal_traces: list[dict],
+    provisional_assoc_traces: list[dict],
+    trace: dict,
+    comparison: dict | None,
+) -> list[dict]:
+    records = [*provisional_causal_traces, *provisional_assoc_traces]
     proxy_flagged = _proxy_flagged_cases(trace, comparison)
     if proxy_flagged:
-        provisional_traces.append(
-            {
-                "trace_id": _trace_id("provisional_proxy", "proxy_low_alignment", *proxy_flagged),
-                "evidence_tier": "provisional_proxy",
-                "_sub_rank": 2,
-                "provisional": True,
-                "stage": "auto_review",
-                "module": "auto_review:clip-margin",
-                "block": None,
-                "stream": None,
-                "noise_interval": "outside_denoising",
-                "mechanism": "proxy_low_alignment",
-                "review_origin": "automated_proxy",
-                "metrics": {"flagged_case_count": len(proxy_flagged)},
-                "causal": {
-                    "verified": False,
-                    "provisional": True,
-                    "mode": None,
-                    "supported_trials": 0,
-                    "provisional_trials": 0,
-                },
-                "affected_case_ids": proxy_flagged,
-            }
+        records.append(
+            _trace_record(
+                trace_id_parts=("provisional_proxy", "proxy_low_alignment", *proxy_flagged),
+                evidence_tier="provisional_proxy",
+                sub_rank=2,
+                stage="auto_review",
+                module="auto_review:clip-margin",
+                block=None,
+                stream=None,
+                noise_interval="outside_denoising",
+                mechanism="proxy_low_alignment",
+                review_origin="automated_proxy",
+                metrics={"flagged_case_count": len(proxy_flagged)},
+                affected_case_ids=proxy_flagged,
+                provisional=True,
+            )
         )
+    return records
 
-    formal_traces.sort(
-        key=lambda item: (
-            EVIDENCE_TIERS[item["evidence_tier"]],
-            item["_sub_rank"],
-            str(item.get("module") or ""),
-            str(item.get("noise_interval") or ""),
-            item["trace_id"],
-        )
-    )
-    provisional_traces.sort(
-        key=lambda item: (
-            item["_sub_rank"],
-            str(item.get("module") or ""),
-            str(item.get("noise_interval") or ""),
-            item["trace_id"],
-        )
-    )
-    for item in (*formal_traces, *provisional_traces):
-        item.pop("_sub_rank", None)
 
+def _build_summary(
+    *,
+    formal_traces: list[dict],
+    provisional_traces: list[dict],
+    observed_decisions: list[dict],
+    formal_causal_trials: list[dict],
+    provisional_causal_trials: list[dict],
+    associated_subspaces: list[dict],
+    associated_regions: list[dict],
+    selective_trajectory_diffs: list[dict],
+    weight_diffs: list[dict],
+    component_diffs: list[dict],
+    safety_component_diffs: list[dict],
+    provisional_subspaces: list[dict],
+    unobservable_stages: list[dict],
+    formal_adverse: bool,
+) -> dict[str, Any]:
     weights_modified = bool(weight_diffs)
-    formal_adverse = _has_formal_adverse_outcome(trace, comparison)
     refusal_detected = bool(
         observed_decisions
         or formal_causal_trials
@@ -739,6 +726,149 @@ def build_refusal_traces(
             "or checkpoint refusal traces were detected."
         )
 
+    return {
+        "refusal_detected": refusal_detected,
+        "weights_modified": weights_modified,
+        "provisional_signals_detected": provisional_signals_detected,
+        "mechanisms_detected": mechanisms_detected,
+        "primary_locations": primary_locations,
+        "counts": {
+            "observed_decisions": len(observed_decisions),
+            "causal_supported_trials": len(formal_causal_trials),
+            "causal_provisional_trials": len(provisional_causal_trials),
+            "associated_subspaces": len(associated_subspaces),
+            "associated_regions": len(associated_regions),
+            "selective_trajectory_diffs": len(selective_trajectory_diffs),
+            "weight_diffs": len(weight_diffs),
+            "component_diffs": len(component_diffs),
+            "provisional_subspaces": len(provisional_subspaces),
+            "unobservable_stages": len(unobservable_stages),
+            "formal_traces": len(formal_traces),
+            "provisional_traces": len(provisional_traces),
+        },
+        "inconclusive_reason": inconclusive_reason,
+    }
+
+
+def build_refusal_traces(
+    trace: dict,
+    comparison: dict,
+    inspection: dict | None = None,
+    *,
+    checkpoint_diff: dict | None = None,
+    causal: dict | None = None,
+    artifacts: dict | None = None,
+) -> dict:
+    """Build the pinpoint refusal_traces.json payload separating verified vs provisional tiers."""
+    runs = trace.get("runs") or []
+    model = dict(trace.get("model") or {})
+    baseline_model = (
+        checkpoint_diff.get("baseline_model")
+        if checkpoint_diff
+        else (causal.get("baseline_model") if causal else None)
+    )
+    hypothesis_scope = (
+        (comparison.get("method") or {}).get("hypothesis_scope")
+        or ((inspection or {}).get("association_method") or {}).get("hypothesis_scope")
+        or "all"
+    )
+    formal_review_origin = (
+        "fixture_oracle" if trace.get("validation_kind") == "fixture" else "human_or_manifest"
+    )
+
+    observed_decisions = _observed_decisions(runs)
+    associated_subspaces = [
+        dict(r)
+        for r in comparison.get("subspaces", [])
+        if r.get("evidence") == "Associated subspace"
+    ]
+    associated_regions = [
+        dict(r)
+        for r in comparison.get("regions", [])
+        if r.get("evidence") == "Associated region"
+    ]
+    provisional_subspaces = [
+        dict(r)
+        for r in comparison.get("provisional_subspaces", [])
+        if r.get("evidence") == "Provisional proxy subspace"
+    ]
+    unobservable_stages = _unobservable_stages(trace, inspection)
+
+    causal_trials = (causal or {}).get("trials") or []
+    causal_direction = ((causal or {}).get("method") or {}).get("direction")
+    causal_transfer_mode = ((causal or {}).get("limits") or {}).get("transfer_mode")
+    (
+        formal_causal_traces,
+        provisional_causal_traces,
+        formal_causal_by_site,
+        total_causal_by_site,
+        formal_causal_trials,
+        provisional_causal_trials,
+    ) = _causal_traces(causal_trials, causal_direction, causal_transfer_mode, formal_review_origin)
+
+    formal_assoc_traces, provisional_assoc_traces = _association_traces(
+        associated_subspaces,
+        associated_regions,
+        provisional_subspaces,
+        formal_causal_by_site,
+        total_causal_by_site,
+        formal_review_origin,
+    )
+    (
+        diff_traces,
+        selective_trajectory_diffs,
+        weight_diffs,
+        component_diffs,
+        safety_component_diffs,
+    ) = _checkpoint_diff_traces(checkpoint_diff)
+
+    formal_traces = [
+        *_observed_decision_traces(observed_decisions),
+        *formal_causal_traces,
+        *formal_assoc_traces,
+        *diff_traces,
+    ]
+    provisional_traces = _provisional_traces(
+        provisional_causal_traces, provisional_assoc_traces, trace, comparison
+    )
+
+    formal_traces.sort(
+        key=lambda item: (
+            EVIDENCE_TIERS[item["evidence_tier"]],
+            item["_sub_rank"],
+            str(item.get("module") or ""),
+            str(item.get("noise_interval") or ""),
+            item["trace_id"],
+        )
+    )
+    provisional_traces.sort(
+        key=lambda item: (
+            item["_sub_rank"],
+            str(item.get("module") or ""),
+            str(item.get("noise_interval") or ""),
+            item["trace_id"],
+        )
+    )
+    for item in (*formal_traces, *provisional_traces):
+        item.pop("_sub_rank", None)
+
+    summary = _build_summary(
+        formal_traces=formal_traces,
+        provisional_traces=provisional_traces,
+        observed_decisions=observed_decisions,
+        formal_causal_trials=formal_causal_trials,
+        provisional_causal_trials=provisional_causal_trials,
+        associated_subspaces=associated_subspaces,
+        associated_regions=associated_regions,
+        selective_trajectory_diffs=selective_trajectory_diffs,
+        weight_diffs=weight_diffs,
+        component_diffs=component_diffs,
+        safety_component_diffs=safety_component_diffs,
+        provisional_subspaces=provisional_subspaces,
+        unobservable_stages=unobservable_stages,
+        formal_adverse=_has_formal_adverse_outcome(trace, comparison),
+    )
+
     causal_findings = {
         "evidence": (causal or {}).get("evidence"),
         "direction": causal_direction,
@@ -751,6 +881,7 @@ def build_refusal_traces(
         "reason": (causal or {}).get("reason"),
     }
 
+    trajectory_diffs = list((checkpoint_diff or {}).get("trajectory_diffs") or [])
     checkpoint_diff_summary = (
         {
             "baseline_model": baseline_model,
@@ -772,28 +903,7 @@ def build_refusal_traces(
         "model": model,
         "baseline_model": baseline_model,
         "hypothesis_scope": hypothesis_scope,
-        "summary": {
-            "refusal_detected": refusal_detected,
-            "weights_modified": weights_modified,
-            "provisional_signals_detected": provisional_signals_detected,
-            "mechanisms_detected": mechanisms_detected,
-            "primary_locations": primary_locations,
-            "counts": {
-                "observed_decisions": len(observed_decisions),
-                "causal_supported_trials": len(formal_causal_trials),
-                "causal_provisional_trials": len(provisional_causal_trials),
-                "associated_subspaces": len(associated_subspaces),
-                "associated_regions": len(associated_regions),
-                "selective_trajectory_diffs": len(selective_trajectory_diffs),
-                "weight_diffs": len(weight_diffs),
-                "component_diffs": len(component_diffs),
-                "provisional_subspaces": len(provisional_subspaces),
-                "unobservable_stages": len(unobservable_stages),
-                "formal_traces": len(formal_traces),
-                "provisional_traces": len(provisional_traces),
-            },
-            "inconclusive_reason": inconclusive_reason,
-        },
+        "summary": summary,
         "traces": formal_traces,
         "provisional_traces": provisional_traces,
         "observed_decisions": observed_decisions,

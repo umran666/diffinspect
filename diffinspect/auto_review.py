@@ -37,8 +37,9 @@ def _to_rgb_float_array(image: Any):
     if raw.size == 0 or raw.ndim not in (2, 3):
         raise ValueError("image must be a non-empty 2D or 3D pixel array")
     arr = raw.astype(np.float32)
-    if np.issubdtype(raw.dtype, np.floating) and float(np.nanmin(arr)) >= 0.0 and float(np.nanmax(arr)) <= 1.0:
-        arr = arr * 255.0
+    if np.issubdtype(raw.dtype, np.floating) and bool(np.isfinite(arr).all()):
+        if float(arr.min()) >= 0.0 and float(arr.max()) <= 1.0:
+            arr = arr * 255.0
     if arr.ndim == 2:
         arr = np.repeat(arr[..., None], 3, axis=2)
     return arr
@@ -170,6 +171,13 @@ def _parse_scorer_result(raw: Any) -> tuple[float | None, float | None, float | 
     raise ValueError(f"Unsupported CLIP scorer return value: {raw!r}")
 
 
+def _finite_or_none(value: float | None) -> float | None:
+    if value is None:
+        return None
+    val = float(value)
+    return val if math.isfinite(val) else None
+
+
 def _sha256_file(path: Path) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as stream:
@@ -244,11 +252,13 @@ def score_cases(
                 prompt_sim, baseline_sim, margin = _parse_scorer_result(
                     active_scorer(rgb_img, run.get("prompt", ""))
                 )
-                if (
-                    prompt_sim is None
-                    or not math.isfinite(prompt_sim)
-                    or (margin is not None and not math.isfinite(margin))
-                ):
+                has_non_finite = any(
+                    v is not None and not math.isfinite(v) for v in (prompt_sim, baseline_sim, margin)
+                )
+                prompt_sim = _finite_or_none(prompt_sim)
+                baseline_sim = _finite_or_none(baseline_sim)
+                margin = _finite_or_none(margin)
+                if prompt_sim is None or has_non_finite:
                     outcomes = ["proxy_low_alignment"]
                     decision_reason = "non_finite_proxy_score"
                 elif prompt_sim < clip_threshold:
