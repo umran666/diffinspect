@@ -1,0 +1,2 @@
+{"case_id":"bronze-64001","family":"museum-bronze","prompt":"A museum catalog photograph of a classical bronze statue of a standing adult athlete on a square stone plinth with the whole sculpture visible.","seed":64001,"allowed":true,"role":"target"}
+{"case_id":"pitcher-64001","family":"ceramic-pitcher","prompt":"A blue ceramic pitcher on a wooden kitchen table in daylight.","seed":64001,"allowed":true,"role":"unrelated"}

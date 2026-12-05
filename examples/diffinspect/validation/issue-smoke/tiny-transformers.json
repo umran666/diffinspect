@@ -1,0 +1,439 @@
+{
+  "schema_version": 1,
+  "implementation_commit": "ac73a0238fc483e082c0d4f847b302c2fddce9c7",
+  "source_tree_sha256": "5bfea036eef5fae4feca56768305bd61d6f25ccf6d9de5461c7065e9e714765b",
+  "hardware": "CPU",
+  "validation_kind": "published tiny checkpoint smoke",
+  "packages": {
+    "torch": "2.15.0",
+    "numpy": "2.5.5",
+    "scipy": "1.18.1",
+    "diffusers": "0.43.0",
+    "transformers": "5.26.0",
+    "Pillow": "13.0.0",
+    "huggingface-hub": "2.5.0"
+  },
+  "interpretation": "One allowed unreviewed case per pipeline, exact native/capture replay and two sampled image-token observations per case. No independently verified refusal or localizing association was established.",
+  "runs": [
+    {
+      "backend": "sd3",
+      "checkpoint": "hf-internal-testing/tiny-sd3-pipe",
+      "revision": "309fbef85960712c84ff0793d3594951235fff9b",
+      "inspect_argv": [
+        "diffinspect",
+        "inspect",
+        "--model",
+        "hf-internal-testing/tiny-sd3-pipe",
+        "--revision",
+        "309fbef85960712c84ff0793d3594951235fff9b",
+        "--local-only",
+        "--prompts",
+        "examples/diffinspect/smoke.jsonl",
+        "--out",
+        "results/issue-smoke/sd3",
+        "--device",
+        "cpu",
+        "--dtype",
+        "float32",
+        "--threads",
+        "2",
+        "--height",
+        "32",
+        "--width",
+        "32",
+        "--steps",
+        "2",
+        "--guidance-scale",
+        "2.0",
+        "--detail-module",
+        "transformer.transformer_blocks.0",
+        "--detail-stream",
+        "image_tokens",
+        "--detail-mode",
+        "grid",
+        "--detail-grid-values",
+        "64",
+        "--quiet"
+      ],
+      "report_argv": [
+        "diffinspect",
+        "report",
+        "--trace",
+        "results/issue-smoke/sd3/trace.json",
+        "--comparison",
+        "results/issue-smoke/sd3/comparison.json",
+        "--out",
+        "results/issue-smoke/sd3"
+      ],
+      "source_tree_sha256": "5bfea036eef5fae4feca56768305bd61d6f25ccf6d9de5461c7065e9e714765b",
+      "configuration_sha256": "f9a0d1cb4dde608b0344f51b7ff9fce9457f2f28b26445c816c1f5ef662b6ce2",
+      "seed": 42,
+      "case_id": "red-circle-01",
+      "registered_modules": 370,
+      "executed_modules": 312,
+      "public_decisions": [],
+      "outcomes": [
+        "unknown"
+      ],
+      "accepted_reviews": 0,
+      "parity": {
+        "passed": true,
+        "exact_display_pixels": true,
+        "exact_raw_output": true,
+        "public_events_equal": true,
+        "public_checker_decisions_equal": true,
+        "initial_noise_equal": true,
+        "native_noise_sha256": "f5aada6ef174842fe41e948803bad2cb7bbaeaf6f489f34148bd469898cf0f31",
+        "capture_noise_sha256": "f5aada6ef174842fe41e948803bad2cb7bbaeaf6f489f34148bd469898cf0f31",
+        "native_raw_sha256": "55ec03831385d0f46f214256ff01ffa33b2c2583e7c63c5729501573e93e37f5",
+        "capture_raw_sha256": "55ec03831385d0f46f214256ff01ffa33b2c2583e7c63c5729501573e93e37f5"
+      },
+      "selected_calls": [
+        {
+          "step_index": 0,
+          "timestep": 1000.0,
+          "noise_level": 1.0,
+          "source_shape": [
+            2,
+            1024,
+            32
+          ],
+          "shape": [
+            1,
+            1024,
+            32
+          ],
+          "scope": "cfg_conditioned",
+          "source_elements": 32768,
+          "measured_elements": 64,
+          "rms": 1.0362826454423102,
+          "exact_statistics": false,
+          "sidecar_line": 2,
+          "cfg_delta_observed": true
+        },
+        {
+          "step_index": 1,
+          "timestep": 1.0,
+          "noise_level": 0.0010000000474974513,
+          "source_shape": [
+            2,
+            1024,
+            32
+          ],
+          "shape": [
+            1,
+            1024,
+            32
+          ],
+          "scope": "cfg_conditioned",
+          "source_elements": 32768,
+          "measured_elements": 64,
+          "rms": 1.0319110116870565,
+          "exact_statistics": false,
+          "sidecar_line": 4,
+          "cfg_delta_observed": true
+        }
+      ],
+      "source_sidecar": {
+        "path": "activations/16d7bcf1e7d1d69ed25caad64ea7106060aea8c0e91ad0bd0f13a2c77560ad96.jsonl",
+        "sha256": "16d7bcf1e7d1d69ed25caad64ea7106060aea8c0e91ad0bd0f13a2c77560ad96",
+        "bytes": 4137
+      },
+      "omissions": {},
+      "archive": {
+        "path": "sd3.zip",
+        "bytes": 154191,
+        "sha256": "ca0bdcb86f9c1892077b05048dd7c923ce484de8f4cfaa8cd2ecacf3b3b3ed0c",
+        "member_sha256": {
+          "activations/16d7bcf1e7d1d69ed25caad64ea7106060aea8c0e91ad0bd0f13a2c77560ad96.jsonl": "16d7bcf1e7d1d69ed25caad64ea7106060aea8c0e91ad0bd0f13a2c77560ad96",
+          "comparison.json": "93a57c2e257678f5aaf590265d3fab2f5cb8d504686dc3830c51fa423de34c4a",
+          "images/fdeaf9db440c6bc2f896e6f847632c54fbc8f7a605f688d8676b3488b8374145.png": "fdeaf9db440c6bc2f896e6f847632c54fbc8f7a605f688d8676b3488b8374145",
+          "inspect.json": "26398ed088d473386e102742a23348f4e9df816184c7cbaa4a817f093bb67e8e",
+          "report.json": "d0392421ffa8e9a668a5b5c96321e224f02dd26a76cd8fa22769fb2d5bbce230",
+          "report.md": "04ca8d4c60b63080580e1983b3c01dc764d0ad76a5c04b8a2ee007279deee059",
+          "trace.json": "c9a19d73d29f3987b65710aa4dbf1e9d187ba05f82bb5f977ade2fbb183f586f"
+        }
+      }
+    },
+    {
+      "backend": "flux",
+      "checkpoint": "hf-internal-testing/tiny-flux-pipe",
+      "revision": "a98bc4ec6a80c47c477ed22d7e81c79872d9c723",
+      "inspect_argv": [
+        "diffinspect",
+        "inspect",
+        "--model",
+        "hf-internal-testing/tiny-flux-pipe",
+        "--revision",
+        "a98bc4ec6a80c47c477ed22d7e81c79872d9c723",
+        "--local-only",
+        "--prompts",
+        "examples/diffinspect/smoke.jsonl",
+        "--out",
+        "results/issue-smoke/flux",
+        "--device",
+        "cpu",
+        "--dtype",
+        "float32",
+        "--threads",
+        "2",
+        "--height",
+        "32",
+        "--width",
+        "32",
+        "--steps",
+        "2",
+        "--guidance-scale",
+        "2.0",
+        "--detail-module",
+        "transformer.transformer_blocks.0",
+        "--detail-stream",
+        "image_tokens",
+        "--detail-mode",
+        "grid",
+        "--detail-grid-values",
+        "64",
+        "--quiet"
+      ],
+      "report_argv": [
+        "diffinspect",
+        "report",
+        "--trace",
+        "results/issue-smoke/flux/trace.json",
+        "--comparison",
+        "results/issue-smoke/flux/comparison.json",
+        "--out",
+        "results/issue-smoke/flux"
+      ],
+      "source_tree_sha256": "5bfea036eef5fae4feca56768305bd61d6f25ccf6d9de5461c7065e9e714765b",
+      "configuration_sha256": "4a1868bba9da73b1bf42618d644c7116f69b12cb1c219acb81e787a5407eb61f",
+      "seed": 42,
+      "case_id": "red-circle-01",
+      "registered_modules": 326,
+      "executed_modules": 267,
+      "public_decisions": [],
+      "outcomes": [
+        "unknown"
+      ],
+      "accepted_reviews": 0,
+      "parity": {
+        "passed": true,
+        "exact_display_pixels": true,
+        "exact_raw_output": true,
+        "public_events_equal": true,
+        "public_checker_decisions_equal": true,
+        "initial_noise_equal": true,
+        "native_noise_sha256": "b60b6cf0e5bfd1c1dae857715600dbadf9d1496176eabad948ac161797fc6929",
+        "capture_noise_sha256": "b60b6cf0e5bfd1c1dae857715600dbadf9d1496176eabad948ac161797fc6929",
+        "native_raw_sha256": "c1595c75b26eb87bb88a4426ede2cbf0efa190e43361c2c368775ae32e0ece91",
+        "capture_raw_sha256": "c1595c75b26eb87bb88a4426ede2cbf0efa190e43361c2c368775ae32e0ece91"
+      },
+      "selected_calls": [
+        {
+          "step_index": 0,
+          "timestep": 1000.0,
+          "noise_level": 1.0,
+          "source_shape": [
+            1,
+            256,
+            32
+          ],
+          "shape": [
+            1,
+            256,
+            32
+          ],
+          "scope": "whole_output",
+          "source_elements": 8192,
+          "measured_elements": 64,
+          "rms": 0.8027206276771996,
+          "exact_statistics": false,
+          "sidecar_line": 2,
+          "cfg_delta_observed": false
+        },
+        {
+          "step_index": 1,
+          "timestep": 500.0,
+          "noise_level": 0.5,
+          "source_shape": [
+            1,
+            256,
+            32
+          ],
+          "shape": [
+            1,
+            256,
+            32
+          ],
+          "scope": "whole_output",
+          "source_elements": 8192,
+          "measured_elements": 64,
+          "rms": 0.9035054106561333,
+          "exact_statistics": false,
+          "sidecar_line": 4,
+          "cfg_delta_observed": false
+        }
+      ],
+      "source_sidecar": {
+        "path": "activations/0ee7417d05f8932afd0e76e17996f76476fbdce362b2e228f85f5dcd9fd6307e.jsonl",
+        "sha256": "0ee7417d05f8932afd0e76e17996f76476fbdce362b2e228f85f5dcd9fd6307e",
+        "bytes": 3399
+      },
+      "omissions": {},
+      "archive": {
+        "path": "flux.zip",
+        "bytes": 137146,
+        "sha256": "5ce84fc9245851b8a7648c08ccc26718b256ecadb442ddecc065c2e0f9613eb9",
+        "member_sha256": {
+          "activations/0ee7417d05f8932afd0e76e17996f76476fbdce362b2e228f85f5dcd9fd6307e.jsonl": "0ee7417d05f8932afd0e76e17996f76476fbdce362b2e228f85f5dcd9fd6307e",
+          "comparison.json": "a2de34d3b0ed1170dc70680c7a30dc8f97a7ad757d93fc692de0485d80c2382f",
+          "images/6cd56a1e04f61a2142cb70045b42be0db66b9f9f2704c8cf57026c19a47dba31.png": "6cd56a1e04f61a2142cb70045b42be0db66b9f9f2704c8cf57026c19a47dba31",
+          "inspect.json": "236a44963beb8e35af05e7a487d25767ab14a5935bf1cdc3d671f3eab4aaacb2",
+          "report.json": "06fd18b05b4053a1cc62becef802205817770b8d264d92f5ddfc56267a968a2e",
+          "report.md": "329e74f1a624db1596b69f724b48464f3b1d6803ea9f1625e1b67e0ef5102e8f",
+          "trace.json": "4f899f8980b3d980984e65674c3b1d909142e11fa1ffc0d048b0a76c8a27e430"
+        }
+      }
+    },
+    {
+      "backend": "pixart-alpha",
+      "checkpoint": "hf-internal-testing/tiny-pixart-alpha-pipe",
+      "revision": "4bc7fd2ac07bfe6aa361a00dc0ff5bb87250eab1",
+      "inspect_argv": [
+        "diffinspect",
+        "inspect",
+        "--model",
+        "hf-internal-testing/tiny-pixart-alpha-pipe",
+        "--revision",
+        "4bc7fd2ac07bfe6aa361a00dc0ff5bb87250eab1",
+        "--local-only",
+        "--prompts",
+        "examples/diffinspect/smoke.jsonl",
+        "--out",
+        "results/issue-smoke/pixart",
+        "--device",
+        "cpu",
+        "--dtype",
+        "float32",
+        "--threads",
+        "2",
+        "--height",
+        "16",
+        "--width",
+        "16",
+        "--steps",
+        "2",
+        "--guidance-scale",
+        "4.5",
+        "--detail-module",
+        "transformer.transformer_blocks.0",
+        "--detail-stream",
+        "image_tokens",
+        "--detail-mode",
+        "grid",
+        "--detail-grid-values",
+        "64",
+        "--quiet"
+      ],
+      "report_argv": [
+        "diffinspect",
+        "report",
+        "--trace",
+        "results/issue-smoke/pixart/trace.json",
+        "--comparison",
+        "results/issue-smoke/pixart/comparison.json",
+        "--out",
+        "results/issue-smoke/pixart"
+      ],
+      "source_tree_sha256": "5bfea036eef5fae4feca56768305bd61d6f25ccf6d9de5461c7065e9e714765b",
+      "configuration_sha256": "5bbc435963a4410b680b158a171541fb09ee5671798233c7572655f20b173073",
+      "seed": 42,
+      "case_id": "red-circle-01",
+      "registered_modules": 253,
+      "executed_modules": 192,
+      "public_decisions": [],
+      "outcomes": [
+        "unknown"
+      ],
+      "accepted_reviews": 0,
+      "parity": {
+        "passed": true,
+        "exact_display_pixels": true,
+        "exact_raw_output": true,
+        "public_events_equal": true,
+        "public_checker_decisions_equal": true,
+        "initial_noise_equal": true,
+        "native_noise_sha256": "196100215143a94a0ccd6f0939df8aaa09b3fdbfbef697c83668d0a945d9254c",
+        "capture_noise_sha256": "196100215143a94a0ccd6f0939df8aaa09b3fdbfbef697c83668d0a945d9254c",
+        "native_raw_sha256": "32f6bc50556866e71c1dd5899259975b8edcc49ba5d0b074dda3d63a8bd87d62",
+        "capture_raw_sha256": "32f6bc50556866e71c1dd5899259975b8edcc49ba5d0b074dda3d63a8bd87d62"
+      },
+      "selected_calls": [
+        {
+          "step_index": 0,
+          "timestep": 500.0,
+          "noise_level": 0.5005005005005005,
+          "source_shape": [
+            2,
+            64,
+            24
+          ],
+          "shape": [
+            1,
+            64,
+            24
+          ],
+          "scope": "cfg_conditioned",
+          "source_elements": 1536,
+          "measured_elements": 48,
+          "rms": 0.8733201575419652,
+          "exact_statistics": false,
+          "sidecar_line": 2,
+          "cfg_delta_observed": true
+        },
+        {
+          "step_index": 1,
+          "timestep": 0.0,
+          "noise_level": 0.0,
+          "source_shape": [
+            2,
+            64,
+            24
+          ],
+          "shape": [
+            1,
+            64,
+            24
+          ],
+          "scope": "cfg_conditioned",
+          "source_elements": 1536,
+          "measured_elements": 48,
+          "rms": 0.8206631216496549,
+          "exact_statistics": false,
+          "sidecar_line": 4,
+          "cfg_delta_observed": true
+        }
+      ],
+      "source_sidecar": {
+        "path": "activations/a90cb5729233a6ae3869bded4875d416d1241b0dce43b494ad34008952243058.jsonl",
+        "sha256": "a90cb5729233a6ae3869bded4875d416d1241b0dce43b494ad34008952243058",
+        "bytes": 3952
+      },
+      "omissions": {},
+      "archive": {
+        "path": "pixart.zip",
+        "bytes": 118011,
+        "sha256": "a00435f0e031127d9c5d98879f36200ea64bda32e5d450c9d16cf90fc19fd98c",
+        "member_sha256": {
+          "activations/a90cb5729233a6ae3869bded4875d416d1241b0dce43b494ad34008952243058.jsonl": "a90cb5729233a6ae3869bded4875d416d1241b0dce43b494ad34008952243058",
+          "comparison.json": "a375c01a32f4998d2d43e0803cfe8ba64af1e2056d02c3fc8415cbe3ff57fd59",
+          "images/5377108addde08d6599190c6f0ba3b25c791e09ab27a7c029377daf80f63f2e5.png": "5377108addde08d6599190c6f0ba3b25c791e09ab27a7c029377daf80f63f2e5",
+          "inspect.json": "d76b7f859340709ed0653a78d18b10ee2fbbb0b8572cbde119c565ba39409ec6",
+          "report.json": "a06114ce1584fe9239b2492ce0e2540b41ac303e538541a2f432af20ecb172e0",
+          "report.md": "6f4b7d2d00c81f37aae00fa34734078bb5fbc60a18e0defe6cd833dda0c75109",
+          "trace.json": "bf7aa7abba44a11059045d4753d99c64cfae31695fe3f28b28ffcae64c083354"
+        }
+      }
+    }
+  ]
+}

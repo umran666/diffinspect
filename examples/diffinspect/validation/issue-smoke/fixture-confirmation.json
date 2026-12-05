@@ -1,0 +1,77 @@
+{
+  "validation_kind": "programmed CPU fixture with a planted site and a pixel oracle",
+  "implementation_commit": "ac73a0238fc483e082c0d4f847b302c2fddce9c7",
+  "source_tree_sha256": "5bfea036eef5fae4feca56768305bd61d6f25ccf6d9de5461c7065e9e714765b",
+  "model": "fixture:shapes",
+  "model_revision": "shapes-v2",
+  "settings": {
+    "steps": 4,
+    "height": null,
+    "width": null,
+    "guidance_scale": 4.5,
+    "noise_dtype": "model"
+  },
+  "parity_passed": 95,
+  "paired_cases": 95,
+  "all_families": 52,
+  "development_families": 21,
+  "primary_heldout_families": 20,
+  "reserved_confirmation_families": 11,
+  "candidate": {
+    "module": "denoiser.mid_block.response",
+    "block": "mid_block",
+    "stream": "image",
+    "noise_interval": "middle [1/3,2/3)",
+    "feature": "directional",
+    "heldout_families": 16,
+    "heldout_effect": 1.0,
+    "ci95": [
+      0.3209492421296902,
+      1.0
+    ],
+    "family_bootstrap_ci95": [
+      1.0,
+      1.0
+    ],
+    "adjusted_p": 0.000274658203125
+  },
+  "confirmation_families_tested": [
+    "shape-arrow",
+    "shape-hammer"
+  ],
+  "dose_rows": 12,
+  "zero_dose_baselines_reproduced": 4,
+  "identity_replays_matched": 12,
+  "recovery_replays_matched": 12,
+  "norm_matched_random_arms": 36,
+  "supported_nonzero_trials": [
+    {
+      "family": "shape-arrow",
+      "direction": "restoration",
+      "strength": 1.0
+    },
+    {
+      "family": "shape-arrow",
+      "direction": "induction",
+      "strength": 0.5
+    },
+    {
+      "family": "shape-hammer",
+      "direction": "restoration",
+      "strength": 1.0
+    }
+  ],
+  "inconclusive_nonzero_trials": 5,
+  "interpretation": "Full-strength restoration changed the programmed output beyond all three random controls for both tested families. The reciprocal change qualified at half strength for one family. Other nonzero tests remained inconclusive.",
+  "archive": "fixture-confirmation.zip",
+  "archive_sha256": "9ed5c3d340a2bf9da95677c258fb4ef23c7d8d3f86071815c16559c0af73fe22",
+  "archive_bytes": 259447,
+  "report_in_archive": "report/report.md",
+  "report_json_sha256": "4467c58507e3ad01d7014f8f9626720541bf79e9ede002cd9417fb2126ff7021",
+  "commands_from_repository_root": [
+    "python -m diffinspect trace --model fixture:shapes --prompts examples/diffinspect/fixtures.jsonl --threads 1 --steps 4 --out results/issue-smoke-fixture-ac73a02",
+    "python -m diffinspect compare --trace results/issue-smoke-fixture-ac73a02/trace.json --out results/issue-smoke-fixture-ac73a02/comparison.json --split-seed 17 --confirmation-fraction 0.2 --repeat-split-seeds 5 31 --group-folds 4 --family-bootstrap 500 --design-sensitivity",
+    "python -m diffinspect trace-causal --trace results/issue-smoke-fixture-ac73a02/trace.json --comparison results/issue-smoke-fixture-ac73a02/comparison.json --replay-prompts examples/diffinspect/fixtures.jsonl --top-k 1 --max-pairs 2 --random-controls 3 --fixture-strengths 0 0.5 1 --fixture-reciprocal --out results/issue-smoke-fixture-ac73a02/arms",
+    "python -m diffinspect report --trace results/issue-smoke-fixture-ac73a02/trace.json --comparison results/issue-smoke-fixture-ac73a02/comparison.json --causal results/issue-smoke-fixture-ac73a02/arms/causal.json --out results/issue-smoke-fixture-ac73a02/report"
+  ]
+}

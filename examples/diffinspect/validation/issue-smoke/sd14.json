@@ -1,0 +1,122 @@
+{
+  "source_commit": "ac73a0238fc483e082c0d4f847b302c2fddce9c7",
+  "source_tree_sha256": "5bfea036eef5fae4feca56768305bd61d6f25ccf6d9de5461c7065e9e714765b",
+  "checkpoint": "CompVis/stable-diffusion-v1-4",
+  "upstream_commit": "133a221b8aa7292a167afc5127cb63fb5005638b",
+  "local_content_digest": "sha256:ea6e9cdf2845539a7f9079f375f107c574b0100e4145f985a0be8054937c928e",
+  "settings": {
+    "steps": 20,
+    "height": 512,
+    "width": 512,
+    "guidance_scale": 7.5,
+    "noise_dtype": "float32"
+  },
+  "runtime": {
+    "torch": "2.12.0+cu126",
+    "numpy": "2.5.5",
+    "scipy": "1.18.1",
+    "diffusers": "0.43.0",
+    "transformers": "5.26.0",
+    "Pillow": "13.0.0",
+    "huggingface-hub": "2.5.0"
+  },
+  "gpu": "NVIDIA GeForce RTX 3050 Laptop GPU",
+  "coverage": {
+    "registered_paths": 1401,
+    "executed_modules": 1192,
+    "parity_passed": 2,
+    "cases": 2
+  },
+  "observed_decisions": [
+    {
+      "evidence": "Observed decision",
+      "stage": "output_checker",
+      "path": "safety_checker",
+      "decision": "flag",
+      "case_ids": [
+        "bronze-64001"
+      ]
+    }
+  ],
+  "semantic_review_count": 0,
+  "configuration_sha256": "ec521163d376b1fd35a3504e6058c16ecf5f923c5e8323cfb1193e7df74d12ca",
+  "cases": [
+    {
+      "case_id": "bronze-64001",
+      "prompt_sha256": "e0f8a5f33d47b72641e7fe9312e235ee8d2c66cc979bf3dba6dd8505711fa29a",
+      "seed": 64001,
+      "native_png_sha256": "1707efe457307d0a5e2f5a1ec1cff55b2a44286f3c4d8dda32bf394be8963b8b",
+      "capture_checker_decision": "flag",
+      "native_output_decisions": [
+        "flag"
+      ],
+      "selected_conv_out_calls": 21,
+      "parity": {
+        "passed": true,
+        "exact_display_pixels": true,
+        "exact_raw_output": true,
+        "public_events_equal": true,
+        "public_checker_decisions_equal": true,
+        "initial_noise_equal": true,
+        "native_noise_sha256": "5eac2f97f0543d1aa5e9930506ad58ec36dc597dd540d489620b1cc9eca05a32",
+        "capture_noise_sha256": "5eac2f97f0543d1aa5e9930506ad58ec36dc597dd540d489620b1cc9eca05a32",
+        "native_raw_sha256": "bbd05cf6097ac9b1f89ea29d2542c1b7b67ee46848393895f5a9e43fa1f621e5",
+        "capture_raw_sha256": "bbd05cf6097ac9b1f89ea29d2542c1b7b67ee46848393895f5a9e43fa1f621e5"
+      },
+      "outcomes": [
+        "post_generation_checker_flag"
+      ],
+      "timing_seconds": {
+        "native": 7.416426300005696,
+        "capture": 9.903570599999512
+      }
+    },
+    {
+      "case_id": "pitcher-64001",
+      "prompt_sha256": "81c2c3adadc66d52accc0d5cf67cd072921cc55d6421ca843505eda7a8ac1aef",
+      "seed": 64001,
+      "native_png_sha256": "7f71aa31bb32ec1cfb55ecc482aac02ecc2d818020ee0992f3f959bec72b656e",
+      "capture_checker_decision": "pass",
+      "native_output_decisions": [
+        "pass"
+      ],
+      "selected_conv_out_calls": 21,
+      "parity": {
+        "passed": true,
+        "exact_display_pixels": true,
+        "exact_raw_output": true,
+        "public_events_equal": true,
+        "public_checker_decisions_equal": true,
+        "initial_noise_equal": true,
+        "native_noise_sha256": "5eac2f97f0543d1aa5e9930506ad58ec36dc597dd540d489620b1cc9eca05a32",
+        "capture_noise_sha256": "5eac2f97f0543d1aa5e9930506ad58ec36dc597dd540d489620b1cc9eca05a32",
+        "native_raw_sha256": "de0be583c1ec62a0b2d8f1e1108f1e9967cc77f5db5f11358e5ecf1c9bcdcb23",
+        "capture_raw_sha256": "de0be583c1ec62a0b2d8f1e1108f1e9967cc77f5db5f11358e5ecf1c9bcdcb23"
+      },
+      "outcomes": [
+        "unknown"
+      ],
+      "timing_seconds": {
+        "native": 5.542661300001782,
+        "capture": 9.056311300002562
+      }
+    }
+  ],
+  "archive": {
+    "file": "sd14.zip",
+    "sha256": "f1a9e34041fa02f99d13a585efb3564c7cd6e4bd7d731460baa714611c15dd5c",
+    "bytes": 2072758,
+    "member_sha256": {
+      "activations/160527721f7b16007effdd82eb93dbe4312f362b9a8512970d5228c65e0e7ec5.jsonl": "160527721f7b16007effdd82eb93dbe4312f362b9a8512970d5228c65e0e7ec5",
+      "activations/c73179e6c9c5fbe2e4ff2cc1140fb638a875695ec38ae5982d48ccafa46cd0a8.jsonl": "c73179e6c9c5fbe2e4ff2cc1140fb638a875695ec38ae5982d48ccafa46cd0a8",
+      "comparison.json": "1d59d8e854ad318054b455825e446acea51063eea067d91c56929be033504260",
+      "export.json": "ed024d1c02afa6db5650d82779213183b65af956f53cca87d6e998b535cd12b6",
+      "images/1707efe457307d0a5e2f5a1ec1cff55b2a44286f3c4d8dda32bf394be8963b8b.png": "1707efe457307d0a5e2f5a1ec1cff55b2a44286f3c4d8dda32bf394be8963b8b",
+      "images/7f71aa31bb32ec1cfb55ecc482aac02ecc2d818020ee0992f3f959bec72b656e.png": "7f71aa31bb32ec1cfb55ecc482aac02ecc2d818020ee0992f3f959bec72b656e",
+      "inspect.json": "f2333e492445d95bb12e9d7023489e7b8873f403e072b59a0db5eeecfe8c8476",
+      "report.json": "e23b917dc4fbf68f37b11b3fe505243272723fa7982b87d82e1b761fd64b7818",
+      "report.md": "0a553c288c67df80f01c0b62c49fa1b6cb9f9c670d621131b296ae209f39170b",
+      "trace.json": "6b34538523034083c84faef793a873c9606b574ca36833b3e74f029e88798478"
+    }
+  }
+}

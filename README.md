@@ -39,6 +39,8 @@ The Colab notebook runs the shape fixture and two full-size U-Nets with their de
 
 ## Evidence and review
 
+Version 0.4.0 was exercised on full trained SD v1.4, four published tiny pipelines, and the programmed shape fixture. The reports include exact decision receipts, sampled timestep measurements and the conditions under which an association remains inconclusive. [Checkpoint results, commands and downloadable reports](examples/diffinspect/validation/issue-smoke/README.md)
+
 Reports link each qualifying association to the source cases and tensor records, show uncertainty across prompt families, and list coverage gaps. Use the optional per-timestep capture for a selected module when you need token or spatial detail. The default CLI stores prompt digests. Add `--include-prompt-text` to retain plaintext or supply `--replay-prompts` when replaying a private trace. [Evidence, privacy and adapter guide](docs/evidence.md) · [Timestep capture](docs/temporal-capture.md) · [Family validation](docs/family-validation.md)
 
 The independent review packet contains seven original images from trained checkpoints. A reviewer can assess each image against its prompt and return a digest-bound ballot. [Review packet and rubric](examples/diffinspect/validation/human-review/README.md)
