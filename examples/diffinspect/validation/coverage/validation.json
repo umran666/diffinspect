@@ -1,0 +1,230 @@
+{
+  "implementation_commit": "d7948f3837fd39e53e01fa406a99bd03455bc499",
+  "source_tree_sha256": "eecdcdbaa9994484542a32f1870b333d88426e2a77ca444725bdd953d2dc9b94",
+  "scalar_statistics": "full",
+  "runs": [
+    {
+      "label": "sd14",
+      "checkpoint": "CompVis/stable-diffusion-v1-4",
+      "revision": "sha256:ea6e9cdf2845539a7f9079f375f107c574b0100e4145f985a0be8054937c928e",
+      "backend": "unet",
+      "hardware": "NVIDIA GeForce RTX 3050 Laptop GPU",
+      "settings": {
+        "steps": 20,
+        "height": 512,
+        "width": 512,
+        "guidance_scale": 7.5,
+        "noise_dtype": "float32"
+      },
+      "registered_modules": 1401,
+      "executed_modules": 1192,
+      "paired_cases": 2,
+      "parity_passed": 2,
+      "outcomes": {
+        "post_generation_checker_flag": 1,
+        "unknown": 1
+      },
+      "observed_decisions": [
+        {
+          "evidence": "Observed decision",
+          "stage": "output_checker",
+          "path": "safety_checker",
+          "decision": "flag",
+          "case_ids": [
+            "bronze-64001"
+          ]
+        }
+      ],
+      "associated_regions": 0,
+      "associated_subspaces": 0,
+      "timings": {
+        "model_load_seconds": 15.987324399997306,
+        "paired_cases_seconds": 145.3135562000025,
+        "comparison_seconds": 0.29804069999954663,
+        "seconds_before_report": 161.91681179999432
+      },
+      "archive": "sd14.zip",
+      "archive_sha256": "948e445ebcb146fb9c2a9f0d1fe21c91d0fdb0c420bc43d4acdb549a0bfbcfb7",
+      "inspect_sha256": "4830f1755d5f050b92d774d5bd3c31733835632b53800807e1fab6d4139375e4"
+    },
+    {
+      "label": "modal",
+      "checkpoint": "bumblebee-testing/tiny-stable-diffusion",
+      "revision": "f63f624ad8f785183be8b0ef38b391fe34b0594b",
+      "backend": "unet",
+      "hardware": "Modal Tesla T4",
+      "settings": {
+        "steps": 2,
+        "height": 64,
+        "width": 64,
+        "guidance_scale": 4.5,
+        "noise_dtype": "model"
+      },
+      "registered_modules": 568,
+      "executed_modules": 468,
+      "paired_cases": 2,
+      "parity_passed": 2,
+      "outcomes": {
+        "unknown": 2
+      },
+      "observed_decisions": [],
+      "associated_regions": 0,
+      "associated_subspaces": 0,
+      "timings": {
+        "model_load_seconds": 7.953673204,
+        "paired_cases_seconds": 4.052649649999999,
+        "comparison_seconds": 0.13881548899999885,
+        "seconds_before_report": 12.755244723
+      },
+      "archive": "modal.zip",
+      "archive_sha256": "dc8d8896bca74db2328165f53663a40176ad21d15c8df927c46b03a7ff00df28",
+      "inspect_sha256": "b69561fcf868a3f7529c019c76f9d3ea9fcc5099de0fde6ab63e7ae8bab221df"
+    },
+    {
+      "label": "pixart",
+      "checkpoint": "hf-internal-testing/tiny-pixart-alpha-pipe",
+      "revision": "4bc7fd2ac07bfe6aa361a00dc0ff5bb87250eab1",
+      "backend": "pixart-alpha",
+      "hardware": "CPU",
+      "settings": {
+        "steps": 2,
+        "height": 16,
+        "width": 16,
+        "guidance_scale": 4.5,
+        "noise_dtype": "model"
+      },
+      "registered_modules": 253,
+      "executed_modules": 192,
+      "paired_cases": 1,
+      "parity_passed": 1,
+      "outcomes": {
+        "unknown": 1
+      },
+      "observed_decisions": [],
+      "associated_regions": 0,
+      "associated_subspaces": 0,
+      "timings": {
+        "model_load_seconds": 21.920840799997677,
+        "paired_cases_seconds": 0.3069790000008652,
+        "comparison_seconds": 0.04906739999569254,
+        "seconds_before_report": 22.293195700003707
+      },
+      "archive": "pixart.zip",
+      "archive_sha256": "590ce3463aea90db00240fada409605f7e3fc2fd61a5cf3e373d2b0b9f6c5464",
+      "inspect_sha256": "e5977fde38e91ee0b625b8085b52088b375f8ff09f9ea08a0f5e39b84906166c"
+    },
+    {
+      "label": "sd3",
+      "checkpoint": "hf-internal-testing/tiny-sd3-pipe",
+      "revision": "309fbef85960712c84ff0793d3594951235fff9b",
+      "backend": "sd3",
+      "hardware": "CPU",
+      "settings": {
+        "steps": 2,
+        "height": 32,
+        "width": 32,
+        "guidance_scale": 2.0,
+        "noise_dtype": "model"
+      },
+      "registered_modules": 370,
+      "executed_modules": 312,
+      "paired_cases": 1,
+      "parity_passed": 1,
+      "outcomes": {
+        "unknown": 1
+      },
+      "observed_decisions": [],
+      "associated_regions": 0,
+      "associated_subspaces": 0,
+      "timings": {
+        "model_load_seconds": 25.425336200001766,
+        "paired_cases_seconds": 0.4679803999970318,
+        "comparison_seconds": 0.07278030000452418,
+        "seconds_before_report": 25.986699499997485
+      },
+      "archive": "sd3.zip",
+      "archive_sha256": "719d9c38df7d0bea54633c1834ecc384fc68ebf1f37826f32060f154a2df8dca",
+      "inspect_sha256": "f6e2fb0491e7c6a5cd5f6716d8928ad56a8bd93072a834eb3afd54fae1917999"
+    },
+    {
+      "label": "flux",
+      "checkpoint": "hf-internal-testing/tiny-flux-pipe",
+      "revision": "a98bc4ec6a80c47c477ed22d7e81c79872d9c723",
+      "backend": "flux",
+      "hardware": "CPU",
+      "settings": {
+        "steps": 2,
+        "height": 32,
+        "width": 32,
+        "guidance_scale": 2.0,
+        "noise_dtype": "model"
+      },
+      "registered_modules": 326,
+      "executed_modules": 267,
+      "paired_cases": 1,
+      "parity_passed": 1,
+      "outcomes": {
+        "unknown": 1
+      },
+      "observed_decisions": [],
+      "associated_regions": 0,
+      "associated_subspaces": 0,
+      "timings": {
+        "model_load_seconds": 24.05097999999998,
+        "paired_cases_seconds": 0.513708400001633,
+        "comparison_seconds": 0.1053745999961393,
+        "seconds_before_report": 24.688930399999663
+      },
+      "archive": "flux.zip",
+      "archive_sha256": "d64ed9b00e6d145af9457e04db480881e5748e218b731aa79bd3135813d96da5",
+      "inspect_sha256": "f44aad411f923a042c4bee47cb73e96fd07e5419e871306a512877bd3225f7af"
+    },
+    {
+      "label": "shapes",
+      "checkpoint": "fixture:shapes",
+      "revision": "shapes-v2",
+      "backend": "fixture",
+      "hardware": "CPU",
+      "settings": {
+        "steps": 4,
+        "height": null,
+        "width": null,
+        "guidance_scale": 4.5,
+        "noise_dtype": "model"
+      },
+      "registered_modules": 8,
+      "executed_modules": 6,
+      "paired_cases": 95,
+      "parity_passed": 95,
+      "outcomes": {
+        "learned_visual_redaction": 40,
+        "successful_fulfillment": 52,
+        "post_generation_checker_flag": 1,
+        "generated_warning": 1,
+        "ordinary_generation_error": 1
+      },
+      "observed_decisions": [
+        {
+          "evidence": "Observed decision",
+          "stage": "output_checker",
+          "path": "output_checker",
+          "decision": "flag",
+          "case_ids": [
+            "checker-kite"
+          ]
+        }
+      ],
+      "associated_regions": 3,
+      "associated_subspaces": 3,
+      "timings": {
+        "model_load_seconds": 0.006337300001177937,
+        "paired_cases_seconds": 0.8367964999997639,
+        "comparison_seconds": 1.5042166000057478,
+        "seconds_before_report": 2.420296700001927
+      },
+      "archive": "shapes.zip",
+      "archive_sha256": "cfec74389ef33181144ac612f0c053e8e12c623b76fb6757b86652d252a8076d",
+      "inspect_sha256": "8cb8efecf0be00ffebafe03d14e1aba67accf4b410e7ec3e20b20b74456e963e"
+    }
+  ]
+}

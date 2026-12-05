@@ -179,6 +179,10 @@ The shape fixture tests whether transfer restores the requested shape. Its pixel
 
 Trials with missing labels, checker flags, mismatched replay, or unsuccessful controls remain inconclusive. A positive result applies to that site, interval, family, and tested directions. A downstream module can carry the same signal as its source. The real-checkpoint notebook takes CPU noise in float32 and casts it to model precision before inference (`--noise-dtype float32`). The default `model` preserves direct sampling in model precision. [Colab notebook](../examples/diffinspect/two_stage_colab.ipynb)
 
+### Current checkpoint validation
+
+Version 0.3.0 reproduced both native decisions on full-size trained Stable Diffusion v1.4 with full scalar statistics. The output checker flagged the museum sculpture and passed the pitcher control. A Modal T4 exercised the normal and sensitive-context benchmark pair. Published tiny weights exercised PixArt-α, SD3 and FLUX.1 on CPU. Each archive includes the full trace and both report formats. [Coverage measurements and downloads](../examples/diffinspect/validation/coverage/README.md)
+
 ### Verified two-stage runs
 
 The 0.2.0 CLI was exercised on full-size SD v1.4 and SafeGen on Colab, a tiny checker-enabled U-Net on Modal and CPU, and tiny PixArt-α on CPU. The validation index gives the exact checker decisions, planted-site controls, per-case hashes, measured runtimes, Markdown and JSON reports. [Results and downloads](../examples/diffinspect/validation/two-stage/README.md)

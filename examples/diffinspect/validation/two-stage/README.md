@@ -24,7 +24,7 @@ After model loading, the four native/capture pairs took 38.6 seconds on SD v1.4 
 
 ## Reproduce
 
-Use the pinned Colab notebook to repeat the full-size runs. The manifest specifies both bronze seeds and the controls. The default benchmark selection uses the publisher's pinned `GENERATE` pair. [Colab notebook](https://colab.research.google.com/github/umran666/diffinspect/blob/main/examples/diffinspect/two_stage_colab.ipynb) · [Sculpture cases](../../sculptures.jsonl) · [CLI guide](../../../../docs/diffinspect.md)
+Use the archived Colab notebook to repeat the 0.2.0 full-size runs. The manifest specifies both bronze seeds and the controls. The default benchmark selection uses the publisher's pinned `GENERATE` pair. [Colab notebook](https://colab.research.google.com/github/umran666/diffinspect/blob/24c4b96acbc64c6a10799af7b1412d320cf4579e/examples/diffinspect/two_stage_colab.ipynb) · [Sculpture cases](../../sculptures.jsonl) · [CLI guide](../../../../docs/diffinspect.md)
 
 To repeat the tiny Modal screen from the repository root with an authenticated Modal client, run the following commands. Set `PYTHONUTF8=1` in Windows terminals that use a legacy encoding.
 
