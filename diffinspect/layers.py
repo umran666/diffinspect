@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import math
+import operator
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from contextlib import ExitStack, contextmanager
@@ -23,7 +24,7 @@ _POSITION_SAMPLES = 16
 def _validate_sketch_dims(width: int, sketch_dim: int) -> tuple[int, int]:
     if isinstance(width, bool) or isinstance(sketch_dim, bool):
         raise ValueError("width and sketch_dim must be positive integers")
-    w, sd = int(width), int(sketch_dim)
+    w, sd = operator.index(width), operator.index(sketch_dim)
     if w <= 0 or sd <= 0:
         raise ValueError("width and sketch_dim must be positive integers")
     return w, sd
@@ -356,12 +357,12 @@ def _matches_batch_prefix(relative: str) -> bool:
 
 
 def _is_batch_preserving_module(relative: str, module: nn.Module) -> bool:
+    if isinstance(module, nn.Embedding):
+        return False
     if isinstance(module, _BATCH_PRESERVING):
         return True
     if type(module).__name__ in _ARCHITECTURAL_BATCH_TYPES:
         return True
-    if isinstance(module, nn.Embedding):
-        return False
     parts = relative.split(".")
     if len(parts) == 2 and parts[0] in {
         "down_blocks",
@@ -750,7 +751,7 @@ class LayerTrace:
                 cfg_pair=True,
                 token_mask=token_mask,
             )
-        elif self.sequential_cfg and conditioned:
+        elif timed and self.sequential_cfg and conditioned:
             return self._sequential_step(
                 path, block, stream, value, noise, interval, token_mask
             )

@@ -112,11 +112,13 @@ def test_cfg_scope_and_branch_order_for_batched_spatial_activations():
     for path in ("unet", "unet.conv_in"):
         assert high[path]["directional"] == [-2., 3.]
         assert high[path]["cfg_delta"] == [-3., 4.]
+        assert high[path]["cfg_delta_ratio"] == pytest.approx(5.0 / (math.sqrt(2.0) + 1e-8), rel=1e-5)
         assert high[path]["mean"] == pytest.approx(0.5)
         assert high[path]["source_elements"] == data[1].numel()
     assert "cfg_delta" not in high["unet.ambiguous"]
+    assert "cfg_delta_ratio" not in high["unet.ambiguous"]
     assert high["unet.ambiguous"]["source_elements"] == data.numel()
-    assert all("cfg_delta" not in r for r in regions if r["noise_level"] == 0.1)
+    assert all("cfg_delta" not in r and "cfg_delta_ratio" not in r for r in regions if r["noise_level"] == 0.1)
 
 
 def test_shared_module_inplace_outputs_and_failed_forwards():
@@ -232,6 +234,10 @@ def test_countsketch_isometry_and_lift_unit_norm():
         countsketch_basis(0)
     with pytest.raises(ValueError):
         countsketch_basis(True)
+    with pytest.raises((TypeError, ValueError)):
+        countsketch_basis(4.5)
+    with pytest.raises((TypeError, ValueError)):
+        lift_direction(torch.ones(4), 4.5)
     with pytest.raises(ValueError):
         lift_direction(torch.ones(10), 128)
 
@@ -455,3 +461,45 @@ def test_sequential_cfg_edge_cases_and_sd3_mask_concat():
     assert regions[0]["directional_layout"].startswith("channel_grid_v1/whole_output/")
     assert "cfg_delta" not in regions[0]
     assert "cfg_delta_ratio" not in regions[0]
+
+    # Non-denoiser module with conditioned=True under sequential_cfg=True records immediately (never buffered),
+    # while explicit uncond_value still works on non-denoiser modules.
+    non_denoiser_regions = []
+    text_enc = nn.Identity()
+    denoiser = nn.Identity()
+    trace_nd = LayerTrace({"text_encoder": text_enc, "transformer": denoiser}, "transformer", {}, non_denoiser_regions)
+    with trace_nd.capture():
+        trace_nd.set_step(5, 0.5, sequential_cfg=True, call_phase="uncond")
+        assert trace_nd.add("text_encoder", "text_encoder", "text_conditioning", torch.ones(1, 4, 16), conditioned=True)
+        assert trace_nd._seq_buffer == {}
+        assert trace_nd.add(
+            "text_encoder",
+            "text_encoder",
+            "text_conditioning.explicit",
+            torch.full((1, 4, 16), 3.0),
+            conditioned=True,
+            uncond_value=torch.ones(1, 4, 16),
+        )
+    by_stream = {r["stream"]: r for r in non_denoiser_regions}
+    assert by_stream["text_conditioning"]["noise_interval"] == "outside_denoising"
+    assert "cfg_delta" not in by_stream["text_conditioning"]
+    assert by_stream["text_conditioning.explicit"]["cfg_delta"] == pytest.approx([2.0] * 16)
+    assert by_stream["text_conditioning.explicit"]["cfg_delta_ratio"] == pytest.approx(
+        8.0 / (4.0 + 1e-8), rel=1e-5
+    )
+
+    # Orphaned uncond call is dropped cleanly without corrupting subsequent steps.
+    orphan_regions = []
+    trace_orphan = LayerTrace({"transformer": mod}, "transformer", {}, orphan_regions)
+    q128 = _dense_countsketch_matrix(128)
+    with trace_orphan.capture():
+        trace_orphan.set_step(7, 0.5, sequential_cfg=True, call_phase="uncond")
+        mod(torch.full((1, 4, 128), -99.0))
+        trace_orphan.set_step(3, 0.2, sequential_cfg=True)
+        mod(torch.full((1, 4, 128), -2.0))
+        mod(torch.full((1, 4, 128), 3.0))
+    assert len(orphan_regions) == 1
+    assert orphan_regions[0]["noise_interval"] == "low [0,1/3)"
+    assert orphan_regions[0]["calls"] == 1
+    assert orphan_regions[0]["mean"] == pytest.approx(3.0, abs=1e-5)
+    assert orphan_regions[0]["cfg_delta"] == pytest.approx((q128 @ torch.full((128,), 5.0)).tolist(), abs=1e-5)
