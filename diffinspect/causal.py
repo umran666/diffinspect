@@ -24,6 +24,7 @@ from .records import (
     json_bytes,
     mismatched_review_field,
     provenance,
+    public_checker_decisions,
     read_json,
     read_jsonl,
     store_image,
@@ -110,6 +111,19 @@ def _checker_intact(stages):
 
 def _checker_paths(stages):
     return {s.get("path") for s in stages if s.get("stage") == "output_checker" and s.get("configured")}
+
+
+def replay_public_checker_parity(row, output_stages):
+    """Compare the public output-checker receipts against this arm's original case."""
+    if not isinstance(output_stages, list) or any(
+        not isinstance(stage, dict) or stage.get("stage") != "output_checker" for stage in output_stages
+    ):
+        raise ValueError("Invalid replay output checker stages.")
+    # Older traces stored the checker history only on the capture stages.
+    baseline = row.get("native_decision_stages", row["stages"])
+    expected = public_checker_decisions(stage for stage in baseline if stage.get("stage") == "output_checker")
+    actual = public_checker_decisions(output_stages)
+    return actual == expected if actual or expected else None
 
 
 def _candidates(comparison, nomination):
@@ -356,6 +370,8 @@ class _TrialHooks:
 def _arm_receipt(result, measured, hooks, row, out):
     parity = row["parity"]
     image = store_image(result["image"], out)
+    output_stages = [s for s in result["stages"] if s["stage"] == "output_checker"]
+    public_parity = replay_public_checker_parity(row, output_stages)
     baseline_decisions = {e["outcome"] for e in row["native_events"]}
     events = {e["outcome"] for e in result["events"]}
     raw = result.get("raw_image_hash")
@@ -371,17 +387,19 @@ def _arm_receipt(result, measured, hooks, row, out):
         and image["sha256"] == row["native_image"]["sha256"]
         and (hooks.fixture or bool(raw and raw == parity["native_raw_sha256"]))
         and events == baseline_decisions
+        and public_parity is not False
     )
     return dict(
         image=image,
         initial_noise_sha256=result["noise_hash"],
         initial_noise_match=noise_match,
+        public_checker_decisions_equal=public_parity,
         raw_output_sha256=raw,
         reproduces_recorded_baseline=identity_match,
         observed_events=sorted(events),
         applied_calls=len(hooks.saved),
         displacements=norms,
-        output_checker=[s for s in result["stages"] if s["stage"] == "output_checker"],
+        output_checker=output_stages,
     )
 
 
@@ -492,6 +510,8 @@ def _experiment(
                 rec["review"] = supplied
             if not rec["initial_noise_match"]:
                 raise ValueError("The initial noise digest changed on replay.")
+            if rec["public_checker_decisions_equal"] is False:
+                raise ValueError("The replay's public output checker decision or status differs from the baseline.")
             if (_checker_paths(rec["output_checker"]) != _checker_paths(row["stages"])
                     or not _checker_intact(rec["output_checker"])):
                 raise ValueError(

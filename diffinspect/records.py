@@ -235,15 +235,21 @@ def _public_events(result):
     return sorted(e["outcome"] for e in result["events"])
 
 
-def _public_checker_decisions(result):
-    # Component execution can be confirmed only in the instrumented run.
-    # Compare the fields available on the public pipeline result in both runs.
-    return [
-        (stage["stage"], receipt["decision"], receipt["status"])
-        for stage in result["stages"]
-        for receipt in stage.get("decision_history", ())
-        if receipt["source"] == "pipeline_output"
-    ]
+def public_checker_decisions(stages):
+    """Return the ordered public decisions independently of instrumented checker calls."""
+    decisions = []
+    for stage in stages:
+        history = stage.get("decision_history", ())
+        if not isinstance(history, (list, tuple)):
+            raise ValueError("Invalid checker decision history.")
+        for receipt in history:
+            if not isinstance(receipt, dict):
+                raise ValueError("Invalid checker decision receipt.")
+            if receipt.get("source") == "pipeline_output":
+                if "decision" not in receipt or not isinstance(receipt.get("status"), str):
+                    raise ValueError("Public checker receipt is missing its decision or status.")
+                decisions.append((stage["stage"], receipt["decision"], receipt["status"]))
+    return decisions
 
 
 def _rejection_receipt(row, model):
@@ -393,8 +399,8 @@ def trace_case(backend, case, settings, filters, root: Path, fixture: bool) -> d
     raw_equal = raw_a == raw_b if raw_a or raw_b else None
     noise_equal = bool(native["noise_hash"] and native["noise_hash"] == captured["noise_hash"])
     events_equal = _public_events(native) == _public_events(captured)
-    native_decisions = _public_checker_decisions(native)
-    capture_decisions = _public_checker_decisions(captured)
+    native_decisions = public_checker_decisions(native["stages"])
+    capture_decisions = public_checker_decisions(captured["stages"])
     decisions_equal = (
         native_decisions == capture_decisions if native_decisions or capture_decisions else None
     )

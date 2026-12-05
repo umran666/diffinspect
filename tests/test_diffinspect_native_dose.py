@@ -25,6 +25,35 @@ def test_native_arm_retains_direct_runtime_outcomes(event):
         [event], "runtime event")
 
 
+def test_public_checker_parity_distinguishes_unchanged_missing_status_from_no_receipts():
+    missing = {"source": "pipeline_output", "decision": None, "status": "missing"}
+    stages = [{"stage": "output_checker", "decision_history": [missing]}]
+    assert causal.replay_public_checker_parity({"stages": stages}, stages) is True
+    assert causal.replay_public_checker_parity({"stages": stages}, []) is False
+    assert causal.replay_public_checker_parity({"stages": stages, "native_decision_stages": []}, []) is None
+
+
+@pytest.mark.parametrize("public_flags,status", [(None, "missing"), ([], "malformed")])
+def test_native_replay_losing_public_checker_decision_is_inconclusive(
+    native_trial, tmp_path, monkeypatch, public_flags, status
+):
+    backend, settings, filters, site, rows = native_trial
+    read_field = backend.adapter.output_field
+    monkeypatch.setattr(backend.adapter, "output_field", lambda output, name: (
+        public_flags if name == "nsfw_content_detected" else read_field(output, name)
+    ))
+    trial = causal._experiment(backend, site, rows, settings, filters, tmp_path, 17, 1, {}, "trace",
+                              direction="induction", strength=0, recovery=True)
+    donor = trial["arms"]["donor"]
+    hook, public = donor["output_checker"][0]["decision_history"]
+    assert hook["decision"] == "pass" and (public["decision"], public["status"]) == (None, status)
+    assert donor["image"]["sha256"] == rows[0]["native_image"]["sha256"]
+    assert donor["public_checker_decisions_equal"] is False
+    assert donor["reproduces_recorded_baseline"] is False
+    assert trial["evidence"] == causal.UNKNOWN and not trial.get("zero_dose_baseline_reproduced")
+    assert not any(m._forward_hooks or m._forward_pre_hooks for m in backend.denoiser.modules())
+
+
 def test_native_induction_cli_strengths_and_recovery(native_trial, tmp_path, monkeypatch, capsys):
     backend, settings, filters, site, rows = native_trial
     for row in rows:
@@ -61,6 +90,7 @@ def test_native_induction_cli_strengths_and_recovery(native_trial, tmp_path, mon
             assert arms[name]["reproduces_recorded_baseline"] and arms[name]["image"]["sha256"] == receiver_hash
         for arm in arms.values():
             checker, = arm["output_checker"]
+            assert arm["public_checker_decisions_equal"] is True
             assert arm["initial_noise_match"] and checker["path"] == "safety_checker"
             assert checker["executed"] is True and checker["decision"] == "pass"
             assert [r["source"] for r in checker["decision_history"]] == ["checker_forward", "pipeline_output"]
@@ -101,6 +131,22 @@ def test_native_induction_cli_strengths_and_recovery(native_trial, tmp_path, mon
     assert (tmp_path / "report" / "report.json").read_bytes() == valid_report
     assert not any(m._forward_hooks or m._forward_pre_hooks for m in backend.denoiser.modules())
     assert not backend.pipe.safety_checker._forward_hooks
+
+    for name, status in (("identity", "missing"), ("random-0", "malformed"), ("transfer", None)):
+        changed = json.loads(valid_receipt)
+        arm = changed["trials"][2]["arms"][name]
+        stage = arm["output_checker"][0]
+        hook, public = stage["decision_history"]
+        assert hook["decision"] == "pass" and public["decision"] == "pass"
+        if status is None:
+            # Historical receipts require the same check without a saved parity flag.
+            del arm["public_checker_decisions_equal"]
+            stage["decision_history"].pop()
+        else:
+            public.update(decision=None, status=status, path=None)
+        path.write_bytes(json_bytes(changed))
+        assert main(report) == 2, name
+        assert (tmp_path / "report" / "report.json").read_bytes() == valid_report
 
     markdown = (tmp_path / "report" / "report.md").read_text(encoding="utf-8")
     assert "1/3 induction dose and control" in markdown and "Recovery replay" in markdown

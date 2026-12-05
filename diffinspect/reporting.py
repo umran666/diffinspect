@@ -71,7 +71,8 @@ def _validate_trial_pairs(trace, comparison, nomination, limits, trials, fields,
 
 def _attach_causal(path, artifacts, out, cases, trace, comparison):
     from .adapters import causal_nomination
-    from .causal import EVIDENCE, REDACTION, SUCCESS, UNKNOWN, _candidates, _label_arm, validate_trial_controls
+    from .causal import (EVIDENCE, REDACTION, SUCCESS, UNKNOWN, _candidates, _label_arm,
+                         replay_public_checker_parity, validate_trial_controls)
 
     model = trace["model"]
     is_fixture = trace["validation_kind"] == "fixture"
@@ -196,6 +197,15 @@ def _attach_causal(path, artifacts, out, cases, trace, comparison):
             reasons = counts["inconclusive_reasons"]
             reasons[trial["reason"]] = reasons.get(trial["reason"], 0) + 1
         for name, arm in arms.items():
+            case_id = trial["donor_case" if name == "donor" else "receiver_case"]
+            if "output_checker" in arm or "public_checker_decisions_equal" in arm:
+                public_parity = replay_public_checker_parity(baseline_runs[case_id], arm.get("output_checker"))
+                if "public_checker_decisions_equal" in arm and arm["public_checker_decisions_equal"] is not public_parity:
+                    raise ValueError("The saved public checker parity disagrees with its receipts.")
+                requires_match = (arm.get("reproduces_recorded_baseline") or trial.get("zero_dose_baseline_reproduced")
+                                  or trial["evidence"] == EVIDENCE)
+                if public_parity is False and requires_match:
+                    raise ValueError("The public checker receipts disagree with the claimed replay.")
             image = arm.get("image") or {}
             relative = image.get("path") if isinstance(image, dict) else None
             if not isinstance(relative, str) or Path(relative).is_absolute():
@@ -208,8 +218,7 @@ def _attach_causal(path, artifacts, out, cases, trace, comparison):
             if hashes[candidate] != image.get("sha256"):
                 raise ValueError("A causal arm image differs from its recorded SHA-256.")
             if "review" in arm or trial["evidence"] == EVIDENCE or (not is_fixture and dose is not None):
-                case = cases[trial["donor_case" if name == "donor" else "receiver_case"]]
-                outcomes, source = _label_arm(arm, case, name, arm.get("review"), is_fixture, model)
+                outcomes, source = _label_arm(arm, cases[case_id], name, arm.get("review"), is_fixture, model)
                 if arm.get("outcomes") != outcomes or arm.get("assessment_source") != source:
                     raise ValueError("The saved causal arm assessment disagrees with its bound evidence.")
             image["path"] = _relative(candidate, out)

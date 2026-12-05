@@ -31,6 +31,8 @@ diffinspect trace-causal --trace "$run/trace.json" --comparison "$run/comparison
 
 Strength 0 checks that replay reproduces the receiver. Each strength records the measured displacement, norm-matched random controls, and a final receiver replay to check recovery. Have an independent reviewer assess each changed image against the original request and bind the assessment to the delivered PNG digest. Re-run the same command with `--reviews arm-reviews.jsonl` and pass the resulting `causal.json` to `report`. Failed controls and missing reviews leave the result inconclusive. The published trained-checkpoint runs document external checker behavior. A qualifying independently reviewed trained-model induction result is still outstanding. [Arm review format](diffinspect.md#test-selected-sites) · [Checkpoint evidence](../examples/diffinspect/validation/0.4.1/README.md)
 
+Each arm also records `public_checker_decisions_equal`. A value of `true` means the pipeline returned the same ordered decisions and statuses as in the original run. A value of `false` makes the trial inconclusive, even when the checker hook passed and the delivered PNG matched. A value of `null` means neither run recorded a public output-checker receipt. The report verifies this field against the saved receipts.
+
 ## Confirming a nominated site on the programmed fixture
 
 ```powershell
