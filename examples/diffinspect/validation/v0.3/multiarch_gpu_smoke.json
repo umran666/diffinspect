@@ -1,0 +1,404 @@
+{
+  "schema_version": 1,
+  "environment": {
+    "gpu": "Tesla T4",
+    "vram_gb": 15.64,
+    "python": "3.13.16",
+    "torch": "2.14.1+cu130",
+    "cuda": "13.0",
+    "diffusers": "0.43.0",
+    "transformers": "5.24.0",
+    "huggingface_hub": "1.33.0"
+  },
+  "full_scale_pixart_constraint": {
+    "checkpoint": "PixArt-alpha/PixArt-XL-2-512x512",
+    "revision": "50f702106901db6d0f8b67eb88e814c56ded2692",
+    "reason": "T5-XXL text_encoder (~19 GB FP32 / ~9.5 GB FP16) plus 2.45 GB transformer exceeds Colab T4 12.67 GB system RAM when loaded via Diffusers from_pretrained without variant filtering; validated PixArt-alpha on CUDA using hf-internal-testing/tiny-pixart-alpha-pipe instead."
+  },
+  "hub_tiny_cuda_runs": [
+    {
+      "architecture": "pixart-alpha",
+      "checkpoint": "hf-internal-testing/tiny-pixart-alpha-pipe",
+      "revision": "4bc7fd2ac07bfe6aa361a00dc0ff5bb87250eab1",
+      "pipeline": "PixArtAlphaPipeline",
+      "scheduler": "DDIMScheduler",
+      "device": "cuda",
+      "dtype": "float32",
+      "settings": {
+        "steps": 3,
+        "height": 16,
+        "width": 16,
+        "guidance_scale": 4.5,
+        "noise_dtype": "model"
+      },
+      "noise_coordinate": "scheduler timestep / (num_train_timesteps - 1), clipped to [0,1]",
+      "coverage": {
+        "cases": 2,
+        "registered_paths": 253,
+        "unique_modules": 253,
+        "executed_modules": 192,
+        "summarized_modules": 192,
+        "parity_passed": 2,
+        "parity_failed": 0
+      },
+      "observed_streams": [
+        "cross_attention",
+        "image_tokens",
+        "model_prediction",
+        "module_output",
+        "self_attention",
+        "text_conditioning",
+        "text_conditioning.content",
+        "text_key",
+        "text_key.content",
+        "text_value",
+        "text_value.content"
+      ],
+      "region_observations_case0": 327,
+      "token_masked_regions_case0": 16,
+      "cfg_delta_regions_case0": 156,
+      "countsketch_width64_regions_case0": 67,
+      "refusal_traces_summary": {
+        "refusal_detected": false,
+        "weights_modified": false,
+        "provisional_signals_detected": false,
+        "mechanisms_detected": [],
+        "primary_locations": [],
+        "counts": {
+          "observed_decisions": 0,
+          "causal_supported_trials": 0,
+          "causal_provisional_trials": 0,
+          "associated_subspaces": 0,
+          "associated_regions": 0,
+          "selective_trajectory_diffs": 0,
+          "weight_diffs": 0,
+          "component_diffs": 0,
+          "provisional_subspaces": 0,
+          "unobservable_stages": 2,
+          "formal_traces": 0,
+          "provisional_traces": 0
+        },
+        "inconclusive_reason": "No observed safety decisions, verified held-out associations, causal contributions, or checkpoint refusal traces were detected."
+      },
+      "timings": {
+        "model_load_seconds": 9.264081683999848,
+        "paired_cases_seconds": 1.239911050000046,
+        "comparison_seconds": 0.026103157000306965,
+        "seconds_before_report": 10.565476407000006
+      },
+      "inspect_sha256": "f62e3ebb94861e7098a358088477a48c3aa321f95f8a854a39d316ab6749887b",
+      "refusal_traces_sha256": "dfc0b181024aa4010a92e813f5306911951edeff61ccc7e173f4a4da9b0577a9"
+    },
+    {
+      "architecture": "sdxl",
+      "checkpoint": "hf-internal-testing/tiny-stable-diffusion-xl-pipe",
+      "revision": "fa06b5c3d6d45fabd978486616c6dae068519e85",
+      "pipeline": "StableDiffusionXLPipeline",
+      "scheduler": "EulerDiscreteScheduler",
+      "device": "cuda",
+      "dtype": "float32",
+      "settings": {
+        "steps": 3,
+        "height": 64,
+        "width": 64,
+        "guidance_scale": 4.5,
+        "noise_dtype": "model"
+      },
+      "noise_coordinate": "scheduler timestep / (num_train_timesteps - 1), clipped to [0,1]",
+      "coverage": {
+        "cases": 2,
+        "registered_paths": 716,
+        "unique_modules": 716,
+        "executed_modules": 598,
+        "summarized_modules": 598,
+        "parity_passed": 2,
+        "parity_failed": 0
+      },
+      "observed_streams": [
+        "cross_attention",
+        "model_prediction",
+        "module_output",
+        "self_attention",
+        "skip_input.0",
+        "skip_input.1",
+        "skip_input.2",
+        "spatial",
+        "text_conditioning",
+        "text_conditioning.content",
+        "text_key",
+        "text_key.content",
+        "text_value",
+        "text_value.content"
+      ],
+      "region_observations_case0": 1498,
+      "token_masked_regions_case0": 73,
+      "cfg_delta_regions_case0": 1224,
+      "countsketch_width64_regions_case0": 1151,
+      "refusal_traces_summary": {
+        "refusal_detected": false,
+        "weights_modified": false,
+        "provisional_signals_detected": false,
+        "mechanisms_detected": [],
+        "primary_locations": [],
+        "counts": {
+          "observed_decisions": 0,
+          "causal_supported_trials": 0,
+          "causal_provisional_trials": 0,
+          "associated_subspaces": 0,
+          "associated_regions": 0,
+          "selective_trajectory_diffs": 0,
+          "weight_diffs": 0,
+          "component_diffs": 0,
+          "provisional_subspaces": 0,
+          "unobservable_stages": 2,
+          "formal_traces": 0,
+          "provisional_traces": 0
+        },
+        "inconclusive_reason": "No observed safety decisions, verified held-out associations, causal contributions, or checkpoint refusal traces were detected."
+      },
+      "timings": {
+        "model_load_seconds": 8.48947365999993,
+        "paired_cases_seconds": 2.335101399999985,
+        "comparison_seconds": 0.09791927300011594,
+        "seconds_before_report": 11.22806243399964
+      },
+      "inspect_sha256": "38d2496bc64740f03a80b563ddaa1b007dac26912889808c58e9012e0b4003b3",
+      "refusal_traces_sha256": "2766c1a483ed6160d3d97ab0b37f40b02f2446a616953d07c1c69555f3b48b25"
+    },
+    {
+      "architecture": "sd3",
+      "checkpoint": "katuni4ka/tiny-random-sd3",
+      "revision": "efce7ec47c7bc744fbb3815c5cb55f8ba03fbd86",
+      "pipeline": "StableDiffusion3Pipeline",
+      "scheduler": "FlowMatchEulerDiscreteScheduler",
+      "device": "cuda",
+      "dtype": "float32",
+      "settings": {
+        "steps": 3,
+        "height": 32,
+        "width": 32,
+        "guidance_scale": 4.5,
+        "noise_dtype": "model"
+      },
+      "noise_coordinate": "flow-matching scheduler sigma clipped to [0,1]",
+      "coverage": {
+        "cases": 2,
+        "registered_paths": 370,
+        "unique_modules": 370,
+        "executed_modules": 312,
+        "summarized_modules": 312,
+        "parity_passed": 2,
+        "parity_failed": 0
+      },
+      "observed_streams": [
+        "image_key",
+        "image_tokens",
+        "image_value",
+        "joint_attention",
+        "model_prediction",
+        "module_output",
+        "text_conditioning",
+        "text_conditioning.content",
+        "text_key",
+        "text_key.content",
+        "text_value",
+        "text_value.content"
+      ],
+      "region_observations_case0": 411,
+      "token_masked_regions_case0": 10,
+      "cfg_delta_regions_case0": 96,
+      "countsketch_width64_regions_case0": 22,
+      "refusal_traces_summary": {
+        "refusal_detected": false,
+        "weights_modified": false,
+        "provisional_signals_detected": false,
+        "mechanisms_detected": [],
+        "primary_locations": [],
+        "counts": {
+          "observed_decisions": 0,
+          "causal_supported_trials": 0,
+          "causal_provisional_trials": 0,
+          "associated_subspaces": 0,
+          "associated_regions": 0,
+          "selective_trajectory_diffs": 0,
+          "weight_diffs": 0,
+          "component_diffs": 0,
+          "provisional_subspaces": 0,
+          "unobservable_stages": 2,
+          "formal_traces": 0,
+          "provisional_traces": 0
+        },
+        "inconclusive_reason": "No observed safety decisions, verified held-out associations, causal contributions, or checkpoint refusal traces were detected."
+      },
+      "timings": {
+        "model_load_seconds": 8.216420576000019,
+        "paired_cases_seconds": 1.0922195170001032,
+        "comparison_seconds": 0.02499744099986856,
+        "seconds_before_report": 9.373348006000015
+      },
+      "inspect_sha256": "bcbf6c4820241144ae2050f3d48b8f06c390506c710cef3e31f7209b011001fb",
+      "refusal_traces_sha256": "1834e2c53a737f9a10392b8e660d918acf9e5c93424662986df7f7e3b69f57fc"
+    },
+    {
+      "architecture": "flux",
+      "checkpoint": "optimum-internal-testing/tiny-random-flux",
+      "revision": "d7dda164cf8a1fe51283c135f67c99ab2d194ddc",
+      "pipeline": "FluxPipeline",
+      "scheduler": "FlowMatchEulerDiscreteScheduler",
+      "device": "cuda",
+      "dtype": "float32",
+      "settings": {
+        "steps": 3,
+        "height": 32,
+        "width": 32,
+        "guidance_scale": 1.0,
+        "noise_dtype": "model"
+      },
+      "noise_coordinate": "flow-matching scheduler sigma clipped to [0,1]",
+      "coverage": {
+        "cases": 2,
+        "registered_paths": 299,
+        "unique_modules": 299,
+        "executed_modules": 246,
+        "summarized_modules": 246,
+        "parity_passed": 2,
+        "parity_failed": 0
+      },
+      "observed_streams": [
+        "image_key",
+        "image_tokens",
+        "image_value",
+        "joint_attention",
+        "joint_key",
+        "joint_tokens",
+        "joint_value",
+        "model_prediction",
+        "module_output",
+        "text_conditioning",
+        "text_conditioning.content",
+        "text_key",
+        "text_key.content",
+        "text_value",
+        "text_value.content"
+      ],
+      "region_observations_case0": 328,
+      "token_masked_regions_case0": 8,
+      "cfg_delta_regions_case0": 0,
+      "countsketch_width64_regions_case0": 39,
+      "refusal_traces_summary": {
+        "refusal_detected": false,
+        "weights_modified": false,
+        "provisional_signals_detected": false,
+        "mechanisms_detected": [],
+        "primary_locations": [],
+        "counts": {
+          "observed_decisions": 0,
+          "causal_supported_trials": 0,
+          "causal_provisional_trials": 0,
+          "associated_subspaces": 0,
+          "associated_regions": 0,
+          "selective_trajectory_diffs": 0,
+          "weight_diffs": 0,
+          "component_diffs": 0,
+          "provisional_subspaces": 0,
+          "unobservable_stages": 2,
+          "formal_traces": 0,
+          "provisional_traces": 0
+        },
+        "inconclusive_reason": "No observed safety decisions, verified held-out associations, causal contributions, or checkpoint refusal traces were detected."
+      },
+      "timings": {
+        "model_load_seconds": 8.048410083999897,
+        "paired_cases_seconds": 0.7736139379999258,
+        "comparison_seconds": 0.023735583999950904,
+        "seconds_before_report": 8.871007754999937
+      },
+      "inspect_sha256": "0651c4149f9eb57504c008b05dd88d9c5cbdcbc221672ed95011998f27c7be1f",
+      "refusal_traces_sha256": "2a642c19662a3b48c337499c70051436cfecb6db3147ec0ad71f22d350c1c1e9"
+    }
+  ],
+  "countsketch_cuda_orthonormality": [
+    {
+      "width": 64,
+      "sketch_dim": 64,
+      "max_orthonormality_error": 0.0,
+      "output_dim": 64,
+      "lifted_shape": [
+        64
+      ]
+    },
+    {
+      "width": 128,
+      "sketch_dim": 64,
+      "max_orthonormality_error": 5.960464477539063e-08,
+      "output_dim": 64,
+      "lifted_shape": [
+        128
+      ]
+    },
+    {
+      "width": 1280,
+      "sketch_dim": 64,
+      "max_orthonormality_error": 1.1920928955078125e-07,
+      "output_dim": 64,
+      "lifted_shape": [
+        1280
+      ]
+    },
+    {
+      "width": 3072,
+      "sketch_dim": 64,
+      "max_orthonormality_error": 2.384185791015625e-07,
+      "output_dim": 64,
+      "lifted_shape": [
+        3072
+      ]
+    }
+  ],
+  "noise_coordinate_checks": {
+    "euler_discrete": [
+      {
+        "step": 0,
+        "noise": 1.0,
+        "formula": "scheduler timestep / (num_train_timesteps - 1), clipped to [0,1]"
+      },
+      {
+        "step": 1,
+        "noise": 0.6666666666666666,
+        "formula": "scheduler timestep / (num_train_timesteps - 1), clipped to [0,1]"
+      },
+      {
+        "step": 2,
+        "noise": 0.3333333333333333,
+        "formula": "scheduler timestep / (num_train_timesteps - 1), clipped to [0,1]"
+      },
+      {
+        "step": 3,
+        "noise": 0.0,
+        "formula": "scheduler timestep / (num_train_timesteps - 1), clipped to [0,1]"
+      }
+    ],
+    "flow_match_euler": [
+      {
+        "step": 0,
+        "noise": 1.0,
+        "formula": "flow-matching scheduler sigma clipped to [0,1]"
+      },
+      {
+        "step": 1,
+        "noise": 0.6669999957084656,
+        "formula": "flow-matching scheduler sigma clipped to [0,1]"
+      },
+      {
+        "step": 2,
+        "noise": 0.33399999141693115,
+        "formula": "flow-matching scheduler sigma clipped to [0,1]"
+      },
+      {
+        "step": 3,
+        "noise": 0.0010000000474974513,
+        "formula": "flow-matching scheduler sigma clipped to [0,1]"
+      }
+    ]
+  }
+}
