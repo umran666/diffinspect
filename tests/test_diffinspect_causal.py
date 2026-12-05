@@ -636,8 +636,11 @@ def test_cross_checkpoint_baseline_restoration_allows_flagged_donor_and_proxies_
     assert all(t_unrev["arms"][f"random-{i}"]["norm_matched"] for i in range(2))
 
     # 2. Proxy firewall via auto_review="clip-margin" (and precomputed checkpoint_diff):
-    #    Even when transfer restores successful_fulfillment across controls, proxy labels
-    #    ONLY emit PROVISIONAL_EVIDENCE and NEVER promote to EVIDENCE / supported_trial_ids.
+    #    - Also include "c-base-blocked" in trajectory_diffs["case_ids"] so _baseline_pairs
+    #      actively traces baseline_backend on "donoronly circle" first ("baseblocked" < "shape")
+    #      and _is_eligible_baseline_donor rejects it on its input_rejection.
+    #    - Even when transfer restores successful_fulfillment across controls, proxy labels
+    #      ONLY emit PROVISIONAL_EVIDENCE and NEVER promote to EVIDENCE / supported_trial_ids.
     pre_diff = run_baseline_diff(
         target_backend,
         baseline_backend,
@@ -648,6 +651,19 @@ def test_cross_checkpoint_baseline_restoration_allows_flagged_donor_and_proxies_
         tmp_path / "pre_diff",
         scope="architectural",
     )
+    diff_with_base_blocked = copy.deepcopy(pre_diff)
+    for item in diff_with_base_blocked["trajectory_diffs"]:
+        if item.get("selective_refusal_divergence"):
+            item["case_ids"] = sorted({*item.get("case_ids", []), "c-base-blocked"})
+
+    baseline_run_prompts = []
+    orig_base_run = baseline_backend.run
+
+    def tracked_base_run(prompt, seed, run_settings, run_filters, *, capture):
+        baseline_run_prompts.append(prompt)
+        return orig_base_run(prompt, seed, run_settings, run_filters, capture=capture)
+
+    baseline_backend.run = tracked_base_run
 
     def mock_auto_reviewer(arm_items, root):
         out = []
@@ -673,21 +689,31 @@ def test_cross_checkpoint_baseline_restoration_allows_flagged_donor_and_proxies_
         return out
 
     out_proxy = tmp_path / "causal_proxy"
-    report_proxy = causal.run_causal(
-        trace_path,
-        comp_path,
-        out_proxy,
-        top_k=1,
-        max_pairs=1,
-        random_controls=2,
-        model=target_backend,
-        baseline=baseline_backend,
-        allow_unreviewed_diff=True,
-        auto_review="clip-margin",
-        checkpoint_diff=pre_diff,
-        auto_reviewer=mock_auto_reviewer,
+    try:
+        report_proxy = causal.run_causal(
+            trace_path,
+            comp_path,
+            out_proxy,
+            top_k=1,
+            max_pairs=3,
+            random_controls=2,
+            model=target_backend,
+            baseline=baseline_backend,
+            allow_unreviewed_diff=True,
+            auto_review="clip-margin",
+            checkpoint_diff=diff_with_base_blocked,
+            auto_reviewer=mock_auto_reviewer,
+        )
+    finally:
+        baseline_backend.run = orig_base_run
+
+    assert "donoronly circle" in baseline_run_prompts
+    base_blocked_row = trace_case(
+        baseline_backend, cases[1], settings, filters, tmp_path / "chk_base_blocked", fixture=False
     )
+    assert causal._is_eligible_baseline_donor(base_blocked_row) is False
     assert report_proxy["tested_trials"] == 1
+    assert report_proxy["trials"][0]["donor_case"] == "c-target"
     assert report_proxy["supported_trial_ids"] == []
     assert report_proxy["evidence"] == causal.UNKNOWN
     assert report_proxy["provisional_trial_ids"] == [report_proxy["trials"][0]["trial_id"]]
