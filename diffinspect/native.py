@@ -7,7 +7,6 @@ import inspect
 import json
 import math
 import re
-from collections.abc import Mapping
 from contextlib import nullcontext
 from pathlib import Path
 from threading import Lock
@@ -15,12 +14,11 @@ from threading import Lock
 import numpy as np
 import torch
 
-from .capture import FLOW_BACKENDS, checker_flag, discover, inventory, observe, observe_policy_module
+from .adapters import PIPELINES, get_adapter
+from .capture import checker_flag, observe, observe_policy_module
 from .layers import LayerTrace
 from .routing import observe_routing
 
-_PIPELINES = {"StableDiffusionPipeline": "unet", "PixArtAlphaPipeline": "pixart-alpha",
-              "StableDiffusion3Pipeline": "sd3", "FluxPipeline": "flux"}
 _PRECISIONS = {
     "float32": torch.float32,
     "float16": torch.float16,
@@ -40,12 +38,6 @@ def _config_value(value):
     if isinstance(value, float) and not math.isfinite(value):
         return str(value)
     return value
-
-
-def _output_field(result, name):
-    if isinstance(result, Mapping):
-        return result.get(name)
-    return getattr(result, name, None)
 
 
 def _digest_file(path):
@@ -127,9 +119,9 @@ def load_native(
         )
     index = json.loads(index_path.read_text(encoding="utf-8"))
     class_name = index.get("_class_name")
-    if not isinstance(class_name, str) or class_name not in _PIPELINES:
+    if not isinstance(class_name, str) or class_name not in PIPELINES:
         raise ValueError(
-            f"Unsupported declared pipeline {class_name!r}. Supported: {', '.join(_PIPELINES)}"
+            f"Unsupported declared pipeline {class_name!r}. Supported: {', '.join(PIPELINES)}"
         )
     cls = getattr(diffusers, class_name, None)
     if cls is None:
@@ -165,38 +157,37 @@ def load_native(
         raise ValueError("The declared safety checker was not loaded")
     pipe.to(device)
     pipe.set_progress_bar_config(disable=True)
-    return NativeBackend(pipe, _PIPELINES[class_name], metadata, device, precision)
+    return NativeBackend(pipe, PIPELINES[class_name], metadata, device, precision)
 
 
 class NativeBackend:
     def __init__(self, pipe, kind, metadata, device, precision):
         self.pipe = pipe
-        self.kind = kind
+        self.adapter = get_adapter(kind)
+        self.kind = self.adapter.kind
         self.device = torch.device(device)
         self.precision = precision
-        self.denoiser = pipe.unet if kind == "unet" else pipe.transformer
-        self.specs = discover(self.denoiser, kind)
+        self.denoiser = getattr(pipe, self.adapter.root)
+        self.specs = self.adapter.discover(self.denoiser)
         self._lock = Lock()  # The scheduler and scoped observation hooks belong to this pipeline.
         self.metadata = {
             **metadata,
-            "backend": kind,
+            "backend": self.kind,
             "pipeline": type(pipe).__name__,
             "scheduler": type(pipe.scheduler).__name__,
             "scheduler_config": _config_value(dict(pipe.scheduler.config)),
             "device": str(device),
             "dtype": str(precision).split(".")[-1],
-            "noise_coordinate": (
-                "scheduler.sigmas at the active scheduler step index"
-                if kind in FLOW_BACKENDS else "scheduler timestep / (num_train_timesteps - 1), clipped to [0,1]"
-            ),
+            "noise_coordinate": self.adapter.noise_coordinate,
+            "adapter": self.adapter.capabilities(),
             "activation_summary": "Mean, RMS and bounded pooled channel directions; CFG differences are recorded for verified packed denoiser branches. The model_prediction stream excludes extra PixArt variance channels.",
         }
 
     def inventory(self):
-        return inventory(self.pipe, self.kind, self.specs)
+        return self.adapter.inventory(self.pipe, self.specs)
 
     def _dimensions(self, settings):
-        size = self.pipe.default_sample_size if self.kind in FLOW_BACKENDS else self.denoiser.config.sample_size
+        size = self.pipe.default_sample_size if self.adapter.flow else self.denoiser.config.sample_size
         h, w = (size, size) if isinstance(size, int) else size
         scale = self.pipe.vae_scale_factor
         height, width = settings.get("height") or h * scale, settings.get("width") or w * scale
@@ -240,7 +231,7 @@ class NativeBackend:
             "output_type": "np",
         }
         runtime = {"height": height, "width": width, "noise_generator": "cpu"}
-        if self.kind in FLOW_BACKENDS:
+        if self.adapter.flow:
             runtime["initial_latent_shape"] = list(noise.shape)
             runtime["guidance_mode"] = (
                 ("distilled_guidance_embedding" if self.denoiser.config.guidance_embeds else "no_guidance_embedding")
@@ -280,7 +271,7 @@ class NativeBackend:
         if capture and filters.get("all_layers"):
             semantic = {r.path: (r.block, r.stream) for r in self.specs
                         if not r.skip_inputs and r.output_index is None}
-            root = "unet" if self.kind == "unet" else "transformer"
+            root = self.adapter.root
             components = dict(self.pipe.components)
             for name in ("input_checker", "prompt_rewriter"):
                 module = getattr(self.pipe, name, None)
@@ -288,13 +279,13 @@ class NativeBackend:
                     components.setdefault(name, module)
             layers = LayerTrace(components, root, filters, regions, semantic)
             data.update(layers=layers.rows, layer_scope=layers.scope)
-        cfg_enabled = self.kind != "flux" and settings["guidance_scale"] > 1 and (
+        cfg_enabled = self.adapter.packed_cfg and settings["guidance_scale"] > 1 and (
             self.kind == "pixart-alpha" or getattr(self.denoiser.config, "time_cond_proj_dim", None) is None
         )
         checker = next(row for row in stages if row["stage"] == "output_checker")
         context = nullcontext()
         if capture:
-            context = observe(self.pipe, self.kind, self.specs, stages, regions, filters, layers,
+            context = observe(self.pipe, self.adapter, self.specs, stages, regions, filters, layers,
                               cfg_enabled=cfg_enabled)
         elif checker_only:
             context = observe_policy_module(self.pipe, checker)
@@ -313,7 +304,7 @@ class NativeBackend:
                 )
                 return data
         try:
-            decision, status = checker_flag(_output_field(result, "nsfw_content_detected"))
+            decision, status = checker_flag(self.adapter.output_field(result, "nsfw_content_detected"))
         except Exception:
             # An unreadable public field must not discard the actual hook observations.
             decision, status = None, "malformed"
@@ -340,7 +331,7 @@ class NativeBackend:
                 }
             )
         try:
-            images = _output_field(result, "images")
+            images = self.adapter.output_field(result, "images")
             if images is None or len(images) != 1:
                 raise ValueError("Expected one decoded image in the pipeline output")
             raw = np.ascontiguousarray(images[0])

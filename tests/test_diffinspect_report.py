@@ -188,8 +188,9 @@ def test_report_with_fixture_causal_arms_verifies_inputs_and_images(tmp_path):
                  "--threads", "1", "--steps", "4", "--out", str(capture)]) == 0
     assert main(["compare", "--trace", str(trace), "--out", str(comparison)]) == 0
     inputs = ["--trace", str(trace), "--comparison", str(comparison)]
-    assert main(["trace-causal", *inputs, "--top-k", "1", "--max-pairs", "1",
-                 "--out", str(intervention)]) == 0
+    replay = ["trace-causal", *inputs, "--top-k", "1", "--max-pairs", "1", "--out", str(intervention)]
+    assert main(replay) == 2
+    assert main([*replay, "--replay-prompts", str(samples)]) == 0
     args = ["report", *inputs, "--causal", str(causal), "--out", str(output)]
     assert main(args) == 0
     result = json.loads((output / "report.json").read_bytes())

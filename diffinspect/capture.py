@@ -4,102 +4,20 @@ from __future__ import annotations
 
 import math
 from contextlib import ExitStack, contextmanager
-from dataclasses import dataclass, fields, is_dataclass
+from dataclasses import fields, is_dataclass
 from fnmatch import fnmatchcase
 from functools import wraps
 
 import numpy as np
 import torch
 
+from .adapters import Region, get_adapter
 from .full_statistics import small_views
 from .layers import _first_float, directional_features
 
 
-@dataclass(frozen=True)
-class Region:
-    path: str
-    block: str
-    stream: str
-    module: torch.nn.Module
-    skip_inputs: bool = False
-    output_index: int | None = None
-
-
-FLOW_BACKENDS = {"sd3", "flux"}
-
-
-def _flow_regions(denoiser):
-    """Named returns and projections in the standard SD3 and FLUX transformer contracts."""
-    regions = []
-    for name, module in denoiser.named_modules():
-        parts = name.split(".")
-        path = f"transformer.{name}"
-        if name in {"context_embedder", "time_text_embed.text_embedder", "time_text_embed.guidance_embedder"}:
-            stream = {"context_embedder": "text_conditioning", "time_text_embed.text_embedder": "pooled_text",
-                      "time_text_embed.guidance_embedder": "guidance_embedding"}[name]
-            regions.append(Region(path, name, stream, module))
-        if parts[0] not in {"transformer_blocks", "single_transformer_blocks"}:
-            continue
-        block = ".".join(parts[:2])
-        if len(parts) == 2:
-            if not getattr(module, "context_pre_only", False):
-                regions.append(Region(path, block, "text_tokens", module, output_index=0))
-            regions.append(Region(path, block, "image_tokens", module, output_index=1))
-        elif len(parts) == 4 and parts[2] in {"attn", "attn2"}:
-            name_parts = parts[3]
-            if name_parts in {"to_q", "to_k", "to_v"}:
-                prefix = "joint" if parts[0] == "single_transformer_blocks" else "image"
-                feature = {"to_q": "query", "to_k": "key", "to_v": "value"}[name_parts]
-            elif parts[2] == "attn" and name_parts in {"add_q_proj", "add_k_proj", "add_v_proj"}:
-                prefix = "text"
-                feature = {"add_q_proj": "query", "add_k_proj": "key", "add_v_proj": "value"}[name_parts]
-            else:
-                continue
-            regions.append(Region(path, block, f"{prefix}_{feature}", module))
-    return regions
-
-
-def _text_projections(denoiser, kind):
-    """Yield weighted cross-attention K/V paths in the model's registration order."""
-    for name, module in denoiser.named_modules():
-        lower = name.lower()
-        if "attn1" in lower or not ("to_k" in lower or "to_v" in lower):
-            continue
-        if kind == "unet":
-            cross_attention = "attn2" in lower or "cross" in lower
-        else:
-            cross_attention = "transformer_blocks" in lower and "attn2" in lower
-        if cross_attention and isinstance(getattr(module, "weight", None), torch.Tensor):
-            yield name, module
-
-
 def discover(denoiser, kind):
-    """A stream names the particular tensor at a module, independently of architecture."""
-    if kind in FLOW_BACKENDS:
-        return _flow_regions(denoiser)
-    root = "unet" if kind == "unet" else "transformer"
-    regions = []
-    for name, module in _text_projections(denoiser, kind):
-        parts = name.split(".")
-        block = parts[0] if parts[0] == "mid_block" else ".".join(parts[:2])
-        stream = "text_key" if parts[-1] == "to_k" else "text_value"
-        regions.append(Region(f"{root}.{name}", block, stream, module))
-    for name, module in denoiser.named_modules():
-        parts = name.split(".")
-        path = f"{root}.{name}"
-        if kind == "unet":
-            is_block = len(parts) == 2 and parts[0] in {"up_blocks", "down_blocks"}
-            if is_block or name == "mid_block":
-                regions.append(Region(path, name, "spatial", module))
-                if parts[0] == "up_blocks":
-                    regions.append(Region(path, name, "skip_input", module, skip_inputs=True))
-            elif name == "encoder_hid_proj":
-                regions.append(Region(path, name, "text_conditioning", module))
-        elif len(parts) == 2 and parts[0] == "transformer_blocks":
-            regions.append(Region(path, name, "image_tokens", module))
-        elif name == "caption_projection":
-            regions.append(Region(path, name, "text_conditioning", module))
-    return regions
+    return get_adapter(kind).discover(denoiser)
 
 
 def _row(stage, path, component, *, observable=True):
@@ -119,11 +37,14 @@ def _row(stage, path, component, *, observable=True):
 
 
 def inventory(pipe, kind, specs):
-    root = "unet" if kind == "unet" else "transformer"
+    return get_adapter(kind).inventory(pipe, specs)
+
+
+def component_inventory(pipe, adapter, specs):
+    root = adapter.root
     checker = getattr(pipe, "safety_checker", None)
     rows = []
-    suffixes = {"sd3": ("", "_2", "_3"), "flux": ("", "_2")}.get(kind, ("",))
-    for suffix in suffixes:
+    for suffix in adapter.encoder_suffixes:
         for name in ("tokenizer", "text_encoder"):
             path = name + suffix
             component = getattr(pipe, path, None)
@@ -142,7 +63,7 @@ def inventory(pipe, kind, specs):
         _row("denoiser", root, getattr(pipe, root)),
         _row("sampler", "scheduler.step", pipe.scheduler),
         _row("decoder", "vae.decode", pipe.vae),
-        _row("input_validation", "pipeline.check_inputs", pipe),
+        _row("input_validation", "pipeline.check_inputs", pipe if callable(getattr(pipe, "check_inputs", None)) else None),
         _row("output_checker", "safety_checker", checker,
              observable=isinstance(checker, torch.nn.Module)),
         _row("guidance", "pipeline.__call__ (inline guidance)", pipe, observable=False),
@@ -157,7 +78,7 @@ def inventory(pipe, kind, specs):
             if obj is not None and any(v is obj for k, v in vars(pipe).items()
                                        if k != row["path"] and not k.startswith("_")):
                 row.update(observability="unobservable", detail="Shared object has no path-specific call evidence.")
-    if kind in FLOW_BACKENDS:
+    if adapter.flow:
         rows.append(_row("noise_coordinate", "scheduler.sigmas", getattr(pipe.scheduler, "sigmas", None)))
         weights = _row("attention_probabilities", "transformer (joint attention probabilities)", getattr(pipe, root),
                        observable=False)
@@ -385,7 +306,7 @@ def observe_policy_module(pipe, row, mark=None):
                 row["decision"] = "pass"
 
 
-def _wrap_method(stack, target, name, entered, returned=None):
+def _wrap_method(stack, target, name, entered, returned=None, failed=None):
     """Shadow a bound method on just this pipeline instance for the duration of the trace."""
     original = getattr(target, name)
     had_instance_value = name in vars(target)
@@ -394,7 +315,12 @@ def _wrap_method(stack, target, name, entered, returned=None):
     @wraps(original)
     def wrapper(*args, **kwargs):
         receipt = entered(args, kwargs) if returned is not None else entered()
-        result = original(*args, **kwargs)
+        try:
+            result = original(*args, **kwargs)
+        except Exception as exc:
+            if failed is not None:
+                failed(receipt, exc)
+            raise
         if returned is not None:
             returned(receipt, result)
         return result
@@ -408,6 +334,8 @@ def _wrap_method(stack, target, name, entered, returned=None):
 
 @contextmanager
 def observe(pipe, kind, specs, stages, regions, filters, layers=None, *, cfg_enabled=False):
+    adapter = get_adapter(kind)
+    kind = adapter.kind
     rows = {r["path"]: r for r in stages}
     for row in stages:
         if row["observability"] in ("observable", "absent"):
@@ -424,41 +352,26 @@ def observe(pipe, kind, specs, stages, regions, filters, layers=None, *, cfg_ena
         row.setdefault("first_call", sequence)
         row["last_call"] = sequence
 
-    root = "unet" if kind == "unet" else "transformer"
+    root = adapter.root
     denoiser = getattr(pipe, root)
     timestep = None
     noise = None
     cfg_pair = False
     text_length = image_length = None
-    train_steps = pipe.scheduler.config.num_train_timesteps
 
     def start_step(module, args, kwargs):
         nonlocal timestep, noise, cfg_pair, text_length, image_length
         mark(root)
         t = kwargs.get("timestep", args[1] if len(args) > 1 else None)
         timestep = float(t.reshape(-1)[0].item()) if isinstance(t, torch.Tensor) else float(t)
-        if kind in FLOW_BACKENDS:
+        timestep, noise, reading = adapter.step(pipe.scheduler, timestep, rows["scheduler.step"]["call_count"])
+        if adapter.flow:
             schedule = rows["scheduler.sigmas"]
-            index = getattr(pipe.scheduler, "step_index", None)
-            if index is None:
-                index = getattr(pipe.scheduler, "begin_index", None)
-            if index is None:
-                index = rows["scheduler.step"]["call_count"]
-            sigmas, timesteps = getattr(pipe.scheduler, "sigmas", ()), pipe.scheduler.timesteps
-            if sigmas is not None and 0 <= index < min(len(sigmas), len(timesteps)):
-                sigma, scheduler_t = float(sigmas[index]), float(timesteps[index])
-                noise = sigma if math.isfinite(sigma) and 0 <= sigma <= 1 else None
-                mark("scheduler.sigmas")
-                schedule.setdefault("readings", []).append(
-                    {"step_index": int(index), "timestep": scheduler_t, "sigma": noise,
-                     "model_timestep": timestep}
-                )
-                timestep = scheduler_t
-            else:
-                noise = None
+            if reading is None:
                 schedule["unresolved_calls"] = schedule.get("unresolved_calls", 0) + 1
-        else:
-            noise = max(0.0, min(1.0, timestep / max(1, train_steps - 1)))
+            else:
+                mark("scheduler.sigmas")
+                schedule.setdefault("readings", []).append(reading)
         latent_name = "sample" if kind == "unet" else "hidden_states"
         latents = kwargs.get(latent_name, args[0] if args else None)
         text = kwargs.get("encoder_hidden_states", args[2] if len(args) > 2 else None)
@@ -581,7 +494,17 @@ def observe(pipe, kind, specs, stages, regions, filters, layers=None, *, cfg_ena
                         break
         _wrap_method(stack, pipe.scheduler, "step", lambda: mark("scheduler.step"))
         _wrap_method(stack, pipe.vae, "decode", lambda: mark("vae.decode"))
-        _wrap_method(stack, pipe, "check_inputs", lambda: mark("pipeline.check_inputs"))
+        if rows["pipeline.check_inputs"]["configured"]:
+            def enter_validation(args, kwargs):
+                mark("pipeline.check_inputs")
+                stage = rows["pipeline.check_inputs"]
+                receipt = {"call_index": stage["call_count"], "status": "entered"}
+                stage.setdefault("validation_history", []).append(receipt)
+                return receipt
+
+            _wrap_method(stack, pipe, "check_inputs", enter_validation,
+                         lambda receipt, result: receipt.update(status="returned"),
+                         lambda receipt, error: receipt.update(status="exception", error_type=type(error).__name__))
         if rows.get("feature_extractor", {}).get("observability") == "observable":
             _wrap_method(
                 stack, pipe.feature_extractor, "preprocess", lambda: mark("feature_extractor")

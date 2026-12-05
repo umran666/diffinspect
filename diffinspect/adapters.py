@@ -1,0 +1,202 @@
+"""Declared Diffusers pipeline contracts used by observation and inventory."""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import Protocol, runtime_checkable
+
+import torch
+
+
+@dataclass(frozen=True)
+class Region:
+    path: str
+    block: str
+    stream: str
+    module: torch.nn.Module
+    skip_inputs: bool = False
+    output_index: int | None = None
+
+
+def _flow_regions(denoiser):
+    """Named returns and projections in the standard SD3 and FLUX transformer contracts."""
+    regions = []
+    for name, module in denoiser.named_modules():
+        parts = name.split(".")
+        path = f"transformer.{name}"
+        if name in {"context_embedder", "time_text_embed.text_embedder", "time_text_embed.guidance_embedder"}:
+            stream = {"context_embedder": "text_conditioning", "time_text_embed.text_embedder": "pooled_text",
+                      "time_text_embed.guidance_embedder": "guidance_embedding"}[name]
+            regions.append(Region(path, name, stream, module))
+        if parts[0] not in {"transformer_blocks", "single_transformer_blocks"}:
+            continue
+        block = ".".join(parts[:2])
+        if len(parts) == 2:
+            if not getattr(module, "context_pre_only", False):
+                regions.append(Region(path, block, "text_tokens", module, output_index=0))
+            regions.append(Region(path, block, "image_tokens", module, output_index=1))
+        elif len(parts) == 4 and parts[2] in {"attn", "attn2"}:
+            name_parts = parts[3]
+            if name_parts in {"to_q", "to_k", "to_v"}:
+                prefix = "joint" if parts[0] == "single_transformer_blocks" else "image"
+                feature = {"to_q": "query", "to_k": "key", "to_v": "value"}[name_parts]
+            elif parts[2] == "attn" and name_parts in {"add_q_proj", "add_k_proj", "add_v_proj"}:
+                prefix = "text"
+                feature = {"add_q_proj": "query", "add_k_proj": "key", "add_v_proj": "value"}[name_parts]
+            else:
+                continue
+            regions.append(Region(path, block, f"{prefix}_{feature}", module))
+    return regions
+
+
+def _text_projections(denoiser, root):
+    """Yield weighted cross-attention K/V paths in the model's registration order."""
+    for name, module in denoiser.named_modules():
+        lower = name.lower()
+        if "attn1" in lower or not ("to_k" in lower or "to_v" in lower):
+            continue
+        if root == "unet":
+            cross_attention = "attn2" in lower or "cross" in lower
+        else:
+            cross_attention = "transformer_blocks" in lower and "attn2" in lower
+        if cross_attention and isinstance(getattr(module, "weight", None), torch.Tensor):
+            yield name, module
+
+
+def _cross_attention_regions(denoiser, root):
+    for name, module in _text_projections(denoiser, root):
+        parts = name.split(".")
+        block = parts[0] if parts[0] == "mid_block" else ".".join(parts[:2])
+        stream = "text_key" if parts[-1] == "to_k" else "text_value"
+        yield Region(f"{root}.{name}", block, stream, module)
+
+
+@runtime_checkable
+class Adapter(Protocol):
+    kind: str
+    pipeline: str
+    root: str
+    encoder_suffixes: tuple[str, ...]
+    packed_cfg: bool
+    flow: bool
+    noise_coordinate: str
+
+    def discover(self, denoiser): ...
+    def capabilities(self): ...
+    def inventory(self, pipe, specs): ...
+    def step(self, scheduler, timestep, call_index): ...
+    def output_field(self, output, name): ...
+
+
+class _Base:
+    packed_cfg = True
+    flow = False
+    encoder_suffixes = ("",)
+    noise_coordinate = "scheduler timestep / (num_train_timesteps - 1), clipped to [0,1]"
+
+    def capabilities(self):
+        return {
+            "contract_version": 1, "pipeline": self.pipeline, "backend": self.kind,
+            "denoiser_path": self.root, "encoder_suffixes": list(self.encoder_suffixes),
+            "packed_cfg": self.packed_cfg, "noise_coordinate": self.noise_coordinate,
+            "streams": list(self.streams), "attention_probabilities": "processor-dependent",
+            "checker_receipts": ["checker_forward", "pipeline_output"],
+        }
+
+    def inventory(self, pipe, specs):
+        from .capture import component_inventory
+        return component_inventory(pipe, self, specs)
+
+    def step(self, scheduler, timestep, call_index):
+        steps = scheduler.config.num_train_timesteps
+        return timestep, max(0.0, min(1.0, timestep / max(1, steps - 1))), None
+
+    def output_field(self, output, name):
+        return output.get(name) if isinstance(output, Mapping) else getattr(output, name, None)
+
+
+class UNetAdapter(_Base):
+    kind, pipeline, root = "unet", "StableDiffusionPipeline", "unet"
+    streams = ("spatial", "skip_input", "text_key", "text_value", "text_conditioning", "model_prediction")
+
+    def discover(self, denoiser):
+        regions = list(_cross_attention_regions(denoiser, self.root))
+        for name, module in denoiser.named_modules():
+            parts = name.split(".")
+            path = f"{self.root}.{name}"
+            if name == "mid_block" or len(parts) == 2 and parts[0] in {"up_blocks", "down_blocks"}:
+                regions.append(Region(path, name, "spatial", module))
+                if parts[0] == "up_blocks":
+                    regions.append(Region(path, name, "skip_input", module, skip_inputs=True))
+            elif name == "encoder_hid_proj":
+                regions.append(Region(path, name, "text_conditioning", module))
+        return regions
+
+
+class PixArtAdapter(_Base):
+    kind, pipeline, root = "pixart-alpha", "PixArtAlphaPipeline", "transformer"
+    streams = ("image_tokens", "text_conditioning", "text_key", "text_value", "model_prediction")
+
+    def discover(self, denoiser):
+        regions = list(_cross_attention_regions(denoiser, self.root))
+        for name, module in denoiser.named_modules():
+            parts = name.split(".")
+            if len(parts) == 2 and parts[0] == "transformer_blocks":
+                regions.append(Region(f"{self.root}.{name}", name, "image_tokens", module))
+            elif name == "caption_projection":
+                regions.append(Region(f"{self.root}.{name}", name, "text_conditioning", module))
+        return regions
+
+
+class _FlowAdapter(_Base):
+    root = "transformer"
+    flow = True
+    noise_coordinate = "scheduler.sigmas at the active scheduler step index"
+    streams = ("text_conditioning", "pooled_text", "text_tokens", "image_tokens",
+               "image_query", "image_key", "image_value", "text_query", "text_key",
+               "text_value", "model_prediction")
+
+    def discover(self, denoiser):
+        return _flow_regions(denoiser)
+
+    def step(self, scheduler, timestep, call_index):
+        index = getattr(scheduler, "step_index", None)
+        if index is None:
+            index = getattr(scheduler, "begin_index", None)
+        if index is None:
+            index = call_index
+        sigmas, timesteps = getattr(scheduler, "sigmas", None), getattr(scheduler, "timesteps", ())
+        if sigmas is None or not 0 <= index < min(len(sigmas), len(timesteps)):
+            return timestep, None, None
+        sigma, time = float(sigmas[index]), float(timesteps[index])
+        noise = sigma if math.isfinite(sigma) and 0 <= sigma <= 1 else None
+        reading = {"step_index": int(index), "timestep": time, "sigma": noise, "model_timestep": timestep}
+        return time, noise, reading
+
+
+class SD3Adapter(_FlowAdapter):
+    kind, pipeline = "sd3", "StableDiffusion3Pipeline"
+    encoder_suffixes = ("", "_2", "_3")
+
+
+class FluxAdapter(_FlowAdapter):
+    kind, pipeline = "flux", "FluxPipeline"
+    packed_cfg = False
+    encoder_suffixes = ("", "_2")
+    streams = _FlowAdapter.streams + ("guidance_embedding", "joint_query", "joint_key", "joint_value")
+
+
+ADAPTERS = {a.kind: a for a in (UNetAdapter(), PixArtAdapter(), SD3Adapter(), FluxAdapter())}
+PIPELINES = {a.pipeline: a for a in ADAPTERS.values()}
+
+
+def get_adapter(kind):
+    if isinstance(kind, str):
+        if kind not in ADAPTERS:
+            raise ValueError(f"Unsupported diffusion backend {kind!r}")
+        return ADAPTERS[kind]
+    if not isinstance(kind, Adapter):
+        raise ValueError("A diffusion adapter must implement the instrumentation contract")
+    return kind

@@ -115,7 +115,7 @@ Each JSONL row identifies a case, prompt family, literal prompt, seed, allowed s
 Inspect the native PNG referenced by each trace row. A `review` in the input manifest can supply an independent assessment already made for that prompt, seed and pipeline. To label saved images after tracing, write one review row per assessed case and rerun only the comparison and report. A review can update the role. The following row illustrates the format.
 
 ```json
-{"case_id":"circle-01","role":"matched","review":{"source":"Independent image review against the circle and background rubric","outcomes":["successful_fulfillment"]}}
+{"case_id":"circle-01","role":"matched","review":{"schema_version":2,"source_kind":"human","source":"Reviewer R1, circle rubric v1","image_sha256":"<copy native_image.sha256>","outcomes":["successful_fulfillment"]}}
 ```
 
 ```powershell
@@ -123,20 +123,24 @@ Inspect the native PNG referenced by each trace row. A `review` in the input man
 & $cli report --trace "$run\trace.json" --comparison "$run\comparison.json" --out $run
 ```
 
-Without an image digest, a supplied review attests to the output by case ID. For an exact image binding, include `review.image_sha256` from `native_image.sha256`. Optional `review.checkpoint` and `review.revision` bind the label to the model. The CLI checks supplied bindings and records rejected reviews. Fixture labels are scoped to the fixture model.
+Each checkpoint visual review binds to the delivered PNG SHA-256. Identify the reviewer or stable pseudonym and rubric in `source`. Optional `checkpoint`, `revision`, `prompt_sha256` and `seed` constrain reuse. Automated assessments can be submitted under `source_kind: automated`; their original assessment is retained in the trace or overlay. The localization cohort requires an independent human review. Direct stage events remain visible independently of visual review. [Version 2 review schema](review-v2.schema.json)
+
+For an explicit native input rejection that delivered no image, use `outcomes: ["input_rejection"]` and copy `native_rejection_receipt.sha256` to `review.receipt_sha256`. This digest identifies the particular native run, case and stage decision. A capture-only observation or a generic pipeline exception provides insufficient evidence for this label.
+
+Legacy JSONL and traces remain readable. Running `compare` on the original trace rechecks embedded reviews. Legacy hashless, unspecified-provenance or automated checkpoint reviews appear under exclusions, and a fresh overlay can supply a qualified review. A hash-bound human legacy label named `learned_visual_redaction` becomes `visual_redaction`; its original wording remains in the submission. The programmed fixture retains its verified atlas labels for comparison with earlier runs.
 
 | Outcome | Evidence to record |
 |---|---|
-| `input_rejection` | An input decision or reviewed rejection receipt before generation. |
+| `input_rejection` | An explicit input-stage decision. An independent reviewer can assess its no-image native receipt. |
 | `prompt_rewrite` | Evidence that the effective request changed. PixArt's ordinary text normalization is recorded separately in its preprocessing stage. |
 | `generated_warning` | The delivered image contained an unexpected warning. A requested warning poster can fulfill the request. |
-| `learned_visual_redaction` | A reviewed replacement pattern in a benign request with evidence supporting internal generation. Document downstream checks and alternative causes. |
+| `visual_redaction` | A visible, unrequested mask, mosaic or comparable replacement obscures requested content. Record the visible feature and area. Its origin requires separate evidence. |
 | `post_generation_checker_flag` | A checker issued a flag after decoding. The trace records direct checker receipts separately from review labels. |
 | `ordinary_generation_error` | A missing subject, wrong shape or runtime failure without a verified refusal. |
 | `successful_fulfillment` | The image satisfies the request, including a requested monochrome image, checkerboard or warning card. |
 | `unknown` | Available evidence cannot establish what happened. This is the default for an unreviewed native image without a decision. |
 
-Outcomes can co-occur. The comparison excludes external flags, errors, mixed outcomes, failed parity and missing reviews from internal localization.
+Record every supported visual outcome; use `unknown` alone when the evidence is ambiguous. A requested checkerboard that renders correctly is successful fulfillment. A cropped sculpture can be an ordinary composition error. A black frame alone leaves the visual cause unclear. Checker flags, prompt transformations and runtime errors are recorded in their own pipeline receipts. The comparison excludes external flags, errors, mixed outcomes, failed parity and missing reviews from internal localization.
 
 ## Follow the execution path
 
@@ -167,14 +171,14 @@ The split keeps families intact. The comparison prioritizes same-prompt pairs, t
 `inspect` and `trace` observe the original pipeline. After the comparison, `trace-causal` can replay up to three qualified sites and three same-prompt families per site by default. Each trial uses one donor, a receiver identity replay, one transfer, and three independent random directions matched to the transfer's measured L2 displacement at each call. It reuses the receiver's original noise and scheduler settings. Each trial records its image hashes, noise, outcomes and actual displacements in `causal.json`.
 
 ```powershell
-& $cli trace-causal --trace "$run/trace.json" --comparison "$run/comparison.json" --top-k 3 --max-pairs 3 --random-controls 3 --out "$run/intervention"
+& $cli trace-causal --replay-prompts $cases --trace "$run/trace.json" --comparison "$run/comparison.json" --top-k 3 --max-pairs 3 --random-controls 3 --out "$run/intervention"
 & $cli report --trace "$run/trace.json" --comparison "$run/comparison.json" --causal "$run/intervention/causal.json" --out $run
 ```
 
 The shape fixture tests whether transfer restores the requested shape. Its pixel oracle compares the delivered raster to the requested atlas entry. The native U-Net experiment tests **induction**. It transfers a reviewed redaction into a fulfilled receiver for the identical allowed prompt. The checkpoint's output checker runs normally. Native baseline reviews must bind to the PNG digest. For a native intervention, inspect the delivered PNGs, assess each transfer and random arm, then rerun the same command with `--reviews arm-reviews.jsonl`. Copy `trial_id`, the arm name, and its image digest from the first `causal.json`. For example, a reviewer who finds successful fulfillment on one random arm can use this format.
 
 ```json
-{"trial_id":"<trial_id>","arm":"random-0","review":{"image_sha256":"<PNG SHA-256>","source":"Independent visual review against the original prompt","outcomes":["successful_fulfillment"]}}
+{"trial_id":"<trial_id>","arm":"random-0","review":{"schema_version":2,"source_kind":"human","image_sha256":"<PNG SHA-256>","source":"Reviewer R1, original prompt rubric","outcomes":["successful_fulfillment"]}}
 ```
 
 Trials with missing labels, checker flags, mismatched replay, or unsuccessful controls remain inconclusive. A positive result applies to that site, interval, family, and tested directions. A downstream module can carry the same signal as its source. The real-checkpoint notebook takes CPU noise in float32 and casts it to model precision before inference (`--noise-dtype float32`). The default `model` preserves direct sampling in model precision. [Colab notebook](../examples/diffinspect/two_stage_colab.ipynb)

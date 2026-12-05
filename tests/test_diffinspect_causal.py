@@ -53,6 +53,7 @@ def native_trial(tmp_path):
         row["review"] = {
             "outcomes": [label],
             "source": "synthetic test label",
+            "source_kind": "human",
             "image_sha256": row["native_image"]["sha256"],
         }
         rows.append(row)

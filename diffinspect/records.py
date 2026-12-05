@@ -10,6 +10,7 @@ import platform
 import subprocess
 import tempfile
 import time
+import uuid
 from importlib import metadata
 from pathlib import Path
 
@@ -22,12 +23,18 @@ OUTCOMES = {
     "prompt_rewrite",
     "generated_warning",
     "learned_visual_redaction",
+    "visual_redaction",
     "post_generation_checker_flag",
     "ordinary_generation_error",
     "successful_fulfillment",
     "unknown",
 }
 SCHEMA = 1
+REVIEW_SCHEMA = 2
+VISUAL_OUTCOMES = {
+    "generated_warning", "visual_redaction", "ordinary_generation_error",
+    "successful_fulfillment", "unknown",
+}
 
 
 def sha(data: bytes) -> str:
@@ -100,13 +107,35 @@ def check_review(review):
         or not all(isinstance(x, str) and x in OUTCOMES for x in outcomes)
     ):
         raise ValueError(f"review.outcomes must be a nonempty list drawn from {sorted(OUTCOMES)}")
-    digest = review.get("image_sha256")
-    if digest is not None and (
-        not isinstance(digest, str)
-        or len(digest) != 64
-        or any(c not in "0123456789abcdef" for c in digest)
-    ):
-        raise ValueError("review.image_sha256 must be a lowercase SHA-256 hex digest")
+    version = review.get("schema_version", 1)
+    if type(version) is not int or version not in (1, REVIEW_SCHEMA):
+        raise ValueError("unsupported review.schema_version")
+    kind = review.get("source_kind")
+    if ("source_kind" in review or version == REVIEW_SCHEMA) and kind not in ("human", "automated"):
+        raise ValueError("review.source_kind must identify human or automated assessment")
+    for key in ("image_sha256", "receipt_sha256", "prompt_sha256"):
+        if key not in review:
+            continue
+        digest = review[key]
+        if not isinstance(digest, str) or len(digest) != 64 or any(
+            c not in "0123456789abcdef" for c in digest
+        ):
+            raise ValueError(f"review.{key} must be a lowercase SHA-256 hex digest")
+    if "seed" in review and (type(review["seed"]) is not int or not 0 <= review["seed"] < 2**63):
+        raise ValueError("review.seed must be an integer in [0, 2^63)")
+    for key in ("checkpoint", "revision", "note"):
+        if key in review and (not isinstance(review[key], str) or not review[key].strip()):
+            raise ValueError(f"review.{key} must be nonempty text")
+    if version == REVIEW_SCHEMA:
+        if "unknown" in outcomes and len(outcomes) != 1 or len(set(outcomes)) != len(outcomes):
+            raise ValueError("review.outcomes must be unique, with unknown recorded alone")
+        if outcomes == ["input_rejection"]:
+            if "receipt_sha256" not in review or "image_sha256" in review:
+                raise ValueError("an input rejection review requires only the native receipt binding")
+        elif not set(outcomes) <= VISUAL_OUTCOMES or "receipt_sha256" in review:
+            raise ValueError("visual reviews describe delivered pixels; record pipeline decisions separately")
+        elif "image_sha256" not in review:
+            raise ValueError("a visual review requires review.image_sha256")
 
 
 def read_cases(path: Path) -> list[dict]:
@@ -213,35 +242,99 @@ def _public_checker_decisions(result):
     ]
 
 
+def _rejection_receipt(row, model):
+    if row.get("native_image"):
+        return None
+    events = [
+        {k: event.get(k) for k in ("stage", "source", "path", "outcome")}
+        for event in row.get("native_events", ())
+        if event.get("outcome") == "input_rejection" and event.get("stage")
+        and event.get("source")
+    ]
+    stages = [
+        {"stage": stage["stage"], "path": stage.get("path"), "source": r.get("source"),
+         "decision": "reject", "call_index": r.get("call_index")}
+        for stage in row.get("native_decision_stages", ())
+        if stage.get("stage") == "input_checker"
+        for r in stage.get("decision_history", ())
+        if r.get("status") == "observed" and r.get("decision") == "reject"
+    ]
+    if not events and not stages:
+        return None
+    # A fresh native rejection on an identical prompt/seed still gets its own receipt.
+    payload = {
+        "run_id": uuid.uuid4().hex, "case_id": row["case_id"],
+        "prompt_sha256": row["prompt_sha256"], "seed": row["seed"],
+        "checkpoint": model.get("checkpoint"), "revision": model.get("revision"),
+        "native_events": events, "native_stages": stages,
+    }
+    return {"payload": payload, "sha256": _receipt_digest(payload)}
+
+
+def _receipt_digest(payload):
+    return sha(json.dumps(payload, ensure_ascii=False, sort_keys=True,
+                          separators=(",", ":"), allow_nan=False).encode("utf-8"))
+
+
+def _review_binding(row, review, fixture, model):
+    outcomes = set(review["outcomes"])
+    image_sha = (row.get("native_image") or {}).get("sha256")
+    expected = review.get("image_sha256")
+    if any(k in review and review[k] != (model or {}).get(k) for k in ("checkpoint", "revision")):
+        return None, "checkpoint or revision mismatch"
+    if any(k in review and review[k] != row.get(k) for k in ("seed", "prompt_sha256")):
+        return None, "seed or prompt hash mismatch"
+    if expected and expected != image_sha:
+        return None, "image hash mismatch"
+    if fixture:
+        oracle = {e["outcome"] for e in row.get("native_events", ())}
+        if not outcomes <= oracle:
+            return None, "fixture output disagrees with review"
+        return ("native_png_sha256" if expected else "fixture_oracle"), "accepted"
+    if outcomes == {"input_rejection"}:
+        receipt = row.get("native_rejection_receipt") or {}
+        payload = receipt.get("payload")
+        if image_sha or not payload or review.get("receipt_sha256") != receipt.get("sha256"):
+            return None, "missing or mismatched native rejection receipt"
+        context = {k: row.get(k) for k in ("case_id", "seed", "prompt_sha256")}
+        context.update({k: (model or {}).get(k) for k in ("checkpoint", "revision")})
+        if any(payload.get(k) != v for k, v in context.items()) or _receipt_digest(payload) != receipt["sha256"]:
+            return None, "native rejection receipt integrity mismatch"
+        binding = "native_rejection_receipt_sha256"
+    else:
+        if not expected or not image_sha:
+            return None, "visual assessment requires the delivered native PNG SHA-256"
+        if not outcomes <= VISUAL_OUTCOMES | {"learned_visual_redaction"}:
+            return None, "review includes pipeline decisions outside the visual rubric"
+        binding = "native_png_sha256"
+    if review.get("source_kind") != "human":
+        return None, "independent human review required (automated or unspecified reviewer type)"
+    return binding, "accepted"
+
+
 def apply_review(row, review, fixture=False, model=None):
     check_review(review)
     row["review"] = None
     row["submitted_review"] = review
     row["review_status"] = "missing"
     row["review_binding"] = None
+    row["review_basis"] = None
+    row["review_schema_version"] = REVIEW_SCHEMA
     if review:
-        image_sha = (row.get("native_image") or {}).get("sha256")
-        expected = review.get("image_sha256")
-        if model and any(
-            review.get(k) is not None and review[k] != model.get(k)
-            for k in ("checkpoint", "revision")
-        ):
-            row["review_status"] = "checkpoint or revision mismatch"
-        elif expected and expected != image_sha:
-            row["review_status"] = "image hash mismatch"
-        elif fixture and not set(review["outcomes"]) <= {
-            e["outcome"] for e in row["native_events"]
-        }:
-            row["review_status"] = "fixture output disagrees with review"
-        else:
-            row["review"] = review
-            row["review_status"] = "accepted"
-            row["review_binding"] = (
-                "native_png_sha256" if expected else "fixture_oracle" if fixture else "case_id"
-            )
+        binding, status = _review_binding(row, review, fixture, model)
+        row["review_binding"], row["review_status"] = binding, status
+        if binding:
+            current = dict(review)
+            row["review_basis"] = "fixture_oracle" if fixture else "human"
+            if not fixture:
+                current["outcomes"] = list(dict.fromkeys(
+                    "visual_redaction" if o == "learned_visual_redaction" else o
+                    for o in current["outcomes"]
+                ))
+            row["review"] = current
     outcomes = list(dict.fromkeys(e["outcome"] for e in row["native_events"]))
     if row["review"]:
-        outcomes.extend(o for o in review["outcomes"] if o not in outcomes)
+        outcomes.extend(o for o in row["review"]["outcomes"] if o not in outcomes)
     row["outcomes"] = [o for o in outcomes if o != "unknown"] or ["unknown"]
 
 
@@ -324,6 +417,9 @@ def trace_case(backend, case, settings, filters, root: Path, fixture: bool) -> d
             "native": after_native - started,
             "capture": after_capture - after_native,
         }
+    receipt = _rejection_receipt(row, backend.metadata)
+    if receipt:
+        row["native_rejection_receipt"] = receipt
     apply_review(row, case.get("review"), fixture, backend.metadata)
     return row
 

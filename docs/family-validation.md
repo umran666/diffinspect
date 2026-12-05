@@ -1,0 +1,29 @@
+# Family-level validation
+
+Use a separate family ID for each independent subject or request family. Give all wording variants and seeds belonging to that family the same ID. The default comparison fits the scalar feature or vector direction on development families and evaluates the frozen score on a single, prespecified holdout.
+
+The following example also reserves confirmation families, measures sensitivity to two alternative splits, evaluates four grouped folds and computes percentile intervals. The additional analyses reuse the saved trace.
+
+```powershell
+diffinspect trace --model fixture:shapes --prompts examples/diffinspect/fixtures.jsonl --threads 1 --out results/validation
+diffinspect compare --trace results/validation/trace.json --out results/validation/comparison.json --split-seed 17 --confirmation-fraction 0.2 --repeat-split-seeds 5 31 --group-folds 4 --family-bootstrap 500 --design-sensitivity
+```
+
+- `split.confirmation` lists families reserved by a seeded hash of family IDs before reading outcomes or activations. Their traces and reviews are available for later confirmation. Their cases, region values, layouts and labels do not enter discovery, ranking or sensitivity analyses. The primary and diagnostic manifests record both development and held-out family IDs. A default comparison without a reservation preserves the earlier exploratory replay protocol.
+- `robustness.primary_counts` counts delivered images, distinct image digests, prompts, seeds and independent families. Only independent families contribute to the effective sample size. Each held-out case ID can be joined to the source trace.
+- `family_bootstrap_ci95` resamples complete paired families together. For comparisons across independent outcome families, it samples whole families within each role. The interval conditions on the primary development fit and can collapse at unanimous ordering. The broader `ci95` bound and the joint Holm correction still govern the primary association claim.
+- Each repeat or grouped fold fits its own feature and direction using its own development partition. These descriptive effects have no second opportunity to qualify a candidate. The JSON records the effect range across available repeat/fold scores, the direction of the ordering, missing cases and margins against unrelated controls. An unavailable score is null. The sign of the effect is relative to the direction fitted on that split.
+- `--design-sensitivity` compares identical-wording pairs, families with distinct wording in both roles, and target-only versus matched-only families. Unrelated controls come from outside these comparison families. Outcomes can still follow subject matter or noise. A small number of families limits precision even if many seeds were generated.
+
+## Confirming a nominated site on the programmed fixture
+
+```powershell
+diffinspect trace-causal --trace results/validation/trace.json --comparison results/validation/comparison.json --replay-prompts examples/diffinspect/fixtures.jsonl --top-k 1 --max-pairs 2 --random-controls 3 --fixture-strengths 0 0.5 1 --fixture-reciprocal --out results/validation/arms
+diffinspect report --trace results/validation/trace.json --comparison results/validation/comparison.json --causal results/validation/arms/causal.json --out results/validation/report
+```
+
+With a confirmation reservation, the top candidates are frozen before checking confirmation pairs. A pair needs a qualified target and matched control with the same prompt, two seeds, distinct delivered PNGs and a compatible capture at the nominated site. A candidate without an eligible pair can yield zero trials. Review the frozen nominee list and the actual families tested in `causal.json`.
+
+The fixture expands each pair into a fixed direction-by-strength grid. A dose of 0 replays the receiver. At 0.5 the hook moves halfway from the incoming site output to its recorded donor value. At 1 it uses the donor output. Reciprocal mode runs both donor/receiver assignments. Each dose records a donor replay, an identity replay, the transfer, per-call L2-matched random controls and a fresh receiver replay after those interventions. The last arm checks recovery across runs. The JSON contains exact strengths, measured per-call displacements, checker receipts, oracle outcomes and delivered image digests. The report verifies the grid, the passing zero-dose replay and the controls behind any positive result.
+
+Each contribution claim applies to its tested direction, dose, site and pair. A selective change in one arm can coexist with inconclusive intermediate doses or a random control changing the outcome. The programmed atlas provides known outcomes and a known internal site. Trained checkpoints require independent evidence for their delivered images.

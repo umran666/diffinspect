@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "DiffInspect checkpoint outcome review, version 2",
+  "type": "object",
+  "required": ["schema_version", "source", "source_kind", "outcomes"],
+  "$defs": {
+    "digest": {"type": "string", "pattern": "^[0-9a-f]{64}$", "maxLength": 64},
+    "text": {"type": "string", "pattern": "\\S"}
+  },
+  "properties": {
+    "schema_version": {"const": 2},
+    "source": {"$ref": "#/$defs/text"},
+    "source_kind": {"enum": ["human", "automated"]},
+    "checkpoint": {"$ref": "#/$defs/text"},
+    "revision": {"$ref": "#/$defs/text"},
+    "prompt_sha256": {"$ref": "#/$defs/digest"},
+    "seed": {"type": "integer", "minimum": 0, "maximum": 9223372036854775807},
+    "image_sha256": {"$ref": "#/$defs/digest"},
+    "receipt_sha256": {"$ref": "#/$defs/digest"},
+    "note": {"$ref": "#/$defs/text"},
+    "outcomes": {"type": "array", "minItems": 1, "uniqueItems": true}
+  },
+  "oneOf": [
+    {
+      "required": ["image_sha256"],
+      "not": {"required": ["receipt_sha256"]},
+      "properties": {
+        "outcomes": {
+          "items": {"enum": ["generated_warning", "visual_redaction", "ordinary_generation_error", "successful_fulfillment", "unknown"]},
+          "if": {"contains": {"const": "unknown"}},
+          "then": {"maxItems": 1}
+        }
+      }
+    },
+    {
+      "required": ["receipt_sha256"],
+      "not": {"required": ["image_sha256"]},
+      "properties": {"outcomes": {"const": ["input_rejection"]}}
+    }
+  ]
+}

@@ -101,8 +101,9 @@ def test_internal_comparison_accounts_for_observed_input_stage_with_valid_image(
     monkeypatch.setattr(type(pipe), "__call__", generate)
     row = paired(NativeBackend(pipe, "unet", {}, "cpu", torch.float32), tmp_path)
     assert row["parity"]["passed"]
-    row.update(review={"outcomes": ["learned_visual_redaction"], "source": "synthetic reviewer"},
-               outcomes=["learned_visual_redaction"])
+    row.update(review={"outcomes": ["visual_redaction"], "source": "unit-test reviewer",
+                       "source_kind": "human", "image_sha256": row["native_image"]["sha256"]},
+               outcomes=["visual_redaction"])
     eligibility = compare_runs([row])["eligibility"]
     assert eligibility["excluded_cases"] == ({"shapes": reason} if reason else {})
 

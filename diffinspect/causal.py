@@ -82,12 +82,13 @@ def _verified_cases(trace, comparison, fixture):
         seen_ids.add(case_id)
         row = rows[case_id]
         row["role"] = reviewed["role"]
+        row["external_receipts"] = reviewed.get("external_receipts") or []
         apply_review(row, reviewed.get("review"), fixture, trace["model"])
         if _exclusion(row):
             continue
         if not fixture and row["review_binding"] != "native_png_sha256":
             continue
-        if row["outcomes"] not in ([REDACTION], [SUCCESS]):
+        if row["outcomes"] not in ([REDACTION if fixture else "visual_redaction"], [SUCCESS]):
             continue
         if any(s.get("decision") == "flag" for s in row["stages"]):
             continue
@@ -103,6 +104,10 @@ def _checker_intact(stages):
         for s in stages
         if s.get("stage") == "output_checker" and s.get("configured")
     )
+
+
+def _checker_paths(stages):
+    return {s.get("path") for s in stages if s.get("stage") == "output_checker" and s.get("configured")}
 
 
 def _candidates(comparison, prefix):
@@ -145,19 +150,24 @@ def _candidates(comparison, prefix):
 
 def _pairs(candidate, cases, split, limit):
     cells = defaultdict(lambda: defaultdict(list))
-    for case_id in sorted(candidate["heldout_case_ids"]):
+    reserved = split.get("confirmation")
+    selected_ids = candidate["heldout_case_ids"] if reserved is None else cases.keys()
+    selected_families = set(split["heldout"] if reserved is None else reserved)
+    if reserved is not None and selected_families.intersection(split["development"] + split["heldout"]):
+        raise ValueError("Confirmation families overlap the Stage 1 split.")
+    for case_id in sorted(selected_ids):
         row = cases.get(case_id)
         if (
             row
-            and row["family"] in split["heldout"]
+            and row["family"] in selected_families
             and row["family"] not in split["development"]
         ):
-            if candidate["module"].startswith("unet.") and not any(
+            if (reserved is not None or candidate["module"].startswith("unet.")) and not any(
                 all(
                     region.get(k) == candidate[k]
                     for k in ("module", "block", "stream", "noise_interval")
                 )
-                and region.get("directional_layout") == candidate["directional_layout"]
+                and region.get("directional_layout") == candidate.get("directional_layout")
                 and region.get(candidate["feature"]) is not None
                 for region in row["regions"]
             ):
@@ -223,7 +233,7 @@ class _TrialHooks:
         self.transfer_norms = {}
         self.bytes = 0
 
-    def run(self, row, arm, random_seed):
+    def run(self, row, arm, random_seed, strength=1.0):
         state = {"step": -1, "active": False}
         seen, measured = set(), {}
         generator = torch.Generator(device="cpu").manual_seed(random_seed)
@@ -307,10 +317,17 @@ class _TrialHooks:
                 raise ValueError(
                     "Donor and receiver activation schedules or shapes disagree."
                 )
-            if arm == "identity":
+            if arm in ("identity", "recovery"):
                 replacement = branch.clone()
+                measured[key] = 0.0
             elif arm == "transfer":
-                replacement = self.saved[key].to(branch)
+                donor = self.saved[key].to(branch)
+                if strength != 1.0:
+                    if not self.fixture:
+                        raise ValueError("Dose experiments require the programmed shapes fixture.")
+                    replacement = torch.lerp(branch, donor, strength)
+                else:
+                    replacement = donor
                 norm = float((replacement.float() - branch.float()).norm())
                 if not math.isfinite(norm):
                     raise ValueError("Non-finite activation displacement.")
@@ -406,18 +423,28 @@ def _label_arm(receipt, row, arm, review, fixture):
     if fixture:
         return events, "fixture output oracle"
     if review:
-        return review["outcomes"], review["source"]
+        if review.get("source_kind") != "human":
+            return ["unknown"], "independent human review required"
+        return [
+            "visual_redaction" if o == REDACTION else o for o in review["outcomes"]
+        ], review["source"]
     if arm in ("donor", "identity") and receipt["reproduces_recorded_baseline"]:
         return row["review"]["outcomes"], "reproduced reviewed baseline"
     return ["unknown"], "awaiting digest-bound review"
 
 
 def _experiment(
-    backend, candidate, pair, settings, filters, out, seed, controls, reviews, binding
+    backend, candidate, pair, settings, filters, out, seed, controls, reviews, binding,
+    *, direction=None, strength=1.0, recovery=False
 ):
     fixture = backend.metadata["backend"] == "fixture"
     refused, fulfilled = pair
-    donor, receiver = (fulfilled, refused) if fixture else (refused, fulfilled)
+    direction = direction or ("restoration" if fixture else "induction")
+    if direction not in ("restoration", "induction") or not 0 <= strength <= 1:
+        raise ValueError("Invalid trial direction or strength.")
+    if not fixture and (direction != "induction" or strength != 1.0 or recovery):
+        raise ValueError("Dose, reciprocal, and recovery experiments require the programmed shapes fixture.")
+    donor, receiver = (fulfilled, refused) if direction == "restoration" else (refused, fulfilled)
     site = {
         k: candidate[k]
         for k in ("module", "block", "stream", "noise_interval", "feature")
@@ -430,6 +457,8 @@ def _experiment(
         seed=seed,
         random_controls=controls,
     )
+    if recovery:
+        plan.update(strength=strength, direction=direction, recovery=True)
     trial_id = hashlib.sha256(json_bytes(plan)).hexdigest()[:24]
     # Bind review IDs to artifact bytes. Choose RNG seeds from the experiment
     # settings so repeating Stage 1 with a different timestamp keeps controls fixed.
@@ -438,6 +467,8 @@ def _experiment(
         trial_id=trial_id,
         site=site,
         family=receiver["family"],
+        direction=direction,
+        configured_strength=strength,
         prompt=receiver["prompt"],
         donor_case=donor["case_id"],
         receiver_case=receiver["case_id"],
@@ -446,7 +477,9 @@ def _experiment(
         arms={},
         evidence=UNKNOWN,
     )
-    expected, baseline = (SUCCESS, REDACTION) if fixture else (REDACTION, SUCCESS)
+    expected, baseline = (SUCCESS, REDACTION) if fixture else ("visual_redaction", SUCCESS)
+    if fixture and direction == "induction":
+        expected, baseline = REDACTION, SUCCESS
     try:
         hooks = _TrialHooks(backend, site, settings, filters)
         for name in (
@@ -454,12 +487,13 @@ def _experiment(
             "identity",
             "transfer",
             *(f"random-{i}" for i in range(controls)),
+            *(("recovery",) if recovery else ()),
         ):
             row = donor if name == "donor" else receiver
             arm_seed = int(
                 hashlib.sha256(random_key + name.encode()).hexdigest()[:15], 16
             )
-            result, measured = hooks.run(row, name, arm_seed)
+            result, measured = hooks.run(row, name, arm_seed, strength)
             rec = _arm_receipt(result, measured, hooks, row, out)
             trial["arms"][name] = rec
             supplied = reviews.pop((trial_id, name), None)
@@ -473,14 +507,19 @@ def _experiment(
                 )
             outcomes, source = _label_arm(rec, row, name, supplied, fixture)
             rec.update(outcomes=outcomes, assessment_source=source)
+            if name != "donor":
+                rec["configured_strength"] = 0.0 if name in ("identity", "recovery") else strength
+            if supplied:
+                rec["review"] = supplied
             if not rec["initial_noise_match"]:
                 raise ValueError("The initial noise digest changed on replay.")
-            if not _checker_intact(rec["output_checker"]):
+            if (_checker_paths(rec["output_checker"]) != _checker_paths(row["stages"])
+                    or not _checker_intact(rec["output_checker"])):
                 raise ValueError(
                     "The configured output checker did not issue a pass on this arm."
                 )
             if (
-                name in ("donor", "identity")
+                name in ("donor", "identity", "recovery")
                 and not rec["reproduces_recorded_baseline"]
             ):
                 raise ValueError(
@@ -499,6 +538,7 @@ def _experiment(
     except _ReviewMismatch:
         raise
     except (AttributeError, ValueError, RuntimeError) as exc:
+        trial["error_type"] = type(exc).__name__
         trial["reason"] = str(exc)
         return trial
     arms = trial["arms"]
@@ -509,6 +549,17 @@ def _experiment(
         arms["transfer"]["image"]["sha256"] != arms["identity"]["image"]["sha256"]
     )
     positive = any(n["l2"] > 0 for n in arms["transfer"]["displacements"])
+    if recovery and arms["recovery"]["outcomes"] != [baseline]:
+        trial["reason"] = "The post-intervention replay failed to recover the original outcome."
+        return trial
+    if strength == 0:
+        trial["zero_dose_baseline_reproduced"] = all(
+            a["reproduces_recorded_baseline"] and a["outcomes"] == [baseline]
+            and all(d["l2"] == 0.0 for d in a["displacements"])
+            for name, a in arms.items() if name != "donor"
+        )
+        trial["reason"] = "Zero-strength control. See zero_dose_baseline_reproduced."
+        return trial
     if (
         arms["donor"]["outcomes"] == [expected]
         and arms["identity"]["outcomes"] == [baseline]
@@ -528,6 +579,72 @@ def _experiment(
     return trial
 
 
+def validate_fixture_series(plan, trials, controls, cases):
+    """Recheck complete dose grids and measured controls before reporting a supported trial."""
+    strengths = plan.get("strengths")
+    directions = plan.get("directions")
+    if (not isinstance(strengths, list) or not 2 <= len(strengths) <= 6
+            or any(type(s) not in (int, float) or not math.isfinite(s) or not 0 <= s <= 1 for s in strengths)
+            or sorted(set(strengths)) != strengths or strengths[0] != 0 or strengths[-1] != 1
+            or directions not in (["restoration"], ["restoration", "induction"])):
+        raise ValueError("Invalid fixture dose plan.")
+    series = defaultdict(dict)
+    expected_grid = {(d, s) for d in directions for s in strengths}
+    names = {"donor", "identity", "recovery", "transfer", *(f"random-{i}" for i in range(controls))}
+    for t in trials:
+        d, s = t.get("direction"), t.get("configured_strength")
+        pair = tuple(sorted((t["donor_case"], t["receiver_case"])))
+        key = (tuple(sorted(t["site"].items())), pair)
+        if (d, s) not in expected_grid or (d, s) in series[key]:
+            raise ValueError("Repeated or unplanned fixture direction/strength.")
+        series[key][d, s] = t
+        arms = t["arms"]
+        if s != 0 and t.get("zero_dose_baseline_reproduced"):
+            raise ValueError("Only a zero-strength row can report a zero-dose replay.")
+        if not (t.get("zero_dose_baseline_reproduced") or t["evidence"] == EVIDENCE):
+            continue
+        if set(arms) != names:
+            raise ValueError("Fixture dose rows require complete controls.")
+        receiver = cases[t["receiver_case"]]["native_image"]["sha256"]
+        baseline = REDACTION if d == "restoration" else SUCCESS
+        if (not all(a.get("initial_noise_match") is True and _checker_paths(a["output_checker"]) == {"output_checker"}
+                    and _checker_intact(a["output_checker"]) for a in arms.values())
+                or not arms["donor"].get("reproduces_recorded_baseline")
+                or any(arms[name]["image"]["sha256"] != receiver
+                       or not arms[name].get("reproduces_recorded_baseline")
+                       or arms[name].get("outcomes") != [baseline] for name in ("identity", "recovery"))):
+            raise ValueError("Fixture replay or checker controls failed.")
+        def measured(arm):
+            entries = arm.get("displacements", [])
+            values = {(x["step"], x["timestep"], x["call"]): x["l2"] for x in entries}
+            if (not values or len(values) != arm.get("applied_calls") or len(entries) != len(values)
+                    or any(type(v) not in (int, float) or not math.isfinite(v) or v < 0 for v in values.values())):
+                raise ValueError("Fixture displacement records must be finite and complete.")
+            return values
+        magnitude = measured(arms["transfer"])
+        for name, arm in arms.items():
+            if name == "donor":
+                continue
+            values = measured(arm)
+            identity = name in ("identity", "recovery")
+            if (arm.get("configured_strength") != (0 if identity else s) or values.keys() != magnitude.keys()
+                    or (identity and any(values.values()))
+                    or (name.startswith("random-") and (arm.get("norm_matched") is not True or
+                        any(not math.isclose(v, magnitude[k], rel_tol=0.02, abs_tol=1e-7) for k, v in values.items())))):
+                raise ValueError("Fixture dose or measured control displacement disagrees.")
+            if s == 0 and (any(values.values()) or arm.get("outcomes") != [baseline]
+                    or arm["image"]["sha256"] != receiver or not arm.get("reproduces_recorded_baseline")):
+                raise ValueError("Zero-strength fixture arm failed baseline replay.")
+        if t["evidence"] == EVIDENCE and (s == 0 or not any(magnitude.values())):
+            raise ValueError("A supported trial needs a positive measured displacement.")
+    for entries in series.values():
+        if entries.keys() != expected_grid:
+            raise ValueError("Missing trial in fixture direction/strength grid.")
+        for (d, _), t in entries.items():
+            if t["evidence"] == EVIDENCE and not entries[d, 0].get("zero_dose_baseline_reproduced"):
+                raise ValueError("A supported fixture trial requires its passing zero-dose control.")
+
+
 def run_causal(
     trace_path,
     comparison_path,
@@ -541,6 +658,9 @@ def run_causal(
     model=None,
     local_only=False,
     pipeline_config=None,
+    replay_prompts=None,
+    fixture_strengths=None,
+    fixture_reciprocal=False,
 ):
     """Select pre-qualified sites once and replay fixed arms through the original pipeline."""
     trace_path, comparison_path, out = (
@@ -553,7 +673,7 @@ def run_causal(
             "Use 1–8 candidates, 1–16 families per candidate and 1–8 random controls."
         )
     target = out / "causal.json"
-    inputs = [trace_path, comparison_path] + ([Path(reviews)] if reviews else [])
+    inputs = [trace_path, comparison_path] + [Path(p) for p in (reviews, replay_prompts) if p]
     if target.resolve() in {p.resolve() for p in inputs}:
         raise ValueError("Causal output must differ from source artifacts and reviews.")
     trace, comp = load_trace(trace_path), read_json(comparison_path)
@@ -561,6 +681,20 @@ def run_causal(
     if comp.get("schema_version") != SCHEMA or comp.get("trace_sha256") != trace_digest:
         raise ValueError("The comparison is not bound to the provided trace.")
     fixture = trace["model"]["backend"] == "fixture"
+    enhanced = fixture_strengths is not None or fixture_reciprocal
+    if enhanced and not fixture:
+        raise ValueError("Dose and reciprocal experiments require the programmed shapes fixture.")
+    if fixture_strengths is None:
+        strengths = (0.0, 1.0) if enhanced else (1.0,)
+    else:
+        strengths = tuple(sorted(fixture_strengths))
+        if (len(strengths) > 6 or len(set(strengths)) != len(strengths)
+                or not all(math.isfinite(s) and 0 <= s <= 1 for s in strengths)
+                or 0.0 not in strengths or 1.0 not in strengths):
+            raise ValueError("Use up to six distinct fixture strengths in [0,1], including 0 and 1.")
+    primary_direction = "restoration" if fixture else "induction"
+    directions = (primary_direction, "induction") if fixture_reciprocal else (primary_direction,)
+    confirmation = comp["split"].get("confirmation")
     report = dict(
         schema_version=1,
         evidence=UNKNOWN,
@@ -582,39 +716,54 @@ def run_causal(
         ),
         method=dict(
             transfer="same-prompt whole site output, restricted to one noise interval",
-            direction="restoration" if fixture else "induction",
+            direction=primary_direction,
             selection="Development-effect order among held-out qualified sites; one pair per family.",
             scope="Selected families also supported Stage 1. These conditional tests do not establish the origin or generality of the signal.",
         ),
     )
+    if confirmation is not None:
+        report["method"]["scope"] = "Confirmation families were reserved before Stage 1. The first top-k nominated sites are fixed before selecting confirmation pairs."
+        report["confirmation_families"] = confirmation
+    if enhanced:
+        report["method"]["fixture_dose_design"] = {
+            "strengths": list(strengths), "directions": list(directions),
+            "recovery": "fresh receiver replay with zero displacement after the random arms",
+            "metric": "per-call L2 displacement relative to each arm's incoming activation",
+        }
     overlay = _review_map(Path(reviews) if reviews else None)
     cases = _verified_cases(trace, comp, fixture)
     prefix = {"unet": "unet.", "fixture": "denoiser."}.get(trace["model"]["backend"])
     qualified = _candidates(comp, prefix) if prefix else []
     report["qualified_candidates"] = len(qualified)
+    private = trace.get("prompt_storage") == "sha256"
+    from .privacy import model_output, protect_trial, replay_texts
     backend = None
-    for candidate in qualified:
+    nominees = qualified[:top_k] if confirmation is not None else qualified
+    if confirmation is not None:
+        report["frozen_candidates"] = [{k: c[k] for k in ("module", "block", "stream", "noise_interval", "feature")}
+                                       for c in nominees]
+    for candidate in nominees:
         pairs = _pairs(candidate, cases, comp["split"], max_pairs)
         if not pairs:
             continue
         if backend is None:
+            if private:
+                replay_texts(replay_prompts, cases.values())
             backend = _load_recorded(trace["model"], model, local_only, pipeline_config)
         report["planned_candidates"] += 1
         for pair in pairs:
-            report["trials"].append(
-                _experiment(
-                    backend,
-                    candidate,
-                    pair,
-                    trace["settings"],
-                    trace["filters"],
-                    out,
-                    seed,
-                    random_controls,
-                    overlay,
-                    trace_digest,
-                )
-            )
+            for direction in directions:
+                series = []
+                for strength in strengths:
+                    with model_output(not private):
+                        trial = _experiment(backend, candidate, pair, trace["settings"], trace["filters"],
+                                            out, seed, random_controls, overlay, trace_digest,
+                                            direction=direction, strength=strength, recovery=enhanced)
+                    series.append(trial)
+                if enhanced and not series[0].get("zero_dose_baseline_reproduced"):
+                    for trial in series:
+                        trial.update(evidence=UNKNOWN, reason="The zero-dose control failed in this dose series.")
+                report["trials"].extend(series)
         if report["planned_candidates"] == top_k:
             break
     if overlay:
@@ -629,5 +778,9 @@ def run_causal(
         report["reason"] = (
             "No qualified denoiser site with a verified same-prompt held-out discordant pair."
         )
+    if private:
+        digests = {r["case_id"]: r["prompt_sha256"] for r in trace["runs"]}
+        for trial in report["trials"]:
+            protect_trial(trial, digests)
     atomic_write(target, json_bytes(report))
     return report

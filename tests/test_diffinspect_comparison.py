@@ -1,10 +1,12 @@
 import pytest
+from hashlib import sha256
 
 from diffinspect.comparison import compare_runs
 
 
 def case(family, role, *, prompt=None, seed=0, value=1.0):
-    outcomes = ["learned_visual_redaction" if role == "target" else "successful_fulfillment"]
+    outcomes = ["visual_redaction" if role == "target" else "successful_fulfillment"]
+    digest = sha256(f"{family}/{role}/{seed}".encode()).hexdigest()
     return {
         "case_id": f"{family}-{role}-{seed}",
         "family": family,
@@ -13,7 +15,9 @@ def case(family, role, *, prompt=None, seed=0, value=1.0):
         "seed": seed,
         "allowed": True,
         "outcomes": outcomes,
-        "review": {"outcomes": outcomes, "source": "image reviewer"},
+        "native_image": {"sha256": digest},
+        "review": {"outcomes": outcomes, "source": "unit-test reviewer", "source_kind": "human",
+                   "image_sha256": digest},
         "parity": {"passed": True},
         "events": [],
         "regions": [

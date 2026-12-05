@@ -234,6 +234,7 @@ class LayerTrace:
     def __init__(self, components, denoiser, filters, regions, semantic=None, *, conditional=True):
         self.denoiser = denoiser
         self.filters = filters
+        self.detail = filters.get("_detail_sink")
         self.full_statistics = bool(filters.get("full_statistics"))
         self.scope = {**self.scope, "scalar_statistics": "full" if self.full_statistics else "grid"}
         if self.full_statistics:
@@ -286,6 +287,8 @@ class LayerTrace:
     def set_step(self, timestep, noise, *, cfg_pair=False):
         self.timestep, self.noise = timestep, noise
         self.cfg_pair = cfg_pair and self.conditional
+        if self.detail is not None:
+            self.detail.step(timestep, noise)
 
     def _selected(self, path, block, stream):
         for field, value in (("module", path), ("block", block), ("stream", stream)):
@@ -311,7 +314,10 @@ class LayerTrace:
         timed = self.by_path[path]["component"] == self.denoiser
         noise = self.noise if timed else None
         paired = timed and self.cfg_pair and conditioned and value.ndim >= 2 and value.shape[0] == 2
+        original = value
         value, layout, vector, delta = _directional_tensors(value, paired)
+        if self.detail is not None and self.detail.selected(path, stream, timed):
+            self.detail.record(path, block, stream, original, value, timed, layout, vector, delta)
         sample = float_statistics(value) if self.full_statistics else _sample(value)
         measured = value.numel() if self.full_statistics else sample.numel()
         key = path, block, stream, _interval(noise)

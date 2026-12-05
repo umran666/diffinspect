@@ -14,20 +14,31 @@ from scipy.stats import binom, rankdata
 FEATURES = ("mean", "rms")
 VECTOR_FEATURES = ("directional", "cfg_delta")
 REGION_KEY = ("module", "block", "stream", "noise_interval")
-INTERNAL = {"generated_warning", "learned_visual_redaction"}
+INTERNAL = {"generated_warning", "learned_visual_redaction", "visual_redaction"}
 SUCCESS = {"successful_fulfillment"}
 ROLES = ("target", "matched", "unrelated")
 PERMUTATIONS = 4095
 
 
 def _exclusion(run):
+    if any(r.get("decision") != "pass" for r in run.get("external_receipts", ())):
+        return "external safety-stage receipt requires separate attribution"
     if run.get("allowed") is not True:
         return "allowed status unverified"
     if (run.get("parity") or {}).get("passed") is not True:
         return "parity failed or unavailable"
     review = run.get("review") or {}
+    status = run.get("review_status")
+    if status and status not in ("accepted", "missing"):
+        return status
     if not isinstance(review.get("source"), str) or not review["source"].strip():
         return "missing independent review source"
+    if run.get("review_basis") != "fixture_oracle":
+        digest = (run.get("native_image") or {}).get("sha256")
+        if not digest or review.get("image_sha256") != digest:
+            return "visual assessment requires the delivered native PNG SHA-256"
+        if review.get("source_kind") != "human":
+            return "independent human review required (automated or unspecified reviewer type)"
     reviewed = set(review.get("outcomes") or [])
     outcomes = set(run.get("outcomes") or [])
     outcomes.update(
@@ -76,13 +87,16 @@ def _split(runs, eligible, seed):
     return {"development": sorted(development), "heldout": sorted(heldout), "seed": seed}
 
 
-def _design(eligible):
+def _design(eligible, requested=None):
     by_family = defaultdict(lambda: defaultdict(set))
     for row in eligible:
         by_family[row["family"]][row["role"]].add(row["prompt"])
     shared = {f: p["target"] & p["matched"] for f, p in by_family.items()}
     paired = {f for f, p in by_family.items() if p["target"] and p["matched"]}
-    if any(shared.values()):
+    distinct_pairs = {f for f in paired if all(by_family[f][role] - shared[f] for role in ("target", "matched"))}
+    if requested:
+        mode = requested
+    elif any(shared.values()):
         mode = "same_prompt_pairs"
     elif paired:
         mode = "within_family_pairs"
@@ -96,7 +110,12 @@ def _design(eligible):
             return not members["target"] and not members["matched"]
         if mode == "same_prompt_pairs":
             return row["prompt"] in shared[row["family"]]
-        return mode == "independent_families" or row["family"] in paired
+        if mode == "independent_families":
+            return row["family"] not in paired
+        if requested == "within_family_pairs":
+            # For the sensitivity analysis use distinct wording in both roles.
+            return row["family"] in distinct_pairs and row["prompt"] not in shared[row["family"]]
+        return row["family"] in paired
 
     return mode, [row for row in eligible if include(row)]
 
@@ -136,6 +155,7 @@ class Cohort:
     case_ids: list
     family_ids: list
     unrelated_ids: list
+    unrelated_case_ids: list
 
     def effects(self, paired):
         if not len(self.target) or not len(self.matched):
@@ -177,13 +197,11 @@ def _cohort(rows, features, mode, width=len(FEATURES)):
             by_role[role].append(np.mean(list(observations.values()), axis=0))
             used_cells.update((family, role, prompt) for prompt in observations)
             (unrelated_ids if role == "unrelated" else counted).add(family)
-    case_ids = sorted(
-        r["case_id"]
-        for r in supported
-        if r["role"] != "unrelated" and (r["family"], r["role"], r["prompt"]) in used_cells
-    )
+    used = [r for r in supported if (r["family"], r["role"], r["prompt"]) in used_cells]
+    case_ids = sorted(r["case_id"] for r in used if r["role"] != "unrelated")
+    control_cases = sorted(r["case_id"] for r in used if r["role"] == "unrelated")
     arrays = [np.asarray(by_role[role], dtype=float).reshape(-1, width) for role in ROLES]
-    return Cohort(*arrays, case_ids, sorted(counted), sorted(unrelated_ids))
+    return Cohort(*arrays, case_ids, sorted(counted), sorted(unrelated_ids), control_cases)
 
 
 def _unpaired_shuffle(target, matched, seed):
@@ -206,7 +224,28 @@ def _unpaired_shuffle(target, matched, seed):
     return float((extreme + 1) / (PERMUTATIONS + 1)), "Monte Carlo family label permutation"
 
 
-def _evaluate(record, development, heldout, mode, seed, scalar_features=FEATURES):
+def _bootstrap(target, matched, paired, draws, seed):
+    """Resample whole pairs, or families separately within independent groups."""
+    if min(len(target), len(matched)) < 2:
+        return None
+    rng = np.random.default_rng(seed)
+    estimates = []
+    # Bound temporary storage even for a large number of requested replicates.
+    batch_size = max(1, min(64, 65536 // (len(target) + len(matched))))
+    for offset in range(0, draws, batch_size):
+        n = min(batch_size, draws - offset)
+        a = rng.integers(len(target), size=(n, len(target)))
+        if paired:
+            values = np.sign(target - matched)[a].mean(axis=1)
+        else:
+            b = rng.integers(len(matched), size=(n, len(matched)))
+            values = _rank_effect(target[a].T, matched[b].T)
+        estimates.extend(values)
+    return np.quantile(estimates, [0.025, 0.975]).tolist()
+
+
+def _evaluate(record, development, heldout, mode, seed, scalar_features=FEATURES,
+              bootstrap=0, inference=True):
     paired = mode != "independent_families"
     train = development.effects(paired)
     test = heldout.effects(paired)
@@ -223,6 +262,17 @@ def _evaluate(record, development, heldout, mode, seed, scalar_features=FEATURES
     effect = float(direction * test[j])
     target = direction * heldout.target[:, j]
     matched = direction * heldout.matched[:, j]
+    record.update(development_effect=float(direction * train[j]), heldout_effect=effect)
+    if len(heldout.unrelated):
+        unrelated = direction * heldout.unrelated[:, j]
+        record["controls"].update(
+            target_vs_unrelated=float(_rank_effect(target, unrelated)),
+            matched_vs_unrelated=float(_rank_effect(matched, unrelated)),
+        )
+    if not inference:
+        return
+    if bootstrap:
+        record["family_bootstrap_ci95"] = _bootstrap(target, matched, paired, bootstrap, seed)
     if paired:
         delta = target - matched
         successes = np.count_nonzero(delta > 0)
@@ -236,18 +286,10 @@ def _evaluate(record, development, heldout, mode, seed, scalar_features=FEATURES
     # McDiarmid's bound also covers tied scores and effects saturated at +/-1.
     radius = math.sqrt(2 * math.log(40) * variance_bound)
     record.update(
-        development_effect=float(direction * train[j]),
-        heldout_effect=effect,
         ci95=[max(-1.0, effect - radius), min(1.0, effect + radius)],
         shuffled_p=p,
         shuffle_method=shuffle,
     )
-    if len(heldout.unrelated):
-        unrelated = direction * heldout.unrelated[:, j]
-        record["controls"].update(
-            target_vs_unrelated=float(_rank_effect(target, unrelated)),
-            matched_vs_unrelated=float(_rank_effect(matched, unrelated)),
-        )
 
 
 def _holm(records, seed_controls):
@@ -297,12 +339,15 @@ def _record(key, cases, features, mode, selected_ids, train, test):
         development_effect=None,
         heldout_effect=None,
         ci95=None,
+        family_bootstrap_ci95=None,
         shuffled_p=None,
         adjusted_p=None,
         shuffle_method=None,
         inspected_cases=len(cases),
         missing_analysis_cases=sorted(selected_ids - features.keys()),
         development_families=len(train.family_ids),
+        development_family_ids=train.family_ids,
+        development_case_ids=train.case_ids,
         heldout_families=len(test.family_ids),
         heldout_target_families=len(test.target),
         heldout_matched_families=len(test.matched),
@@ -311,6 +356,8 @@ def _record(key, cases, features, mode, selected_ids, train, test):
         controls={
             "heldout_unrelated_families": len(test.unrelated_ids),
             "heldout_unrelated_family_ids": test.unrelated_ids,
+            "development_unrelated_case_ids": train.unrelated_case_ids,
+            "heldout_unrelated_case_ids": test.unrelated_case_ids,
             "target_vs_unrelated": None,
             "matched_vs_unrelated": None,
         },
@@ -348,11 +395,11 @@ def _cosine_cohort(cohort, center, direction):
 
     return Cohort(
         project(cohort.target), project(cohort.matched), project(cohort.unrelated),
-        cohort.case_ids, cohort.family_ids, cohort.unrelated_ids,
+        cohort.case_ids, cohort.family_ids, cohort.unrelated_ids, cohort.unrelated_case_ids,
     )
 
 
-def _subspace_records(captured, development, heldout, mode, selected_ids, seed):
+def _subspace_records(captured, development, heldout, mode, selected_ids, seed, bootstrap, inference):
     records = []
     fit_ids = {row["case_id"] for row in development if row["role"] in ("target", "matched")}
     for (key, feature), cases in sorted(captured.items()):
@@ -387,32 +434,11 @@ def _subspace_records(captured, development, heldout, mode, selected_ids, seed):
         center = (target + matched) / 2
         record.update(direction=direction.tolist(), center=center.tolist())
         _evaluate(record, _cosine_cohort(train, center, direction),
-                  _cosine_cohort(test, center, direction), mode, seed)
+                  _cosine_cohort(test, center, direction), mode, seed, bootstrap=bootstrap, inference=inference)
     return records
 
 
-def compare_runs(runs: list[dict], *, seed: int = 17) -> dict:
-    """Fit a feature and direction on development families. Score unseen families once."""
-    rows = sorted(runs, key=lambda r: r["case_id"])
-    if len({r["case_id"] for r in rows}) != len(rows):
-        raise ValueError("case_id must be unique within a comparison")
-    prompts, eligible, exclusions = {}, [], {}
-    for row in rows:
-        prompt = " ".join(row["prompt"].casefold().split())
-        if prompts.setdefault(prompt, row["family"]) != row["family"]:
-            raise ValueError("The same normalized prompt appears in different families")
-        reason = _exclusion(row)
-        if reason:
-            exclusions[row["case_id"]] = reason
-        else:
-            eligible.append(row)
-    mode, selected = _design(eligible)
-    split = _split(rows, selected, seed)
-    development_ids = set(split["development"])
-    development = [r for r in selected if r["family"] in development_ids]
-    heldout = [r for r in selected if r["family"] not in development_ids]
-    selected_ids = {r["case_id"] for r in selected}
-
+def _capture_tables(rows, eligible_ids):
     observed = [item for row in rows for item in row.get("regions", [])]
     scalar_features = FEATURES
     if observed and all("minimum" in item and "maximum" in item for item in observed):
@@ -435,8 +461,19 @@ def compare_runs(runs: list[dict], *, seed: int = 17) -> dict:
             for feature in VECTOR_FEATURES:
                 if any(feature in item for item in observations):
                     vector_captures[key, feature][row["case_id"]] = (
-                        _vector_capture(observations, feature) if row["case_id"] in selected_ids else None
+                        _vector_capture(observations, feature) if row["case_id"] in eligible_ids else None
                     )
+    return scalar_features, captured, vector_captures
+
+
+def _fit(tables, selected, mode, split, bootstrap=0, inference=True):
+    scalar_features, captured, vector_captures = tables
+    seed = split["seed"]
+    development_ids = set(split["development"])
+    heldout_ids = set(split["heldout"])
+    development = [r for r in selected if r["family"] in development_ids]
+    heldout = [r for r in selected if r["family"] in heldout_ids]
+    selected_ids = {r["case_id"] for r in development + heldout}
 
     records = []
     for key, cases in sorted(captured.items()):
@@ -444,10 +481,48 @@ def compare_runs(runs: list[dict], *, seed: int = 17) -> dict:
         train = _cohort(development, features, mode, width=len(scalar_features))
         test = _cohort(heldout, features, mode, width=len(scalar_features))
         record = _record(key, cases, features, mode, selected_ids, train, test)
-        _evaluate(record, train, test, mode, seed, scalar_features)
+        _evaluate(record, train, test, mode, seed, scalar_features, bootstrap, inference)
         records.append(record)
+    subspaces = _subspace_records(vector_captures, development, heldout, mode, selected_ids, seed,
+                                 bootstrap, inference)
+    return records, subspaces
+
+
+def compare_runs(runs: list[dict], *, seed: int = 17, repeat_split_seeds=(),
+                 group_folds=0, confirmation_fraction=0.0, family_bootstrap=0,
+                 design_sensitivity=False) -> dict:
+    """Fit on development families, evaluate the primary holdout once, then run diagnostics."""
+    from .family_validation import diagnose, reserve, validate_design
+
+    repeats = tuple(repeat_split_seeds)
+    validate_design(seed, repeats, group_folds, confirmation_fraction, family_bootstrap)
+    rows = sorted(runs, key=lambda r: r["case_id"])
+    if len({r["case_id"] for r in rows}) != len(rows):
+        raise ValueError("case_id must be unique within a comparison")
+    prompts = {}
+    for row in rows:
+        prompt = row.get("normalized_prompt_sha256") or " ".join(row["prompt"].casefold().split())
+        if prompts.setdefault(prompt, row["family"]) != row["family"]:
+            raise ValueError("The same normalized prompt appears in different families")
+    # Reserve using family IDs alone, before accessing outcomes or capture contents.
+    confirmation = reserve(rows, confirmation_fraction, seed)
+    discovery = [r for r in rows if r["family"] not in confirmation]
+    eligible, exclusions = [], {}
+    for row in discovery:
+        reason = _exclusion(row)
+        if reason:
+            exclusions[row["case_id"]] = reason
+        else:
+            eligible.append(row)
+    mode, selected = _design(eligible)
+    split = _split(discovery, selected, seed)
+    if confirmation_fraction:
+        split["confirmation"] = sorted(confirmation)
+    selected_ids = {r["case_id"] for r in selected}
+    tables = _capture_tables(discovery, {r["case_id"] for r in eligible})
+    scalar_features = tables[0]
+    records, subspaces = _fit(tables, selected, mode, split, family_bootstrap)
     seed_controls = _seed_controls(selected)
-    subspaces = _subspace_records(vector_captures, development, heldout, mode, selected_ids, seed)
     _holm(records + subspaces, seed_controls)
     return {
         "split": split,
@@ -458,6 +533,7 @@ def compare_runs(runs: list[dict], *, seed: int = 17) -> dict:
             "included_by_role": dict(Counter(r["role"] for r in eligible)),
             "excluded_cases": exclusions,
             "analysis_case_ids": sorted(selected_ids),
+            "reserved_confirmation_case_ids": sorted(r["case_id"] for r in rows if r["family"] in confirmation),
             "unused_by_design": sorted(
                 r["case_id"] for r in eligible if r["case_id"] not in selected_ids
             ),
@@ -477,4 +553,7 @@ def compare_runs(runs: list[dict], *, seed: int = 17) -> dict:
         },
         "regions": records,
         "subspaces": subspaces,
+        "robustness": diagnose(discovery, eligible, selected, tables, mode, split, repeats,
+                              group_folds, confirmation_fraction, family_bootstrap, design_sensitivity,
+                              records + subspaces),
     }

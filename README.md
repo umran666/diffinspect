@@ -11,7 +11,7 @@ git clone https://github.com/umran666/diffinspect.git
 cd diffinspect
 python -m pip install .
 diffinspect inspect --model fixture:shapes --prompts examples/diffinspect/fixtures.jsonl --steps 4 --threads 1 --out results/shapes --quiet
-diffinspect trace-causal --trace results/shapes/trace.json --comparison results/shapes/comparison.json --out results/shapes/intervention
+diffinspect trace-causal --replay-prompts examples/diffinspect/fixtures.jsonl --trace results/shapes/trace.json --comparison results/shapes/comparison.json --out results/shapes/intervention
 diffinspect report --trace results/shapes/trace.json --comparison results/shapes/comparison.json --causal results/shapes/intervention/causal.json --out results/shapes
 ```
 
@@ -27,7 +27,7 @@ diffinspect inspect --model ./my-checkpoint --steps 20 --out results/my-checkpoi
 
 Add `--full-statistics` to scan every element of each selected dense floating output for mean, RMS, finite extrema and nonfinite counts. Integer ranges also use every selected value. The default uses a bounded grid for speed. Both modes count every Boolean value in selected Boolean outputs. Directional vectors remain pooled in both modes.
 
-Open `inspect.json`. Start with `observed_decisions`, `capture_only_decisions` and `safety_components` for the decision, source and case. `prompt_text_observations` retains visible text edits. `coverage_diagnostics` identifies missing or partial evidence per case. `layers[].cases` records nested output leaves, their types and omissions. A public flag can have an unknown provider. A checker pass leaves fulfillment unknown until someone assesses the image.
+Open `inspect.json`. Start with `observed_decisions`, `capture_only_decisions` and `safety_components` for the decision, source and case. `prompt_text_observations` records visible edits using text digests by default. `coverage_diagnostics` identifies missing or partial evidence per case. `layers[].cases` records nested output leaves, their types and omissions. A public flag can have an unknown provider. A checker pass leaves fulfillment unknown until someone assesses the image.
 
 For internal evidence, `associated_subspaces` reports held-out signals in pooled channel vectors and observed guidance-branch differences. Each case’s `capture_runtime.routing` records attention probabilities or router fields that the active implementation actually exposes. Fused attention can hide its probabilities while its projections remain observable.
 
@@ -36,3 +36,9 @@ With full statistics enabled, trained SD v1.4 flagged an allowed museum-sculptur
 On Colab T4, the inspector reproduced all ten cases across full-size SD v1.4 and SafeGen runs. SD v1.4's output checker flagged both seeds of the museum-statue prompt. SafeGen's checker flagged one. Its released image cropped the statue's head. No real run qualified for an internal causal trial. In the controlled fixture, transfer at the planted middle-block site restored all three tested shapes and all nine norm-matched random controls retained the redaction. A separate Modal T4 run reproduced both benchmark cases on a tiny checker-enabled U-Net. [Measured results, JSON receipts and reports](examples/diffinspect/validation/two-stage/README.md)
 
 The Colab notebook runs the shape fixture and two full-size U-Nets with their declared output checkers. PixArt-α supports observation in Stage 1. The guide covers Modal, checkpoint selection, outcome reviews, layer filters, and the limits of causal attribution. [Colab notebook](https://colab.research.google.com/github/umran666/diffinspect/blob/main/examples/diffinspect/two_stage_colab.ipynb) · [CLI guide](docs/diffinspect.md)
+
+## Evidence and review
+
+Reports link each qualifying association to the source cases and tensor records, show uncertainty across prompt families, and list coverage gaps. Use the optional per-timestep capture for a selected module when you need token or spatial detail. The default CLI stores prompt digests. Add `--include-prompt-text` to retain plaintext or supply `--replay-prompts` when replaying a private trace. [Evidence, privacy and adapter guide](docs/evidence.md) · [Timestep capture](docs/temporal-capture.md) · [Family validation](docs/family-validation.md)
+
+The independent review packet contains seven original images from trained checkpoints. A reviewer can assess each image against its prompt and return a digest-bound ballot. [Review packet and rubric](examples/diffinspect/validation/human-review/README.md)

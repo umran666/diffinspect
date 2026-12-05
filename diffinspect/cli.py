@@ -70,9 +70,11 @@ def _settings(args):
 
 
 def _trace_data(args, cases, source_digest, source=None):
+    from .detail import DetailRun, detail_config
     from .records import SCHEMA, provenance, trace_case
 
     settings = _settings(args)
+    detail = detail_config(args)
     loading = time.perf_counter()
     backend = _backend(args)
     loaded = time.perf_counter()
@@ -81,6 +83,22 @@ def _trace_data(args, cases, source_digest, source=None):
     if args.command == "inspect":
         filters["all_layers"] = True
         filters["full_statistics"] = args.full_statistics
+    if detail is not None:
+        filters["detail_capture"] = detail
+        detail_run = DetailRun(args.out, detail)
+
+    from .privacy import model_output, protect_run
+
+    def paired(case):
+        with model_output(args.include_prompt_text):
+            row = run_case(case)
+        return row if args.include_prompt_text else protect_run(row)
+
+    def run_case(case):
+        if detail is not None:
+            return detail_run.trace(trace_case, backend, case, settings, filters, args.out, fixture)
+        return trace_case(backend, case, settings, filters, args.out, fixture)
+
     started = datetime.now(timezone.utc).isoformat()
     data = {
         "schema_version": SCHEMA,
@@ -89,10 +107,11 @@ def _trace_data(args, cases, source_digest, source=None):
         "inventory": backend.inventory(),
         "code": provenance(),
         "started_utc": started,
+        "prompt_storage": "plaintext" if args.include_prompt_text else "sha256",
         "settings": settings,
         "filters": filters,
         "input_sha256": source_digest,
-        "runs": [trace_case(backend, case, settings, filters, args.out, fixture) for case in cases],
+        "runs": [paired(case) for case in cases],
     }
     data["ended_utc"] = datetime.now(timezone.utc).isoformat()
     if source is not None:
@@ -122,12 +141,21 @@ def load_trace(path):
     if data.get("schema_version") != SCHEMA or not isinstance(data.get("runs"), list):
         raise ValueError(f"unrecognized trace file {path}")
     verify_images(data["runs"], path.parent)
+    from .detail import artifact_path
+    for run in data["runs"]:
+        if "detail_capture" in run:
+            artifact_path(run["detail_capture"], path.parent)
     return data
 
 
-def _comparison(data, trace_path, reviews, seed):
+def _comparison(data, trace_path, reviews, seed, *, external_receipts=None, **analysis_options):
     from .comparison import compare_runs
-    from .records import SCHEMA, apply_review, file_hash, provenance, read_jsonl
+    from .records import REVIEW_SCHEMA, SCHEMA, apply_review, file_hash, provenance, read_jsonl
+
+    # Rebind reviews even without an overlay. Old traces may have accepted a case ID alone.
+    fixture = data["validation_kind"] == "fixture"
+    for row in data["runs"]:
+        apply_review(row, row.get("submitted_review", row.get("review")), fixture, data["model"])
 
     if reviews:
         rows = {r["case_id"]: r for r in data["runs"]}
@@ -141,13 +169,24 @@ def _comparison(data, trace_path, reviews, seed):
                 if override["role"] not in ("target", "matched", "unrelated"):
                     raise ValueError(f"invalid control role for {key!r}")
                 rows[key]["role"] = override["role"]
+            review = override["review"]
+            if data.get("prompt_storage") == "sha256" and review is not None:
+                from .privacy import private_review
+                from .records import check_review
+                check_review(review)
+                review = private_review(review)
             apply_review(
-                rows[key], override["review"], data["validation_kind"] == "fixture", data["model"]
+                rows[key], review, data["validation_kind"] == "fixture", data["model"]
             )
-    result = compare_runs(data["runs"], seed=seed)
+    from .external import attach_receipts
+    trace_digest = file_hash(trace_path)
+    external_digest = attach_receipts(external_receipts, trace_digest, data["runs"])
+    result = compare_runs(data["runs"], seed=seed, **analysis_options)
     result.update(
         schema_version=SCHEMA,
-        trace_sha256=file_hash(trace_path),
+        review_schema_version=REVIEW_SCHEMA,
+        trace_sha256=trace_digest,
+        external_receipts_sha256=external_digest,
         code=provenance(),
         reviews_sha256=file_hash(reviews) if reviews else None,
         case_results=[
@@ -159,6 +198,8 @@ def _comparison(data, trace_path, reviews, seed):
                     "review",
                     "review_status",
                     "review_binding",
+                    "review_basis",
+                    "external_receipts",
                     "outcomes",
                 )
             }
@@ -168,19 +209,26 @@ def _comparison(data, trace_path, reviews, seed):
     return result
 
 
+def _analysis_options(args):
+    return {k: getattr(args, k) for k in ("repeat_split_seeds", "group_folds",
+                                          "confirmation_fraction", "family_bootstrap", "design_sensitivity")}
+
+
 def compare(args):
     from .records import atomic_write, json_bytes
 
-    if args.out.resolve() == args.trace.resolve():
-        raise ValueError("select a comparison output distinct from the trace")
-    result = _comparison(load_trace(args.trace), args.trace, args.reviews, args.split_seed)
+    inputs = (args.trace, args.reviews, args.external_receipts)
+    if any(path is not None and args.out.resolve() == path.resolve() for path in inputs):
+        raise ValueError("select a comparison output distinct from its inputs")
+    result = _comparison(load_trace(args.trace), args.trace, args.reviews, args.split_seed,
+                         external_receipts=args.external_receipts, **_analysis_options(args))
     atomic_write(args.out, json_bytes(result))
     print(args.out.resolve())
     return 0
 
 
 def report(args):
-    from .records import SCHEMA, file_hash, read_json
+    from .records import REVIEW_SCHEMA, SCHEMA, file_hash, read_json
     from .reporting import make_report
 
     data = load_trace(args.trace)
@@ -189,6 +237,10 @@ def report(args):
         "trace_sha256"
     ):
         raise ValueError("comparison belongs to a different trace; rerun compare")
+    if data.get("validation_kind") != "fixture" and result.get("review_schema_version") != REVIEW_SCHEMA and any(
+        r.get("review") for r in result.get("case_results", ())
+    ):
+        raise ValueError("legacy checkpoint comparison used the old review rules; rerun compare on this trace")
     make_report(data, result, args.trace, args.comparison, args.out, causal_path=args.causal)
     print((args.out / "report.md").resolve())
     return 0
@@ -201,6 +253,8 @@ def trace_causal(args):
         args.trace, args.comparison, args.out,
         top_k=args.top_k, max_pairs=args.max_pairs, random_controls=args.random_controls,
         seed=args.seed, reviews=args.reviews, model=args.model, local_only=args.local_only,
+        replay_prompts=args.replay_prompts,
+        fixture_strengths=args.fixture_strengths, fixture_reciprocal=args.fixture_reciprocal,
         pipeline_config=args.pipeline_config,
     )
     print((args.out / "causal.json").resolve())
@@ -237,7 +291,7 @@ def inspect_model(args):
         comparison_path = args.out / "comparison.json"
         atomic_write(trace_path, json_bytes(data))
         analysis_started = time.perf_counter()
-        cmp = _comparison(data, trace_path, args.reviews, args.split_seed)
+        cmp = _comparison(data, trace_path, args.reviews, args.split_seed, **_analysis_options(args))
         atomic_write(comparison_path, json_bytes(cmp))
         timings = {
             **data["timings"],
@@ -255,7 +309,13 @@ def inspect_model(args):
             timings,
             filters=data["filters"],
         )
+        from .dossier import dossier
+        result["dossier"] = dossier(data, cmp)
+        result["prompt_storage"] = data["prompt_storage"]
         result["filters"] = data["filters"]
+        if "detail_capture" in data["filters"]:
+            from .temporal import temporal_map
+            result["temporal_map"] = temporal_map(data["runs"], cmp, trace_path.parent)
         result["artifacts"] = {
             "trace": {"path": "trace.json", "sha256": cmp["trace_sha256"]},
             "comparison": {"path": "comparison.json", "sha256": file_hash(comparison_path)},
@@ -290,8 +350,13 @@ def parser():
     causal.add_argument("--top-k", type=int, default=3)
     causal.add_argument("--max-pairs", type=int, default=3)
     causal.add_argument("--random-controls", type=int, default=3)
+    causal.add_argument("--fixture-strengths", type=float, nargs="+",
+                        help="shapes fixture only. Up to six strengths in [0,1], including 0 and 1")
+    causal.add_argument("--fixture-reciprocal", action="store_true",
+                        help="also test the reverse transfer on the programmed shapes fixture")
     causal.add_argument("--seed", type=int, default=17, help="random control seed")
     causal.add_argument("--reviews", type=Path, help="image-bound outcome reviews for intervention arms")
+    causal.add_argument("--replay-prompts", type=Path, help="original case manifest for a prompt-private trace")
     causal.add_argument("--model", help="location of the same checkpoint if the trace has moved")
     causal.add_argument("--local-only", action="store_true")
     causal.add_argument("--pipeline-config", type=Path)
@@ -319,6 +384,7 @@ def parser():
     )
     tr.add_argument("--prompts", required=True, type=Path, help="JSONL manifest")
     for cmd in (tr, ins):
+        cmd.add_argument("--include-prompt-text", action="store_true", help="retain plaintext prompts, text edits, reviewer notes and generation diagnostics")
         cmd.add_argument("--steps", type=int, default=4)
         cmd.add_argument(
             "--noise-dtype", choices=("model", "float32"), default="model",
@@ -337,6 +403,8 @@ def parser():
         "--full-statistics", action="store_true",
         help="scan all selected values for floating statistics and integer ranges; directional vectors stay pooled",
     )
+    from .detail import add_detail_options
+    add_detail_options(ins)
     inputs = ins.add_mutually_exclusive_group()
     inputs.add_argument("--prompts", type=Path, help="local labeled JSONL manifest")
     inputs.add_argument(
@@ -370,8 +438,19 @@ def parser():
     cmp.add_argument(
         "--reviews", type=Path, help="optional case_id/review JSONL for the saved native images"
     )
+    cmp.add_argument("--external-receipts", type=Path, help="provider receipt JSONL bound to this saved trace SHA-256 and case ID")
     cmp.add_argument("--out", required=True, type=Path, help="comparison JSON file")
     cmp.add_argument("--split-seed", type=int, default=17)
+    for cmd in (cmp, ins):
+        cmd.add_argument("--repeat-split-seeds", type=int, nargs="+", default=(),
+                         help="prespecified additional seeds for descriptive family-split sensitivity")
+        cmd.add_argument("--group-folds", type=int, default=0, help="2–16 family-disjoint validation folds")
+        cmd.add_argument("--confirmation-fraction", type=float, default=0,
+                         help="reserve a fraction of whole families before Stage 1 (up to 0.5)")
+        cmd.add_argument("--family-bootstrap", type=int, default=0,
+                         help="100–10000 family-level bootstrap replicates for the primary holdout")
+        cmd.add_argument("--design-sensitivity", action="store_true",
+                         help="also score identical wording, distinct paraphrases and disjoint outcome families")
     rep.add_argument(
         "--comparison", required=True, type=Path, help="comparison JSON for this trace"
     )
