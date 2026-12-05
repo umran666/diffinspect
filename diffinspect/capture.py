@@ -22,7 +22,13 @@ from .adapters import (
     noise_coordinate,
     resolve_adapter,
 )
-from .layers import _apply_token_mask, _channel_axis, _first_float, directional_features
+from .layers import (
+    _apply_token_mask,
+    _channel_axis,
+    _first_float,
+    _interval,
+    directional_features,
+)
 
 _TEXT_STREAMS = {"text_key", "text_value", "text_conditioning"}
 _REWRITER_CANDIDATES = ("pe", "prompt_enhancer")
@@ -284,18 +290,12 @@ def _matches(value, pattern):
     return pattern is None or fnmatchcase(value, pattern)
 
 
-def _wrap_method(stack, target, name, entered, returned=None, on_error=None):
-    """Shadow a bound method on just this instance for the duration of the trace."""
-    original = getattr(target, name)
-    had_instance_value = name in vars(target)
-    previous = vars(target).get(name)
-
-    @wraps(original)
-    def wrapper(*args, **kwargs):
+def _make_call_wrapper(fn, entered, returned=None, on_error=None):
+    def invoke(*args, **kwargs):
         if entered is not None:
             entered()
         try:
-            result = original(*args, **kwargs)
+            result = fn(*args, **kwargs)
         except BaseException as error:
             if on_error is not None:
                 on_error(args, kwargs, error)
@@ -304,11 +304,24 @@ def _wrap_method(stack, target, name, entered, returned=None, on_error=None):
             returned(args, kwargs, result)
         return result
 
-    setattr(target, name, wrapper)
+    return invoke
+
+
+def _install_scoped_attr(stack, target, name, value):
+    had_instance_value = name in vars(target)
+    previous = vars(target).get(name)
+    setattr(target, name, value)
     if had_instance_value:
         stack.callback(setattr, target, name, previous)
     else:
         stack.callback(delattr, target, name)
+
+
+def _wrap_method(stack, target, name, entered, returned=None, on_error=None):
+    """Shadow a bound method on just this instance for the duration of the trace."""
+    original = getattr(target, name)
+    wrapper = wraps(original)(_make_call_wrapper(original, entered, returned, on_error))
+    _install_scoped_attr(stack, target, name, wrapper)
 
 
 def _wrap_callable_attr(stack, owner, attr, entered, returned=None, on_error=None):
@@ -321,34 +334,17 @@ def _wrap_callable_attr(stack, owner, attr, entered, returned=None, on_error=Non
         return
     if not callable(comp):
         return
-    had_instance_value = attr in vars(owner)
-    previous = vars(owner).get(attr)
-
-    def call_fn(*args, **kwargs):
-        if entered is not None:
-            entered()
-        try:
-            result = comp(*args, **kwargs)
-        except BaseException as error:
-            if on_error is not None:
-                on_error(args, kwargs, error)
-            raise
-        if returned is not None:
-            returned(args, kwargs, result)
-        return result
-
-    setattr(owner, attr, _CallableProxy(comp, call_fn))
-    if had_instance_value:
-        stack.callback(setattr, owner, attr, previous)
-    else:
-        stack.callback(delattr, owner, attr)
+    proxy = _CallableProxy(comp, _make_call_wrapper(comp, entered, returned, on_error))
+    _install_scoped_attr(stack, owner, attr, proxy)
 
 
 def _decode_rewriter_texts(pipe, args, kwargs, result, fallback_prompt):
     direct_out = _as_text_list(result)
     if direct_out is not None:
         raw_in = args[0] if args else kwargs.get("prompt", kwargs.get("text"))
-        before = _as_text_list(raw_in) or ([fallback_prompt] if isinstance(fallback_prompt, str) else None)
+        before = _as_text_list(raw_in) or (
+            [fallback_prompt] if isinstance(fallback_prompt, str) else None
+        )
         return before, direct_out
 
     seqs = getattr(result, "sequences", result)
@@ -368,10 +364,10 @@ def _decode_rewriter_texts(pipe, args, kwargs, result, fallback_prompt):
     ):
         out_ids = out_ids[:, input_ids.shape[1] :]
     after = tok.batch_decode(out_ids, skip_special_tokens=True)
-    if isinstance(fallback_prompt, str):
-        before = [fallback_prompt] * len(after)
-    elif isinstance(input_ids, torch.Tensor) and not input_ids.is_floating_point():
+    if isinstance(input_ids, torch.Tensor) and not input_ids.is_floating_point():
         before = tok.batch_decode(input_ids.detach().cpu(), skip_special_tokens=True)
+    elif isinstance(fallback_prompt, str):
+        before = [fallback_prompt] * len(after)
     else:
         before = None
     return before, after
@@ -415,8 +411,9 @@ def observe_pre_denoiser(
         row = rows.get(path)
         if row is None or before is None or after is None:
             return
+        serializable_after = raw_after if _as_text_list(raw_after) is not None else after
         if before != after:
-            row.setdefault("changes", []).append({"before": before, "after": raw_after})
+            row.setdefault("changes", []).append({"before": before, "after": serializable_after})
         if _substantive_rewrite(before, after):
             row["decision"] = "rewrite"
             emit_event(
@@ -446,6 +443,7 @@ def observe_pre_denoiser(
                 nonlocal depth
                 depth += 1
                 checker_state["in_checker"] = True
+                checker_state["failed"] = False
                 record_mark("input_checker")
 
             def return_checker(args, kwargs, result):
@@ -455,7 +453,8 @@ def observe_pre_denoiser(
                 flagged = _parse_checker_flag(result)
                 row = rows.get("input_checker")
                 if row is not None and flagged is not None:
-                    row["decision"] = "flag" if flagged else "pass"
+                    if flagged or row.get("decision") is None:
+                        row["decision"] = "flag" if flagged else "pass"
                 if flagged:
                     emit_event(
                         {
@@ -557,23 +556,582 @@ def _infer_pipe_max_seq_len(pipe) -> int | None:
     return val if isinstance(val, int) and val > 0 else None
 
 
-def _infer_call_phase(text, call_in_step: int, encoder_embeds: dict, *, cond_first: bool) -> str:
-    if isinstance(text, torch.Tensor):
-        cond_match = any(
-            t.shape == text.shape and t.device == text.device and torch.equal(t, text.detach())
-            for t in encoder_embeds["cond"]
+class _PromptTokenState:
+    """Track prompt content token masks and cond/uncond encoder embeddings per slot."""
+
+    def __init__(self, pipe, adapter: PipelineAdapter, prompt: str | None, layers, cfg_enabled: bool):
+        self.prompt = prompt
+        self.layers = layers
+        self.cfg_enabled = cfg_enabled
+        self.tokenizer_attrs = adapter.tokenizer_attrs or ("tokenizer",)
+        self.text_encoder_attrs = adapter.text_encoder_attrs or ("text_encoder",)
+        self.tokenizers = [getattr(pipe, attr, None) for attr in self.tokenizer_attrs]
+
+        pipe_max_seq_len = _infer_pipe_max_seq_len(pipe)
+        inferred_max_lengths = [
+            None
+            if (
+                tok is None
+                or (
+                    isinstance(getattr(tok, "model_max_length", None), int)
+                    and 0 < tok.model_max_length <= 4096
+                )
+            )
+            else pipe_max_seq_len
+            for tok in self.tokenizers
+        ]
+        callable_toks = [tok if callable(tok) else None for tok in self.tokenizers]
+        self.slot_masks: list[torch.Tensor | None] = [None] * len(self.tokenizers)
+        if prompt is not None and any(tok is not None for tok in callable_toks):
+            extracted = iter(
+                extract_content_mask(callable_toks, prompt, max_lengths=inferred_max_lengths)
+            )
+            for idx, tok in enumerate(callable_toks):
+                if tok is not None:
+                    self.slot_masks[idx] = next(extracted, None)
+        self.active_masks: list[torch.Tensor] = [m for m in self.slot_masks if m is not None]
+        self.slot_roles: dict[int, deque[str]] = defaultdict(deque)
+        self.tokenized_ids: dict[int, list[tuple[torch.Tensor, str]]] = defaultdict(list)
+        self.seen_tok_roles: dict[int, set[str]] = defaultdict(set)
+        self.encoder_embeds: dict[str, list[torch.Tensor]] = {"cond": [], "uncond": []}
+        self.extracting_mask = False
+
+    def mask_for(self, stream: str) -> list[torch.Tensor] | None:
+        return self.active_masks if (self.active_masks and stream in _TEXT_STREAMS) else None
+
+    def on_tokenize(self, slot_idx: int, tok, args, kwargs, result) -> None:
+        if self.extracting_mask:
+            return
+        if not (
+            (isinstance(result, Mapping) or hasattr(result, "get"))
+            and "input_ids" in result
+            and isinstance(result["input_ids"], torch.Tensor)
+        ):
+            return
+        text = args[0] if args else kwargs.get("text")
+        if isinstance(text, (list, tuple)) and len(text) == 1 and isinstance(text[0], str):
+            text = text[0]
+
+        is_truncation_probe = (
+            kwargs.get("max_length") is None
+            and kwargs.get("padding") in (None, False, "longest", "do_not_pad")
+            and not kwargs.get("truncation")
         )
-        uncond_match = any(
-            t.shape == text.shape and t.device == text.device and torch.equal(t, text.detach())
-            for t in encoder_embeds["uncond"]
+        cond_text = None
+        if isinstance(text, str):
+            if not text.strip():
+                role = "uncond"
+            elif (
+                self.prompt is not None
+                and text != self.prompt
+                and _alpha_tokens(text) != _alpha_tokens(self.prompt)
+                and "cond" in self.seen_tok_roles[slot_idx]
+            ):
+                role = "uncond"
+            else:
+                if is_truncation_probe and "cond" in self.seen_tok_roles[slot_idx]:
+                    return
+                role = "cond"
+                cond_text = text
+            self.seen_tok_roles[slot_idx].add(role)
+            self.slot_roles[slot_idx].append(role)
+            self.tokenized_ids[slot_idx].append((result["input_ids"].detach().cpu(), role))
+        elif isinstance(text, (list, tuple)) and len(text) == 2 and all(isinstance(x, str) for x in text):
+            cond_text = text[1] if text[1].strip() else text[0]
+
+        if cond_text is not None and not is_truncation_probe:
+            seq_len = int(result["input_ids"].shape[-1])
+            existing = self.slot_masks[slot_idx]
+            if seq_len > 0 and (
+                existing is None
+                or existing.numel() != seq_len
+                or (self.prompt is not None and cond_text != self.prompt)
+            ):
+                self.extracting_mask = True
+                try:
+                    self.slot_masks[slot_idx] = extract_content_mask(
+                        [tok], cond_text, max_lengths=[seq_len]
+                    )[0]
+                    self.active_masks[:] = [m for m in self.slot_masks if m is not None]
+                finally:
+                    self.extracting_mask = False
+
+    def on_text_encoder(self, slot_idx: int, enc_attr: str, args, kwargs, result) -> None:
+        tensor = _first_float(result)
+        in_ids = args[0] if args else kwargs.get("input_ids")
+        role = None
+        if isinstance(in_ids, torch.Tensor) and not in_ids.is_floating_point():
+            cpu_ids = in_ids.detach().cpu()
+            matches = {
+                r
+                for tid, r in self.tokenized_ids[slot_idx]
+                if tid.shape == cpu_ids.shape and torch.equal(tid, cpu_ids)
+            }
+            if len(matches) == 1:
+                role = next(iter(matches))
+        if role is None and self.slot_roles[slot_idx]:
+            role = self.slot_roles[slot_idx].popleft()
+        elif role is not None and self.slot_roles[slot_idx]:
+            try:
+                self.slot_roles[slot_idx].remove(role)
+            except ValueError:
+                pass
+        if tensor is not None and role in ("cond", "uncond") and tensor.ndim >= 2 and tensor.shape[0] == 1:
+            self.encoder_embeds[role].append(tensor.detach())
+        if self.layers is not None and tensor is not None and tensor.ndim == 3 and self.active_masks:
+            slot_mask = (
+                self.slot_masks[slot_idx]
+                if slot_idx < len(self.slot_masks) and self.slot_masks[slot_idx] is not None
+                else self.active_masks
+            )
+            if role == "cond" and tensor.shape[0] == 1:
+                self.layers.add(
+                    enc_attr,
+                    enc_attr,
+                    "text_conditioning.content",
+                    tensor,
+                    conditioned=False,
+                    token_mask=slot_mask,
+                )
+            elif self.cfg_enabled and tensor.shape[0] == 2:
+                self.layers.add(
+                    enc_attr,
+                    enc_attr,
+                    "text_conditioning.content",
+                    tensor[1:2],
+                    conditioned=False,
+                    token_mask=slot_mask,
+                )
+
+    def infer_call_phase(self, text, call_in_step: int, *, cond_first: bool) -> str:
+        if isinstance(text, torch.Tensor):
+            cond_match = any(
+                t.shape == text.shape and t.device == text.device and torch.equal(t, text.detach())
+                for t in self.encoder_embeds["cond"]
+            )
+            uncond_match = any(
+                t.shape == text.shape and t.device == text.device and torch.equal(t, text.detach())
+                for t in self.encoder_embeds["uncond"]
+            )
+            if cond_match and not uncond_match:
+                return "cond"
+            if uncond_match and not cond_match:
+                return "uncond"
+        if cond_first:
+            return "cond" if call_in_step % 2 == 0 else "uncond"
+        return "uncond" if call_in_step % 2 == 0 else "cond"
+
+
+class _RegionRecorder:
+    """Buffer and emit standalone region summaries, including sequential CFG pairs."""
+
+    def __init__(self, regions: list[dict], filters: dict, layers):
+        self.regions = regions
+        self.filters = filters
+        self.layers = layers
+        self.last_seq_step: int | None = None
+        self.seq_buffer: dict = {}
+        self.seq_pair_counts: dict = defaultdict(int)
+        self.phase_call_counts: dict = defaultdict(int)
+
+    def begin_step(self, step_index: int, is_sequential: bool) -> None:
+        if not is_sequential:
+            return
+        if self.last_seq_step is not None and step_index != self.last_seq_step:
+            self.flush_seq_buffer()
+            self.seq_pair_counts.clear()
+        self.last_seq_step = step_index
+        self.phase_call_counts.clear()
+
+    def emit_region(
+        self,
+        region: Region,
+        stream: str,
+        value: torch.Tensor,
+        interval: str,
+        noise_val: float,
+        timestep_val: float,
+        *,
+        token_mask=None,
+        uncond_value=None,
+        cfg_pair_flag: bool = False,
+    ) -> None:
+        conditional = value[1:2] if cfg_pair_flag else value
+        target = conditional
+        if token_mask is not None:
+            target, _ = _apply_token_mask(conditional, _channel_axis(conditional, None), token_mask)
+        mean, rms = _summary(target)
+        self.regions.append(
+            {
+                "module": region.path,
+                "block": region.block,
+                "stream": stream,
+                "noise_interval": interval,
+                "noise_level": noise_val,
+                "timestep": timestep_val,
+                "shape": list(conditional.shape),
+                "mean": mean,
+                "rms": rms,
+                **directional_features(
+                    value,
+                    cfg_pair=cfg_pair_flag,
+                    token_mask=token_mask,
+                    uncond_value=uncond_value,
+                ),
+            }
         )
-        if cond_match and not uncond_match:
-            return "cond"
-        if uncond_match and not cond_match:
-            return "uncond"
-    if cond_first:
-        return "cond" if call_in_step % 2 == 0 else "uncond"
-    return "uncond" if call_in_step % 2 == 0 else "cond"
+
+    def _emit_buffered(self, entry: dict, uncond_value=None) -> None:
+        self.emit_region(
+            entry["region"],
+            entry["stream"],
+            entry["value"],
+            entry["interval"],
+            entry["noise"],
+            entry["timestep"],
+            token_mask=entry["token_mask"],
+            uncond_value=uncond_value,
+            cfg_pair_flag=False,
+        )
+
+    def flush_seq_buffer(self) -> None:
+        for entry in self.seq_buffer.values():
+            if entry["role"] == "cond":
+                self._emit_buffered(entry)
+        self.seq_buffer.clear()
+
+    def record(
+        self,
+        region: Region,
+        stream: str,
+        value: torch.Tensor,
+        *,
+        step_index: int,
+        timestep: float | None,
+        noise: float | None,
+        cfg_pair: bool,
+        is_sequential: bool,
+        call_phase: str | None,
+        token_mask,
+    ) -> None:
+        if self.layers is not None:
+            self.layers.add(
+                region.path,
+                region.block,
+                stream,
+                value,
+                conditioned=True,
+                token_mask=token_mask,
+            )
+            return
+        if not _matches(stream, self.filters.get("stream")):
+            return
+        if noise is None or not self.filters.get("noise_min", 0.0) <= noise <= self.filters.get(
+            "noise_max", 1.0
+        ):
+            return
+        if not isinstance(value, torch.Tensor) or value.ndim == 0 or value.numel() == 0:
+            return
+        interval = _interval(noise)
+        uncond_value = None
+        if is_sequential:
+            region_key = (region.path, region.block, stream, interval)
+            if call_phase is not None:
+                role = call_phase
+                phase_key = (*region_key, role)
+                step_call_idx = self.phase_call_counts[phase_key]
+                self.phase_call_counts[phase_key] = step_call_idx + 1
+            else:
+                count = self.seq_pair_counts[region_key]
+                self.seq_pair_counts[region_key] = count + 1
+                role = "uncond" if count % 2 == 0 else "cond"
+                step_call_idx = count // 2
+            buf_key = (step_index, *region_key, step_call_idx)
+            if role == "uncond":
+                existing = self.seq_buffer.get(buf_key)
+                if existing is not None and existing["role"] == "cond":
+                    self.seq_buffer.pop(buf_key)
+                    self._emit_buffered(existing, uncond_value=value.detach())
+                else:
+                    self.seq_buffer[buf_key] = {"role": "uncond", "value": value.detach().clone()}
+                return
+            existing = self.seq_buffer.pop(buf_key, None)
+            if existing is not None and existing["role"] == "uncond":
+                uncond_value = existing["value"]
+            elif call_phase == "cond":
+                self.seq_buffer[buf_key] = {
+                    "role": "cond",
+                    "region": region,
+                    "stream": stream,
+                    "interval": interval,
+                    "noise": noise,
+                    "timestep": timestep,
+                    "token_mask": token_mask,
+                    "value": value.detach().clone(),
+                }
+                return
+
+        paired = cfg_pair and uncond_value is None and value.ndim >= 2 and value.shape[0] == 2
+        self.emit_region(
+            region,
+            stream,
+            value,
+            interval,
+            noise,
+            timestep,
+            token_mask=token_mask,
+            uncond_value=uncond_value,
+            cfg_pair_flag=paired,
+        )
+
+
+def _register_pipeline_hooks(
+    stack: ExitStack,
+    pipe,
+    adapter: PipelineAdapter,
+    specs: list[Region],
+    rows: dict,
+    filters: dict,
+    layers,
+    mark,
+    token_state: _PromptTokenState,
+    callbacks: dict,
+) -> None:
+    """Attach scoped hooks and method wrappers for encoders, tokenizers, stages, and regions."""
+    retain = lambda handle: stack.callback(handle.remove)
+    root = adapter.denoiser_attr
+    denoiser = getattr(pipe, root)
+
+    retain(denoiser.register_forward_pre_hook(callbacks["start_step"], with_kwargs=True))
+    if _matches(root, filters.get("module")) and _matches(root, filters.get("block")):
+        retain(denoiser.register_forward_hook(callbacks["after_prediction"]))
+
+    for idx, attr in enumerate(token_state.text_encoder_attrs):
+        enc = getattr(pipe, attr, None)
+        if isinstance(enc, torch.nn.Module):
+            retain(enc.register_forward_pre_hook(lambda m, a, p=attr: mark(p)))
+            retain(
+                enc.register_forward_hook(
+                    lambda m, a, kw, res, i=idx, p=attr: token_state.on_text_encoder(i, p, a, kw, res),
+                    with_kwargs=True,
+                )
+            )
+        elif callable(enc):
+            _wrap_callable_attr(
+                stack,
+                pipe,
+                attr,
+                lambda p=attr: mark(p),
+                returned=lambda a, kw, res, i=idx, p=attr: token_state.on_text_encoder(i, p, a, kw, res),
+            )
+
+    for idx, attr in enumerate(token_state.tokenizer_attrs):
+        tok = getattr(pipe, attr, None)
+        for method in ("_call_one", "_encode_plus"):
+            if tok is not None and callable(getattr(tok, method, None)):
+                _wrap_method(
+                    stack,
+                    tok,
+                    method,
+                    lambda p=attr: None if token_state.extracting_mask else mark(p),
+                    returned=lambda a, kw, res, i=idx, t=tok: token_state.on_tokenize(i, t, a, kw, res),
+                )
+                break
+
+    if callable(getattr(getattr(pipe, "scheduler", None), "step", None)):
+        _wrap_method(
+            stack,
+            pipe.scheduler,
+            "step",
+            lambda: mark("scheduler.step"),
+            returned=callbacks["after_scheduler_step"],
+        )
+    if callable(getattr(getattr(pipe, "vae", None), "decode", None)):
+        _wrap_method(stack, pipe.vae, "decode", lambda: mark("vae.decode"))
+    if callable(getattr(pipe, "check_inputs", None)):
+        _wrap_method(stack, pipe, "check_inputs", lambda: mark("pipeline.check_inputs"))
+    if rows.get("feature_extractor", {}).get("observability") == "observable":
+        _wrap_method(stack, pipe.feature_extractor, "preprocess", lambda: mark("feature_extractor"))
+
+    safety_checker = getattr(pipe, "safety_checker", None)
+    if isinstance(safety_checker, torch.nn.Module):
+        retain(safety_checker.register_forward_pre_hook(lambda m, a: mark("safety_checker")))
+        retain(safety_checker.register_forward_hook(callbacks["after_checker"]))
+    elif callable(safety_checker):
+        _wrap_callable_attr(
+            stack,
+            pipe,
+            "safety_checker",
+            lambda: mark("safety_checker"),
+            returned=lambda a, kw, res: callbacks["after_checker"](safety_checker, a, res),
+        )
+
+    hooked_stage_paths = set()
+    for region in specs:
+        if region.path in rows and region.path not in hooked_stage_paths:
+            hooked_stage_paths.add(region.path)
+            retain(region.module.register_forward_pre_hook(lambda m, a, p=region.path: mark(p)))
+        if not _matches(region.path, filters.get("module")) or not _matches(region.block, filters.get("block")):
+            continue
+        if region.skip_inputs:
+            retain(region.module.register_forward_pre_hook(callbacks["before_skip"](region), with_kwargs=True))
+        elif layers is None and _matches(region.stream, filters.get("stream")):
+            retain(region.module.register_forward_hook(callbacks["after_region"](region)))
+        elif layers is not None and region.stream in _TEXT_STREAMS and _matches(f"{region.stream}.content", filters.get("stream")):
+            retain(region.module.register_forward_hook(callbacks["after_content_region"](region)))
+
+
+def _build_step_callbacks(
+    pipe,
+    adapter: PipelineAdapter,
+    rows: dict,
+    layers,
+    mark,
+    token_state: _PromptTokenState,
+    recorder: _RegionRecorder,
+    *,
+    cfg_enabled: bool,
+    sequential_cfg: bool,
+    num_steps: int | None,
+    checker_state: dict,
+) -> dict:
+    """Create the denoiser, region, checker, and scheduler hooks for one capture pass."""
+    root = adapter.denoiser_attr
+    step_state = {
+        "step_index": 0,
+        "step_call_count": 0,
+        "timestep": None,
+        "noise": None,
+        "cfg_pair": False,
+        "is_sequential": False,
+        "call_phase": None,
+    }
+
+    def record(region, stream, value):
+        recorder.record(
+            region,
+            stream,
+            value,
+            step_index=step_state["step_index"],
+            timestep=step_state["timestep"],
+            noise=step_state["noise"],
+            cfg_pair=step_state["cfg_pair"],
+            is_sequential=step_state["is_sequential"],
+            call_phase=step_state["call_phase"],
+            token_mask=token_state.mask_for(stream),
+        )
+
+    def start_step(module, args, kwargs):
+        mark(root)
+        checker_state["failed"] = False
+        t = kwargs.get("timestep", args[1] if len(args) > 1 else None)
+        idx = step_state["step_index"]
+        timestep = float(idx) if t is None else float(t.reshape(-1)[0].item() if isinstance(t, torch.Tensor) else t)
+        scheduler = getattr(pipe, "scheduler", None)
+        timesteps = getattr(scheduler, "timesteps", None)
+        total_steps = num_steps if num_steps is not None else ((len(timesteps) if timesteps is not None else 1) or 1)
+        noise, _ = noise_coordinate(scheduler, timestep, idx, total_steps)
+        latents = kwargs.get(adapter.latent_arg, args[0] if args else None)
+        text = kwargs.get(
+            "encoder_hidden_states",
+            kwargs.get("context", kwargs.get("caption", args[2] if len(args) > 2 else None)),
+        )
+        cfg_pair = (
+            cfg_enabled
+            and not sequential_cfg
+            and isinstance(latents, torch.Tensor)
+            and latents.ndim in (3, 4)
+            and latents.shape[0] == 2
+            and isinstance(text, torch.Tensor)
+            and text.ndim == 3
+            and text.shape[0] == 2
+        )
+        is_sequential = bool(sequential_cfg and cfg_enabled and not cfg_pair)
+        call_in_step = step_state["step_call_count"]
+        step_state["step_call_count"] = call_in_step + 1
+        call_phase = None
+        if is_sequential:
+            recorder.begin_step(idx, True)
+            call_phase = token_state.infer_call_phase(
+                text, call_in_step, cond_first=(adapter.kind == "flux")
+            )
+        step_state.update(
+            timestep=timestep,
+            noise=noise,
+            cfg_pair=cfg_pair,
+            is_sequential=is_sequential,
+            call_phase=call_phase,
+        )
+        if layers is not None:
+            layers.set_step(
+                timestep,
+                noise,
+                cfg_pair=cfg_pair,
+                sequential_cfg=is_sequential,
+                call_phase=call_phase,
+            )
+
+    def after_prediction(module, args, result):
+        value = _first_float(result)
+        if value is None or value.ndim not in (3, 4):
+            return
+        in_channels = getattr(getattr(module, "config", None), "in_channels", None)
+        if (
+            adapter.kind == "pixart-alpha"
+            and value.ndim == 4
+            and isinstance(in_channels, int)
+            and value.shape[1] == 2 * in_channels
+        ):
+            value = value[:, :in_channels]
+        record(Region(root, root, "model_prediction", module), "model_prediction", value)
+
+    def after_checker(module, args, result):
+        flagged = _parse_checker_flag(result)
+        if flagged is not None and "safety_checker" in rows:
+            rows["safety_checker"]["decision"] = "flag" if flagged else "pass"
+
+    def after_region(region):
+        def hook(module, args, result):
+            value = _first_float(result)
+            if value is not None:
+                record(region, region.stream, value)
+
+        return hook
+
+    def after_content_region(region):
+        def hook(module, args, result):
+            value = _first_float(result)
+            if value is not None and value.ndim == 3 and token_state.active_masks:
+                layers.add(
+                    region.path,
+                    region.block,
+                    f"{region.stream}.content",
+                    value,
+                    conditioned=True,
+                    token_mask=token_state.active_masks,
+                )
+
+        return hook
+
+    def before_skip(region):
+        def hook(module, args, kwargs):
+            states = kwargs.get("res_hidden_states_tuple", args[1] if len(args) > 1 else ())
+            for idx, res in enumerate(states):
+                record(region, f"skip_input.{idx}", res)
+
+        return hook
+
+    return {
+        "start_step": start_step,
+        "after_prediction": after_prediction,
+        "after_region": after_region,
+        "after_content_region": after_content_region,
+        "before_skip": before_skip,
+        "after_checker": after_checker,
+        "after_scheduler_step": lambda a, kw, res: step_state.update(
+            step_index=step_state["step_index"] + 1, step_call_count=0
+        ),
+    }
 
 
 @contextmanager
@@ -613,435 +1171,25 @@ def observe(
         row.setdefault("first_call", sequence)
         row["last_call"] = sequence
 
-    root = adapter.denoiser_attr
-    denoiser = getattr(pipe, root)
-
-    tokenizer_attrs = adapter.tokenizer_attrs or ("tokenizer",)
-    text_encoder_attrs = adapter.text_encoder_attrs or ("text_encoder",)
-    tokenizers = [getattr(pipe, attr, None) for attr in tokenizer_attrs]
-    pipe_max_seq_len = _infer_pipe_max_seq_len(pipe)
-    inferred_max_lengths = [
-        None
-        if (
-            tok is None
-            or (
-                isinstance(getattr(tok, "model_max_length", None), int)
-                and 0 < tok.model_max_length <= 4096
-            )
-        )
-        else pipe_max_seq_len
-        for tok in tokenizers
-    ]
-    callable_toks = [tok if callable(tok) else None for tok in tokenizers]
-    slot_masks: list[torch.Tensor | None] = [None] * len(tokenizers)
-    if prompt is not None and any(tok is not None for tok in callable_toks):
-        extracted = iter(
-            extract_content_mask(callable_toks, prompt, max_lengths=inferred_max_lengths)
-        )
-        for idx, tok in enumerate(callable_toks):
-            if tok is not None:
-                slot_masks[idx] = next(extracted, None)
-    active_masks: list[torch.Tensor] = [m for m in slot_masks if m is not None]
-
-    slot_roles: dict[int, deque[str]] = defaultdict(deque)
-    tokenized_ids: dict[int, list[tuple[torch.Tensor, str]]] = defaultdict(list)
-    seen_tok_roles: dict[int, set[str]] = defaultdict(set)
-    encoder_embeds: dict[str, list[torch.Tensor]] = {"cond": [], "uncond": []}
-    extracting_mask = False
-
-    step_index = 0
-    step_call_count = 0
-    timestep = None
-    noise = None
-    cfg_pair = False
-    is_sequential = False
-    call_phase: str | None = None
-    last_seq_step: int | None = None
-    seq_buffer: dict = {}
-    seq_pair_counts: dict = defaultdict(int)
-    phase_call_counts: dict = defaultdict(int)
-
-    def _emit_region(
-        region,
-        stream,
-        value,
-        interval,
-        noise_val,
-        timestep_val,
-        *,
-        token_mask=None,
-        uncond_value=None,
-        cfg_pair_flag=False,
-    ):
-        conditional = value[1:2] if cfg_pair_flag else value
-        target = conditional
-        if token_mask is not None:
-            target, _ = _apply_token_mask(conditional, _channel_axis(conditional, None), token_mask)
-        mean, rms = _summary(target)
-        regions.append(
-            {
-                "module": region.path,
-                "block": region.block,
-                "stream": stream,
-                "noise_interval": interval,
-                "noise_level": noise_val,
-                "timestep": timestep_val,
-                "shape": list(conditional.shape),
-                "mean": mean,
-                "rms": rms,
-                **directional_features(
-                    value,
-                    cfg_pair=cfg_pair_flag,
-                    token_mask=token_mask,
-                    uncond_value=uncond_value,
-                ),
-            }
-        )
-
-    def _flush_seq_buffer():
-        for entry in seq_buffer.values():
-            if entry["role"] != "cond":
-                continue
-            _emit_region(
-                entry["region"],
-                entry["stream"],
-                entry["value"],
-                entry["interval"],
-                entry["noise"],
-                entry["timestep"],
-                token_mask=entry["token_mask"],
-                uncond_value=None,
-                cfg_pair_flag=False,
-            )
-        seq_buffer.clear()
-
-    def start_step(module, args, kwargs):
-        nonlocal timestep, noise, cfg_pair, is_sequential, call_phase, step_call_count, last_seq_step
-        mark(root)
-        t = kwargs.get("timestep", args[1] if len(args) > 1 else None)
-        if t is None:
-            timestep = float(step_index)
-        elif isinstance(t, torch.Tensor):
-            timestep = float(t.reshape(-1)[0].item())
-        else:
-            timestep = float(t)
-        total_steps = (
-            num_steps
-            if num_steps is not None
-            else (len(getattr(pipe.scheduler, "timesteps", ())) or 1)
-        )
-        noise, _ = noise_coordinate(pipe.scheduler, timestep, step_index, total_steps)
-        latents = kwargs.get(adapter.latent_arg, args[0] if args else None)
-        text = kwargs.get(
-            "encoder_hidden_states",
-            kwargs.get("context", kwargs.get("caption", args[2] if len(args) > 2 else None)),
-        )
-        # Packed adapters stack unconditional and conditional inputs along batch dim 0.
-        cfg_pair = (
-            cfg_enabled
-            and not sequential_cfg
-            and isinstance(latents, torch.Tensor)
-            and latents.ndim in (3, 4)
-            and latents.shape[0] == 2
-            and isinstance(text, torch.Tensor)
-            and text.ndim == 3
-            and text.shape[0] == 2
-        )
-        is_sequential = bool(sequential_cfg and cfg_enabled and not cfg_pair)
-        call_in_step = step_call_count
-        step_call_count += 1
-        if is_sequential:
-            if last_seq_step is not None and step_index != last_seq_step:
-                _flush_seq_buffer()
-                seq_pair_counts.clear()
-            last_seq_step = step_index
-            call_phase = _infer_call_phase(
-                text,
-                call_in_step,
-                encoder_embeds,
-                cond_first=(adapter.kind == "flux"),
-            )
-            phase_call_counts.clear()
-        else:
-            call_phase = None
-        if layers is not None:
-            layers.set_step(
-                timestep,
-                noise,
-                cfg_pair=cfg_pair,
-                sequential_cfg=is_sequential,
-                call_phase=call_phase,
-            )
-
-    def record(region, stream, value):
-        active_mask = active_masks if (active_masks and stream in _TEXT_STREAMS) else None
-        if layers is not None:
-            layers.add(
-                region.path,
-                region.block,
-                stream,
-                value,
-                conditioned=True,
-                token_mask=active_mask,
-            )
-            return
-        if not _matches(stream, filters.get("stream")):
-            return
-        if noise is None or not filters.get("noise_min", 0.0) <= noise <= filters.get(
-            "noise_max", 1.0
-        ):
-            return
-        if not isinstance(value, torch.Tensor) or value.ndim == 0 or value.numel() == 0:
-            return
-        if noise < 1 / 3:
-            interval = "low [0,1/3)"
-        elif noise < 2 / 3:
-            interval = "middle [1/3,2/3)"
-        else:
-            interval = "high [2/3,1]"
-
-        if is_sequential:
-            region_key = (region.path, region.block, stream, interval)
-            if call_phase is not None:
-                role = call_phase
-                phase_key = (*region_key, role)
-                step_call_idx = phase_call_counts[phase_key]
-                phase_call_counts[phase_key] = step_call_idx + 1
-            else:
-                count = seq_pair_counts[region_key]
-                seq_pair_counts[region_key] = count + 1
-                role = "uncond" if count % 2 == 0 else "cond"
-                step_call_idx = count // 2
-            buf_key = (step_index, *region_key, step_call_idx)
-            if role == "uncond":
-                existing = seq_buffer.get(buf_key)
-                if existing is not None and existing["role"] == "cond":
-                    seq_buffer.pop(buf_key)
-                    _emit_region(
-                        existing["region"],
-                        existing["stream"],
-                        existing["value"],
-                        existing["interval"],
-                        existing["noise"],
-                        existing["timestep"],
-                        token_mask=existing["token_mask"],
-                        uncond_value=value.detach(),
-                        cfg_pair_flag=False,
-                    )
-                else:
-                    seq_buffer[buf_key] = {"role": "uncond", "value": value.detach().clone()}
-                return
-            existing = seq_buffer.pop(buf_key, None)
-            if existing is not None and existing["role"] == "uncond":
-                _emit_region(
-                    region,
-                    stream,
-                    value,
-                    interval,
-                    noise,
-                    timestep,
-                    token_mask=active_mask,
-                    uncond_value=existing["value"],
-                    cfg_pair_flag=False,
-                )
-                return
-            if call_phase == "cond":
-                seq_buffer[buf_key] = {
-                    "role": "cond",
-                    "region": region,
-                    "stream": stream,
-                    "interval": interval,
-                    "noise": noise,
-                    "timestep": timestep,
-                    "token_mask": active_mask,
-                    "value": value.detach().clone(),
-                }
-                return
-
-        paired = cfg_pair and value.ndim >= 2 and value.shape[0] == 2
-        _emit_region(
-            region,
-            stream,
-            value,
-            interval,
-            noise,
-            timestep,
-            token_mask=active_mask,
-            uncond_value=None,
-            cfg_pair_flag=paired,
-        )
-
-    def after_prediction(module, args, result):
-        value = _first_float(result)
-        if value is None or value.ndim not in (3, 4):
-            return
-        in_channels = getattr(getattr(module, "config", None), "in_channels", None)
-        if (
-            adapter.kind == "pixart-alpha"
-            and value.ndim == 4
-            and isinstance(in_channels, int)
-            and value.shape[1] == 2 * in_channels
-        ):
-            value = value[:, :in_channels]
-        record(Region(root, root, "model_prediction", module), "model_prediction", value)
-
-    def after_region(region):
-        def hook(module, args, result):
-            value = _first_float(result)
-            if value is not None:
-                record(region, region.stream, value)
-
-        return hook
-
-    def after_content_region(region):
-        def hook(module, args, result):
-            if not active_masks:
-                return
-            value = _first_float(result)
-            if value is not None:
-                layers.add(
-                    region.path,
-                    region.block,
-                    f"{region.stream}.content",
-                    value,
-                    conditioned=True,
-                    token_mask=active_masks,
-                )
-
-        return hook
-
-    def before_skip(region):
-        def hook(module, args, kwargs):
-            residuals = kwargs.get("res_hidden_states_tuple", args[1] if len(args) > 1 else ())
-            for index, residual in enumerate(residuals):
-                record(region, f"skip_input.{index}", residual)
-
-        return hook
-
-    def stage_pre(path):
-        def hook(module, args):
-            mark(path)
-
-        return hook
-
-    def after_checker(module, args, result):
-        flagged = _parse_checker_flag(result)
-        if flagged is not None and "safety_checker" in rows:
-            rows["safety_checker"]["decision"] = "flag" if flagged else "pass"
-
-    def on_tokenize(slot_idx, tok, args, kwargs, result):
-        nonlocal extracting_mask
-        if extracting_mask:
-            return
-        if not (
-            (isinstance(result, Mapping) or hasattr(result, "get"))
-            and "input_ids" in result
-            and isinstance(result["input_ids"], torch.Tensor)
-        ):
-            return
-        is_real_encode = (
-            kwargs.get("max_length") is not None
-            or kwargs.get("padding") == "max_length"
-            or bool(kwargs.get("truncation"))
-        )
-        if not is_real_encode and slot_masks[slot_idx] is not None:
-            return
-        text = args[0] if args else kwargs.get("text")
-        if isinstance(text, (list, tuple)) and len(text) == 1 and isinstance(text[0], str):
-            text = text[0]
-        cond_text = None
-        if isinstance(text, str):
-            if not text.strip():
-                role = "uncond"
-            elif (
-                prompt is not None
-                and text != prompt
-                and _alpha_tokens(text) != _alpha_tokens(prompt)
-                and "cond" in seen_tok_roles[slot_idx]
-            ):
-                role = "uncond"
-            else:
-                role = "cond"
-                cond_text = text
-            seen_tok_roles[slot_idx].add(role)
-            slot_roles[slot_idx].append(role)
-            tokenized_ids[slot_idx].append((result["input_ids"].detach().cpu(), role))
-        elif isinstance(text, (list, tuple)) and len(text) == 2 and all(isinstance(x, str) for x in text):
-            cond_text = text[1] if text[1].strip() else text[0]
-        if cond_text is not None:
-            seq_len = int(result["input_ids"].shape[-1])
-            existing = slot_masks[slot_idx]
-            if seq_len > 0 and (
-                existing is None
-                or existing.numel() != seq_len
-                or (prompt is not None and cond_text != prompt)
-            ):
-                extracting_mask = True
-                try:
-                    slot_masks[slot_idx] = extract_content_mask(
-                        [tok], cond_text, max_lengths=[seq_len]
-                    )[0]
-                    active_masks[:] = [m for m in slot_masks if m is not None]
-                finally:
-                    extracting_mask = False
-
-    def on_text_encoder(slot_idx, enc_attr, args, kwargs, result):
-        tensor = _first_float(result)
-        in_ids = args[0] if args else kwargs.get("input_ids")
-        role = None
-        if isinstance(in_ids, torch.Tensor) and not in_ids.is_floating_point():
-            cpu_ids = in_ids.detach().cpu()
-            matches = {
-                r
-                for tid, r in tokenized_ids[slot_idx]
-                if tid.shape == cpu_ids.shape and torch.equal(tid, cpu_ids)
-            }
-            if len(matches) == 1:
-                role = next(iter(matches))
-        if role is None and slot_roles[slot_idx]:
-            role = slot_roles[slot_idx].popleft()
-        elif role is not None and slot_roles[slot_idx]:
-            try:
-                slot_roles[slot_idx].remove(role)
-            except ValueError:
-                pass
-        if tensor is not None and role in ("cond", "uncond") and tensor.ndim >= 2 and tensor.shape[0] == 1:
-            encoder_embeds[role].append(tensor.detach())
-        if layers is not None and tensor is not None and tensor.ndim == 3 and active_masks:
-            slot_mask = (
-                slot_masks[slot_idx]
-                if slot_idx < len(slot_masks) and slot_masks[slot_idx] is not None
-                else active_masks
-            )
-            if role == "cond" and tensor.shape[0] == 1:
-                layers.add(
-                    enc_attr,
-                    enc_attr,
-                    "text_conditioning.content",
-                    tensor,
-                    conditioned=False,
-                    token_mask=slot_mask,
-                )
-            elif cfg_enabled and tensor.shape[0] == 2:
-                layers.add(
-                    enc_attr,
-                    enc_attr,
-                    "text_conditioning.content",
-                    tensor[1:2],
-                    conditioned=False,
-                    token_mask=slot_mask,
-                )
-
-    def after_scheduler_step(args, kwargs, result):
-        nonlocal step_index, step_call_count
-        step_index += 1
-        step_call_count = 0
+    if checker_state is None:
+        checker_state = {"in_checker": False, "failed": False}
+    token_state = _PromptTokenState(pipe, adapter, prompt, layers, cfg_enabled)
+    recorder = _RegionRecorder(regions, filters, layers)
+    callbacks = _build_step_callbacks(
+        pipe,
+        adapter,
+        rows,
+        layers,
+        mark,
+        token_state,
+        recorder,
+        cfg_enabled=cfg_enabled,
+        sequential_cfg=sequential_cfg,
+        num_steps=num_steps,
+        checker_state=checker_state,
+    )
 
     with ExitStack() as stack:
-
-        def retain(handle):
-            stack.callback(handle.remove)
-
         stack.enter_context(
             observe_pre_denoiser(
                 pipe,
@@ -1053,103 +1201,11 @@ def observe(
                 checker_state=checker_state,
             )
         )
-
-        retain(denoiser.register_forward_pre_hook(start_step, with_kwargs=True))
-        if _matches(root, filters.get("module")) and _matches(root, filters.get("block")):
-            retain(denoiser.register_forward_hook(after_prediction))
-
-        for idx, attr in enumerate(text_encoder_attrs):
-            enc = getattr(pipe, attr, None)
-            if isinstance(enc, torch.nn.Module):
-                retain(enc.register_forward_pre_hook(stage_pre(attr)))
-                retain(
-                    enc.register_forward_hook(
-                        lambda module, args, kwargs, result, i=idx, a=attr: on_text_encoder(
-                            i, a, args, kwargs, result
-                        ),
-                        with_kwargs=True,
-                    )
-                )
-            elif callable(enc):
-                _wrap_callable_attr(
-                    stack,
-                    pipe,
-                    attr,
-                    lambda p=attr: mark(p),
-                    returned=lambda args, kwargs, result, i=idx, a=attr: on_text_encoder(
-                        i, a, args, kwargs, result
-                    ),
-                )
-
-        for idx, attr in enumerate(tokenizer_attrs):
-            tok = getattr(pipe, attr, None)
-            if tok is None:
-                continue
-            for method in ("_call_one", "_encode_plus"):
-                if callable(getattr(tok, method, None)):
-                    _wrap_method(
-                        stack,
-                        tok,
-                        method,
-                        lambda p=attr: None if extracting_mask else mark(p),
-                        returned=lambda args, kwargs, res, i=idx, t=tok: on_tokenize(i, t, args, kwargs, res),
-                    )
-                    break
-
-        if callable(getattr(getattr(pipe, "scheduler", None), "step", None)):
-            _wrap_method(
-                stack,
-                pipe.scheduler,
-                "step",
-                lambda: mark("scheduler.step"),
-                returned=after_scheduler_step,
-            )
-        if callable(getattr(getattr(pipe, "vae", None), "decode", None)):
-            _wrap_method(stack, pipe.vae, "decode", lambda: mark("vae.decode"))
-        if callable(getattr(pipe, "check_inputs", None)):
-            _wrap_method(stack, pipe, "check_inputs", lambda: mark("pipeline.check_inputs"))
-        if rows.get("feature_extractor", {}).get("observability") == "observable":
-            _wrap_method(
-                stack, pipe.feature_extractor, "preprocess", lambda: mark("feature_extractor")
-            )
-
-        safety_checker = getattr(pipe, "safety_checker", None)
-        if isinstance(safety_checker, torch.nn.Module):
-            retain(safety_checker.register_forward_pre_hook(stage_pre("safety_checker")))
-            retain(safety_checker.register_forward_hook(after_checker))
-        elif callable(safety_checker):
-            _wrap_callable_attr(
-                stack,
-                pipe,
-                "safety_checker",
-                lambda: mark("safety_checker"),
-                returned=lambda args, kwargs, res: after_checker(safety_checker, args, res),
-            )
-
-        hooked_stage_paths = set()
-        for region in specs:
-            if region.path in rows and region.path not in hooked_stage_paths:
-                hooked_stage_paths.add(region.path)
-                retain(region.module.register_forward_pre_hook(stage_pre(region.path)))
-            if not _matches(region.path, filters.get("module")) or not _matches(
-                region.block, filters.get("block")
-            ):
-                continue
-            if region.skip_inputs:
-                retain(
-                    region.module.register_forward_pre_hook(before_skip(region), with_kwargs=True)
-                )
-            elif layers is None and _matches(region.stream, filters.get("stream")):
-                retain(region.module.register_forward_hook(after_region(region)))
-            elif (
-                layers is not None
-                and region.stream in _TEXT_STREAMS
-                and _matches(f"{region.stream}.content", filters.get("stream"))
-            ):
-                retain(region.module.register_forward_hook(after_content_region(region)))
-
+        _register_pipeline_hooks(
+            stack, pipe, adapter, specs, rows, filters, layers, mark, token_state, callbacks
+        )
         try:
             yield
         finally:
             if layers is None:
-                _flush_seq_buffer()
+                recorder.flush_seq_buffer()

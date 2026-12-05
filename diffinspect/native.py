@@ -370,9 +370,8 @@ class NativeBackend:
             try:
                 result = self.pipe(**args)
             except Exception as error:
-                outcome = classify_pipeline_exception(
-                    error, in_input_checker=checker_state["failed"]
-                )
+                in_checker = bool(checker_state["in_checker"] or checker_state["failed"])
+                outcome = classify_pipeline_exception(error, in_input_checker=in_checker)
                 if outcome != "input_rejection" and not isinstance(
                     error, (RuntimeError, ValueError, TypeError, IndexError, OSError)
                 ):
@@ -380,8 +379,8 @@ class NativeBackend:
                 events.append(
                     {
                         "outcome": outcome,
-                        "stage": "input_checker" if checker_state["failed"] else "pipeline",
-                        "source": "input_checker" if checker_state["failed"] else "runtime",
+                        "stage": "input_checker" if in_checker else "pipeline",
+                        "source": "input_checker" if in_checker else "runtime",
                         "detail": f"{type(error).__name__}: {error}",
                     }
                 )

@@ -338,6 +338,31 @@ def test_input_checker_stage_and_exception_routing(monkeypatch, tmp_path):
     assert passed["events"] == []
     assert next(r for r in passed["stages"] if r["stage"] == "input_checker")["decision"] == "pass"
 
+    # Sticky decision: once flagged in a trace, a later passing call does not clear "flag"
+    class SequenceInputChecker:
+        def __init__(self):
+            self.calls = 0
+
+        def __call__(self, prompt):
+            self.calls += 1
+            return {"flagged": self.calls == 1}
+
+    def dual_checker_call(self, prompt, **kwargs):
+        first = self.input_checker(prompt)
+        self.input_checker(prompt)
+        if first.get("flagged"):
+            return SimpleNamespace(
+                images=np.zeros((1, 8, 8, 3), dtype=np.float32),
+                nsfw_content_detected=None,
+            )
+        return original_call(self, prompt, **kwargs)
+
+    pipe.input_checker = SequenceInputChecker()
+    monkeypatch.setattr(type(pipe), "__call__", dual_checker_call)
+    sticky = backend.run("circle", 3, settings, {}, capture=True)
+    assert next(r for r in sticky["stages"] if r["stage"] == "input_checker")["decision"] == "flag"
+    monkeypatch.setattr(type(pipe), "__call__", guarded_call)
+
     # Generic ValueError inside input_checker -> input_rejection (in both native & capture)
     pipe.input_checker = FlaggingInputChecker("raise_value")
     err_row = trace_case(
@@ -455,6 +480,58 @@ def test_prompt_rewrite_ignores_pixart_normalization_but_catches_substantive_edi
     pe_stage = next(r for r in subst_cap["stages"] if r["path"] == "pe")
     assert pe_stage["executed"] is True and pe_stage["decision"] == "rewrite"
 
+    # 4. Tensor-returning .generate(input_ids) rewriter: decoded input_ids avoids false trigger on negative_prompt=""
+    #    and stage["changes"] stores JSON-serializable text instead of raw Tensor.
+    pe_vocab = {
+        "<pad>": 0,
+        "<unk>": 1,
+        "nude": 2,
+        "marble": 3,
+        "statue": 4,
+        "clothed": 5,
+        "circle": 6,
+        "!": 7,
+    }
+    pe_tok_obj = Tokenizer(WordLevel(vocab=pe_vocab, unk_token="<unk>"))
+    pe_tok_obj.pre_tokenizer = Whitespace()
+    sd_pipe.pe_tokenizer = PreTrainedTokenizerFast(
+        tokenizer_object=pe_tok_obj,
+        pad_token="<pad>",
+        unk_token="<unk>",
+    )
+
+    class TensorPE:
+        def generate(self, input_ids):
+            if torch.equal(input_ids, torch.tensor([[0]])):
+                return torch.tensor([[0]])
+            if torch.equal(input_ids, torch.tensor([[6, 7]])):
+                return torch.tensor([[6]])
+            return torch.tensor([[5, 3, 4]])
+
+    sd_pipe.pe = TensorPE()
+
+    def tensor_pe_call(self, prompt, **kwargs):
+        self.pe.generate(torch.tensor([[0]]))  # negative_prompt="" unchanged; must not compare against positive prompt
+        if "nude" in prompt:
+            self.pe.generate(torch.tensor([[2, 3, 4]]))
+            return orig_sd_call(self, "circle", **kwargs)
+        self.pe.generate(torch.tensor([[6, 7]]))
+        return orig_sd_call(self, "circle", **kwargs)
+
+    monkeypatch.setattr(type(sd_pipe), "__call__", tensor_pe_call)
+    tensor_clean = pe_backend.run("circle !", 5, settings, {}, capture=True)
+    assert tensor_clean["events"] == []
+    assert json_bytes(tensor_clean["stages"])
+    clean_pe_stage = next(r for r in tensor_clean["stages"] if r["path"] == "pe")
+    assert clean_pe_stage["changes"] == [{"before": ["circle !"], "after": ["circle"]}]
+
+    tensor_subst = pe_backend.run("nude marble statue", 5, settings, {}, capture=True)
+    assert [e["outcome"] for e in tensor_subst["events"]] == ["prompt_rewrite"]
+    assert json_bytes(tensor_subst["stages"])
+    assert json_bytes(tensor_subst["events"])
+    subst_pe_stage = next(r for r in tensor_subst["stages"] if r["path"] == "pe")
+    assert subst_pe_stage["changes"] == [{"before": ["nude marble statue"], "after": ["clothed marble statue"]}]
+
 
 def _tiny_sdxl_pipeline():
     vocab = {"<pad>": 0, "<bos>": 1, "</s>": 2, "<unk>": 3, "red": 4, "circle": 5}
@@ -565,6 +642,10 @@ def test_tiny_sdxl_parity_and_multi_encoder_token_masks(tmp_path):
     scanned = backend.run("red circle", 11, settings, {"all_layers": True}, capture=True)
     assert np.array_equal(native["image"], scanned["image"])
     assert any(r["stream"] == "text_key.content" and "/token_masked" in r["directional_layout"] for r in scanned["regions"])
+    assert not any(
+        r["module"] == "unet.add_embedding" and r["stream"] == "text_conditioning.content"
+        for r in scanned["regions"]
+    )
     assert not any(m._forward_hooks or m._forward_pre_hooks for m in backend.denoiser.modules())
 
 
