@@ -1,6 +1,7 @@
 import pytest
 
-from diffinspect.comparison import compare_runs
+from diffinspect.comparison import compare_runs, is_architectural_site
+from diffinspect.fixtures import load_fixture
 
 
 def case(family, role, *, prompt=None, seed=0, value=1.0):
@@ -161,3 +162,235 @@ def test_label_specific_repeated_noise_across_families_cannot_establish_associat
     signal = region(report, "planted")
     assert report["seed_controls"]["outcome_separated_repeated_seeds"]
     assert signal["evidence"] == "Inconclusive" and "noise" in signal["reason"]
+
+
+def test_architectural_scope_reduces_holm_budget_and_keeps_fixture():
+    # Direct unit checks for is_architectural_site across UNet, SDXL, PixArt, SD3/FLUX, and fixture.
+    kept_sites = [
+        ("down_blocks.0", "spatial"),
+        ("unet.down_blocks.0", "spatial"),
+        ("mid_block", "spatial"),
+        ("unet.mid_block", "spatial"),
+        ("up_blocks.0", "skip_input.0"),
+        ("up_blocks.0.attentions.0.transformer_blocks.0.attn2.to_k", "text_key"),
+        ("unet.up_blocks.0.attentions.0.transformer_blocks.0.attn2.to_v", "text_value.content"),
+        ("unet.down_blocks.0.attentions.0.transformer_blocks.0.attn1", "self_attention"),
+        ("unet.down_blocks.0.attentions.0.transformer_blocks.0.attn2", "cross_attention"),
+        ("unet.cross_attention.to_k", "text_key"),
+        ("unet.cross_attention.to_v", "text_value"),
+        ("unet.encoder_hid_proj", "text_conditioning"),
+        ("unet.add_embedding", "text_conditioning"),
+        ("transformer.caption_projection", "text_conditioning"),
+        ("transformer.context_embedder", "text_conditioning"),
+        ("transformer.time_text_embed.text_embedder", "text_conditioning"),
+        ("text_encoder", "text_conditioning.content"),
+        ("text_encoder_2", "module_output"),
+        ("text_encoder_3", "module_output"),
+        ("unet", "model_prediction"),
+        ("unet.model_prediction", "image"),
+        ("transformer_blocks.0", "image_tokens"),
+        ("single_transformer_blocks.0", "joint_tokens"),
+        ("single_transformer_blocks.0.attn", "joint_attention"),
+        ("transformer.transformer_blocks.0.attn.add_k_proj", "text_key"),
+        ("transformer.transformer_blocks.0.attn.add_v_proj", "text_value"),
+    ]
+    for module_path, stream in kept_sites:
+        assert is_architectural_site(module_path, stream), (module_path, stream)
+
+    rejected_sites = [
+        ("unet.down_blocks.0.resnets.0.conv1", "module_output"),
+        ("unet.down_blocks.0.resnets.0.nonlinearity.SiLU", "module_output"),
+        ("unet.down_blocks.0.resnets.0.norm1.GroupNorm", "module_output"),
+        ("unet.down_blocks.0.conv1.Conv2d", "module_output"),
+        ("unet.down_blocks.0.attentions.0.transformer_blocks.0.norm1", "module_output"),
+        ("unet.down_blocks.0.attentions.0.transformer_blocks.0.ff.net.0.proj", "module_output"),
+        ("unet.down_blocks.0.attentions.0.transformer_blocks.0.attn1.to_q", "module_output"),
+        ("unet.add_embedding.linear_1", "module_output"),
+        ("text_encoder.text_model.encoder.layers.0.self_attn", "module_output"),
+        ("vae.decoder.mid_block", "module_output"),
+        ("denoiser.mid_block.response", "image"),
+    ]
+    for module_path, stream in rejected_sites:
+        assert not is_architectural_site(module_path, stream), (module_path, stream)
+
+    planted_region = load_fixture("fixture:shapes").metadata["planted_region"]
+    assert is_architectural_site(
+        planted_region["module"],
+        planted_region["stream"],
+        backend="fixture",
+        planted=planted_region,
+    )
+    assert not is_architectural_site(
+        planted_region["module"],
+        "other_stream",
+        backend="fixture",
+        planted=planted_region,
+    )
+
+    # Synthetic UNet/DiT run with 9 architectural sites + >1000 noise leaf modules.
+    arch_vector_sites = [
+        ("down_blocks.0", "down_blocks.0", "spatial"),
+        ("mid_block", "mid_block", "spatial"),
+        ("up_blocks.0", "up_blocks.0", "spatial"),
+        ("up_blocks.0.attentions.0.transformer_blocks.0.attn2.to_k", "up_blocks.0", "text_key"),
+        ("text_encoder", "text_encoder", "text_conditioning.content"),
+        ("unet", "unet", "model_prediction"),
+        ("transformer_blocks.0", "transformer_blocks.0", "image_tokens"),
+        ("single_transformer_blocks.0.attn", "single_transformer_blocks.0", "joint_attention"),
+    ]
+    noise_leaves = []
+    for i in range(175):
+        noise_leaves.extend(
+            [
+                (f"unet.down_blocks.0.resnets.{i}.SiLU", "down_blocks.0", "module_output"),
+                (f"unet.down_blocks.0.resnets.{i}.GroupNorm", "down_blocks.0", "module_output"),
+                (f"unet.down_blocks.0.resnets.{i}.Conv2d", "down_blocks.0", "module_output"),
+                (f"unet.up_blocks.0.attentions.{i}.transformer_blocks.0.norm1", "up_blocks.0", "module_output"),
+                (f"unet.up_blocks.0.attentions.{i}.transformer_blocks.0.ff.net.0.proj", "up_blocks.0", "module_output"),
+                (f"unet.up_blocks.0.resnets.{i}.conv1", "up_blocks.0", "module_output"),
+            ]
+        )
+    assert len(noise_leaves) > 1000
+
+    cases = paired_cases(n=32)
+    for row in cases:
+        sign = 1.0 if row["role"] == "target" else -1.0
+        regions = []
+        for mod, blk, strm in arch_vector_sites:
+            is_signal = mod == "up_blocks.0.attentions.0.transformer_blocks.0.attn2.to_k"
+            vec = [sign, -sign] if is_signal else [1.0, 0.0]
+            regions.append(
+                {
+                    "module": mod,
+                    "block": blk,
+                    "stream": strm,
+                    "noise_interval": "middle",
+                    "mean": 0.0,
+                    "rms": 1.0,
+                    "directional": vec,
+                    "directional_layout": "two-channel test",
+                }
+            )
+        # Scalar-only architectural site (no directional): retained in regions under architectural scope.
+        regions.append(
+            {
+                "module": "unet.encoder_hid_proj",
+                "block": "encoder_hid_proj",
+                "stream": "text_conditioning",
+                "noise_interval": "middle",
+                "mean": 4.0 if row["role"] == "target" else 0.0,
+                "rms": 2.0,
+            }
+        )
+        for mod, blk, strm in noise_leaves:
+            regions.append(
+                {
+                    "module": mod,
+                    "block": blk,
+                    "stream": strm,
+                    "noise_interval": "middle",
+                    "mean": 0.5,
+                    "rms": 0.5,
+                    "directional": [1.0, 0.0],
+                    "directional_layout": "two-channel test",
+                }
+            )
+        row["regions"] = regions
+
+    scoped = compare_runs(cases, hypothesis_scope="architectural")
+    assert scoped == compare_runs(list(reversed(cases)), hypothesis_scope="architectural")
+    assert scoped["method"]["hypothesis_scope"] == "architectural"
+    # 1 scalar-only architectural site (unet.encoder_hid_proj) + 8 directional architectural sites = 9
+    assert len(scoped["regions"]) == 1
+    assert scoped["regions"][0]["module"] == "unet.encoder_hid_proj"
+    assert scoped["regions"][0]["evidence"] == "Associated region"
+    assert len(scoped["subspaces"]) == len(arch_vector_sites)
+    assert scoped["method"]["holm_hypotheses"] == len(arch_vector_sites) + 1
+    assert any(
+        r["module"] == "unet" and r["stream"] == "model_prediction"
+        for r in scoped["subspaces"]
+    )
+    hit = next(
+        r
+        for r in scoped["subspaces"]
+        if r["module"] == "up_blocks.0.attentions.0.transformer_blocks.0.attn2.to_k"
+    )
+    assert hit["evidence"] == "Associated subspace"
+    assert scoped["provisional_subspaces"] == []
+
+    # Backward-compatible hypothesis_scope="all" keeps every leaf and scalar row.
+    unscoped = compare_runs(cases, hypothesis_scope="all")
+    assert unscoped["method"]["hypothesis_scope"] == "all"
+    expected_total_sites = len(arch_vector_sites) + 1 + len(noise_leaves)
+    assert len(unscoped["regions"]) == expected_total_sites
+    assert len(unscoped["subspaces"]) == len(arch_vector_sites) + len(noise_leaves)
+    assert unscoped["method"]["holm_hypotheses"] == len(unscoped["regions"]) + len(unscoped["subspaces"])
+
+    # Fixture backend / planted site preserves scalar rows even when directional is present.
+    fixture_cases = paired_cases(n=32)
+    for row in fixture_cases:
+        val = 4.0 if row["role"] == "target" else 0.0
+        row["regions"] = [
+            {
+                "module": planted_region["module"],
+                "block": planted_region["block"],
+                "stream": planted_region["stream"],
+                "noise_interval": planted_region["noise_interval"],
+                "mean": val,
+                "rms": 1.0,
+                "directional": [1.0, -1.0] if row["role"] == "target" else [-1.0, 1.0],
+                "directional_layout": "fixture test",
+            },
+            {
+                "module": "unet.mid_block",
+                "block": "mid_block",
+                "stream": "spatial",
+                "noise_interval": "middle",
+                "mean": 1.0,
+                "rms": 1.0,
+                "directional": [1.0, 0.0],
+                "directional_layout": "fixture test",
+            },
+            {
+                "module": "denoiser.down_blocks.0.Tanh",
+                "block": "down_blocks.0",
+                "stream": "image",
+                "noise_interval": "middle",
+                "mean": 1.0,
+                "rms": 1.0,
+            },
+        ]
+    fixture_report = compare_runs(
+        fixture_cases,
+        hypothesis_scope="architectural",
+        backend="fixture",
+        planted=planted_region,
+    )
+    assert {r["module"] for r in fixture_report["regions"]} == {
+        planted_region["module"],
+        "unet.mid_block",
+    }
+    assert next(
+        r for r in fixture_report["regions"] if r["module"] == planted_region["module"]
+    )["evidence"] == "Associated region"
+    assert {r["module"] for r in fixture_report["subspaces"]} == {
+        planted_region["module"],
+        "unet.mid_block",
+    }
+
+    # Planted site preserves scalar rows even when backend != "fixture", while non-planted
+    # architectural sites with directional are still deduplicated.
+    planted_only_report = compare_runs(
+        fixture_cases,
+        hypothesis_scope="architectural",
+        backend="unet",
+        planted=planted_region,
+    )
+    assert [r["module"] for r in planted_only_report["regions"]] == [planted_region["module"]]
+    assert {r["module"] for r in planted_only_report["subspaces"]} == {
+        planted_region["module"],
+        "unet.mid_block",
+    }
+
+    with pytest.raises(ValueError, match="hypothesis_scope"):
+        compare_runs(cases, hypothesis_scope="invalid")

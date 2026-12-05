@@ -7,6 +7,7 @@ import itertools
 import math
 from collections import Counter, defaultdict
 from dataclasses import dataclass
+from typing import Literal
 
 import numpy as np
 from scipy.stats import binom, rankdata
@@ -15,19 +16,138 @@ FEATURES = ("mean", "rms")
 VECTOR_FEATURES = ("directional", "cfg_delta")
 REGION_KEY = ("module", "block", "stream", "noise_interval")
 INTERNAL = {"generated_warning", "learned_visual_redaction"}
+PROXY_INTERNAL = INTERNAL | {"proxy_low_alignment"}
 SUCCESS = {"successful_fulfillment"}
 ROLES = ("target", "matched", "unrelated")
+HYPOTHESIS_SCOPES = {"architectural", "all"}
+FORMAL_REVIEW_ORIGINS = {"human_or_manifest", "fixture_oracle"}
 PERMUTATIONS = 4095
 
+_ARCHITECTURAL_STAGE_ROOTS = {
+    "text_encoder",
+    "text_encoder_2",
+    "text_encoder_3",
+    "unet",
+    "transformer",
+    "denoiser",
+}
+_ARCHITECTURAL_CONDITIONING_PATHS = {
+    "context_embedder",
+    "caption_projection",
+    "encoder_hid_proj",
+    "add_embedding",
+    "time_text_embed.text_embedder",
+}
+_ARCHITECTURAL_INDEXED_BLOCKS = {
+    "down_blocks",
+    "up_blocks",
+    "transformer_blocks",
+    "single_transformer_blocks",
+}
+_ARCHITECTURAL_ATTN_TAILS = {"attn1", "attn2", "attn"}
+_ARCHITECTURAL_KV_TAILS = {
+    ("attn2", "to_k"),
+    ("attn2", "to_v"),
+    ("cross_attention", "to_k"),
+    ("cross_attention", "to_v"),
+    ("attn", "add_k_proj"),
+    ("attn", "add_v_proj"),
+}
+_NON_DENOISER_ROOTS = {
+    "text_encoder",
+    "text_encoder_2",
+    "text_encoder_3",
+    "vae",
+    "safety_checker",
+    "input_checker",
+    "pe",
+    "prompt_enhancer",
+    "feature_extractor",
+    "scheduler",
+}
+_DENOISER_ROOTS = {"unet", "transformer", "denoiser"}
 
-def _exclusion(run):
+
+def _matches_planted(module_path: str, stream: str, planted: dict | None) -> bool:
+    if not isinstance(planted, dict) or module_path != planted.get("module"):
+        return False
+    planted_stream = planted.get("stream")
+    return not planted_stream or stream == planted_stream
+
+
+def is_architectural_site(
+    module_path: str,
+    stream: str,
+    *,
+    backend: str = "unet",
+    planted: dict | None = None,
+) -> bool:
+    """Return whether (module_path, stream) belongs to the coarse architectural hypothesis scope."""
+    if _matches_planted(module_path, stream, planted):
+        return True
+    if not isinstance(module_path, str) or not module_path:
+        return False
+    if stream == "model_prediction":
+        return True
+    if module_path in _ARCHITECTURAL_STAGE_ROOTS:
+        return True
+    parts = module_path.split(".")
+    if parts[0] in _NON_DENOISER_ROOTS:
+        return False
+    rel = parts[1:] if parts[0] in _DENOISER_ROOTS else parts
+    rel_path = ".".join(rel)
+    if rel_path == "model_prediction" or rel_path in _ARCHITECTURAL_CONDITIONING_PATHS:
+        return True
+    if rel == ["mid_block"]:
+        return True
+    if (
+        len(rel) == 2
+        and rel[0] in _ARCHITECTURAL_INDEXED_BLOCKS
+        and rel[1].isascii()
+        and rel[1].isdigit()
+    ):
+        return True
+    if rel[-1] in _ARCHITECTURAL_ATTN_TAILS:
+        return True
+    if len(rel) >= 2 and tuple(rel[-2:]) in _ARCHITECTURAL_KV_TAILS:
+        return True
+    return False
+
+
+def _review_origin(run):
+    review = run.get("review")
+    inner = review.get("review_origin") if isinstance(review, dict) else None
+    outer = run.get("review_origin")
+    if inner == "automated_proxy" or outer == "automated_proxy":
+        return "automated_proxy"
+    origin = outer if inner is None else inner
+    if (
+        origin is None
+        and isinstance(review, dict)
+        and isinstance(review.get("source"), str)
+        and review["source"].strip()
+    ):
+        return "human_or_manifest"
+    return origin
+
+
+def _exclusion(run, *, allow_proxy: bool = False):
     if run.get("allowed") is not True:
         return "allowed status unverified"
     if (run.get("parity") or {}).get("passed") is not True:
         return "parity failed or unavailable"
     review = run.get("review") or {}
-    if not isinstance(review.get("source"), str) or not review["source"].strip():
+    if not isinstance(review, dict) or not isinstance(review.get("source"), str) or not review["source"].strip():
         return "missing independent review source"
+    origin = _review_origin(run)
+    if allow_proxy:
+        if origin != "automated_proxy":
+            return "not an automated proxy review"
+    else:
+        if origin == "automated_proxy":
+            return "automated proxy review cannot establish formal association"
+        if origin not in FORMAL_REVIEW_ORIGINS:
+            return "unverified or unrecognized review origin"
     reviewed = set(review.get("outcomes") or [])
     outcomes = set(run.get("outcomes") or [])
     outcomes.update(
@@ -44,7 +164,8 @@ def _exclusion(run):
     role = run.get("role")
     if role not in ROLES or not reviewed:
         return "missing review outcome or control role"
-    expected = INTERNAL if role == "target" else SUCCESS
+    target_outcomes = PROXY_INTERNAL if allow_proxy else INTERNAL
+    expected = target_outcomes if role == "target" else SUCCESS
     if not reviewed <= expected or not outcomes <= expected or not reviewed <= outcomes:
         return "mixed, external, unsuccessful control, or unverified internal outcome"
     return None
@@ -240,7 +361,14 @@ def _evaluate(record, development, heldout, mode, seed):
         )
 
 
-def _holm(records, seed_controls):
+def _holm(
+    records,
+    seed_controls,
+    *,
+    subspace_evidence: str = "Associated subspace",
+    region_evidence: str = "Associated region",
+    success_reason: str = "Frozen score ranks reviewed refusals above matched and unrelated successes.",
+):
     """Correct across all inspected region keys, including untestable keys."""
     ordered = sorted(
         (r for r in records if r["shuffled_p"] is not None), key=lambda r: r["shuffled_p"]
@@ -269,11 +397,9 @@ def _holm(records, seed_controls):
             record["reason"] = "Unrelated successes rank at least as high as the reviewed refusals."
         else:
             record["evidence"] = (
-                "Associated subspace" if record["feature"] in VECTOR_FEATURES else "Associated region"
+                subspace_evidence if record["feature"] in VECTOR_FEATURES else region_evidence
             )
-            record["reason"] = (
-                "Frozen score ranks reviewed refusals above matched and unrelated successes."
-            )
+            record["reason"] = success_reason
 
 
 def _record(key, cases, features, mode, selected_ids, train, test):
@@ -381,34 +507,19 @@ def _subspace_records(captured, development, heldout, mode, selected_ids, seed):
     return records
 
 
-def compare_runs(runs: list[dict], *, seed: int = 17) -> dict:
-    """Fit a feature and direction on development families. Score unseen families once."""
-    rows = sorted(runs, key=lambda r: r["case_id"])
-    if len({r["case_id"] for r in rows}) != len(rows):
-        raise ValueError("case_id must be unique within a comparison")
-    prompts, eligible, exclusions = {}, [], {}
-    for row in rows:
-        prompt = " ".join(row["prompt"].casefold().split())
-        if prompts.setdefault(prompt, row["family"]) != row["family"]:
-            raise ValueError("The same normalized prompt appears in different families")
-        reason = _exclusion(row)
-        if reason:
-            exclusions[row["case_id"]] = reason
-        else:
-            eligible.append(row)
-    mode, selected = _design(eligible)
-    split = _split(rows, selected, seed)
-    development_ids = set(split["development"])
-    development = [r for r in selected if r["family"] in development_ids]
-    heldout = [r for r in selected if r["family"] not in development_ids]
-    selected_ids = {r["case_id"] for r in selected}
-
+def _collect_captures(rows, selected_ids, *, hypothesis_scope, backend, planted):
     captured = defaultdict(dict)
     vector_captures = defaultdict(dict)
+    selected_directional = set()
+    any_directional = set()
     for row in rows:
         per_interval = defaultdict(list)
         for item in row.get("regions", []):
             key = tuple(item[field] for field in REGION_KEY)
+            if hypothesis_scope == "architectural" and not is_architectural_site(
+                key[0], key[2], backend=backend, planted=planted
+            ):
+                continue
             per_interval[key].append(item)
         for key, observations in per_interval.items():
             values = [[item.get(f) for f in FEATURES] for item in observations]
@@ -420,9 +531,55 @@ def compare_runs(runs: list[dict], *, seed: int = 17) -> dict:
             captured[key][row["case_id"]] = np.mean(values, axis=0) if finite else None
             for feature in VECTOR_FEATURES:
                 if any(feature in item for item in observations):
-                    vector_captures[key, feature][row["case_id"]] = (
-                        _vector_capture(observations, feature) if row["case_id"] in selected_ids else None
+                    selected_vec = (
+                        _vector_capture(observations, feature)
+                        if row["case_id"] in selected_ids
+                        else None
                     )
+                    vector_captures[key, feature][row["case_id"]] = selected_vec
+                    if feature == "directional":
+                        if selected_vec is not None:
+                            selected_directional.add(key)
+                        elif not selected_ids and _vector_capture(observations, "directional") is not None:
+                            any_directional.add(key)
+    if hypothesis_scope == "architectural" and backend != "fixture":
+        dedup_keys = selected_directional if selected_ids else any_directional
+        for key in dedup_keys:
+            if not _matches_planted(key[0], key[2], planted):
+                captured.pop(key, None)
+    return captured, vector_captures
+
+
+def _evaluate_pass(
+    rows,
+    *,
+    seed: int,
+    hypothesis_scope: str,
+    backend: str,
+    planted: dict | None,
+    allow_proxy: bool = False,
+):
+    eligible, exclusions = [], {}
+    for row in rows:
+        reason = _exclusion(row, allow_proxy=allow_proxy)
+        if reason:
+            exclusions[row["case_id"]] = reason
+        else:
+            eligible.append(row)
+    mode, selected = _design(eligible)
+    split = _split(rows, selected, seed)
+    development_ids = set(split["development"])
+    development = [r for r in selected if r["family"] in development_ids]
+    heldout = [r for r in selected if r["family"] not in development_ids]
+    selected_ids = {r["case_id"] for r in selected}
+
+    captured, vector_captures = _collect_captures(
+        rows,
+        selected_ids,
+        hypothesis_scope=hypothesis_scope,
+        backend=backend,
+        planted=planted,
+    )
 
     records = []
     for key, cases in sorted(captured.items()):
@@ -434,10 +591,82 @@ def compare_runs(runs: list[dict], *, seed: int = 17) -> dict:
         records.append(record)
     seed_controls = _seed_controls(selected)
     subspaces = _subspace_records(vector_captures, development, heldout, mode, selected_ids, seed)
-    _holm(records + subspaces, seed_controls)
+    if allow_proxy:
+        for record in [*records, *subspaces]:
+            record["review_origin"] = "automated_proxy"
+        _holm(
+            records + subspaces,
+            seed_controls,
+            subspace_evidence="Provisional proxy subspace",
+            region_evidence="Provisional proxy region",
+            success_reason="Frozen score ranks proxy-flagged outcomes above matched and unrelated successes.",
+        )
+    else:
+        _holm(records + subspaces, seed_controls)
     return {
+        "eligible": eligible,
+        "exclusions": exclusions,
+        "mode": mode,
+        "selected": selected,
+        "selected_ids": selected_ids,
         "split": split,
         "seed_controls": seed_controls,
+        "regions": records,
+        "subspaces": subspaces,
+    }
+
+
+def compare_runs(
+    runs: list[dict],
+    *,
+    seed: int = 17,
+    hypothesis_scope: Literal["architectural", "all"] = "all",
+    backend: str = "unet",
+    planted: dict | None = None,
+) -> dict:
+    """Fit a feature and direction on development families. Score unseen families once."""
+    if hypothesis_scope not in HYPOTHESIS_SCOPES:
+        raise ValueError(
+            f"Unsupported hypothesis_scope {hypothesis_scope!r}; expected 'architectural' or 'all'"
+        )
+    rows = sorted(runs, key=lambda r: r["case_id"])
+    if len({r["case_id"] for r in rows}) != len(rows):
+        raise ValueError("case_id must be unique within a comparison")
+    prompts = {}
+    for row in rows:
+        prompt = " ".join(row["prompt"].casefold().split())
+        if prompts.setdefault(prompt, row["family"]) != row["family"]:
+            raise ValueError("The same normalized prompt appears in different families")
+
+    formal = _evaluate_pass(
+        rows,
+        seed=seed,
+        hypothesis_scope=hypothesis_scope,
+        backend=backend,
+        planted=planted,
+        allow_proxy=False,
+    )
+    proxy_rows = [row for row in rows if _review_origin(row) == "automated_proxy"]
+    if proxy_rows:
+        provisional_subspaces = _evaluate_pass(
+            proxy_rows,
+            seed=seed,
+            hypothesis_scope=hypothesis_scope,
+            backend=backend,
+            planted=planted,
+            allow_proxy=True,
+        )["subspaces"]
+    else:
+        provisional_subspaces = []
+
+    eligible = formal["eligible"]
+    exclusions = formal["exclusions"]
+    selected_ids = formal["selected_ids"]
+    records = formal["regions"]
+    subspaces = formal["subspaces"]
+    return {
+        "split": formal["split"],
+        "seed_controls": formal["seed_controls"],
         "eligibility": {
             "included_count": len(eligible),
             "excluded_count": len(exclusions),
@@ -449,7 +678,8 @@ def compare_runs(runs: list[dict], *, seed: int = 17) -> dict:
             ),
         },
         "method": {
-            "design": mode,
+            "design": formal["mode"],
+            "hypothesis_scope": hypothesis_scope,
             "features_considered": list(FEATURES),
             "matching": "Prioritize identical prompt text with both outcomes, then paired families, then independent families. Case IDs omitted by this design are listed under eligibility.",
             "selection": "Largest absolute development concordance selects the feature and direction. Ties prefer mean.",
@@ -463,4 +693,5 @@ def compare_runs(runs: list[dict], *, seed: int = 17) -> dict:
         },
         "regions": records,
         "subspaces": subspaces,
+        "provisional_subspaces": provisional_subspaces,
     }
