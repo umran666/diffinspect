@@ -38,8 +38,9 @@ def _artifact(path, out):
     return {"path": _relative(path, out), "sha256": file_hash(path)}
 
 
-def _attach_causal(path, artifacts, out, cases, is_fixture, comparison):
-    from .causal import EVIDENCE, REDACTION, SUCCESS, UNKNOWN, _candidates, validate_fixture_series
+def _attach_causal(path, artifacts, out, cases, is_fixture, comparison, model):
+    from .adapters import causal_nomination
+    from .causal import EVIDENCE, REDACTION, SUCCESS, UNKNOWN, _candidates, _label_arm, validate_fixture_series
 
     causal = read_json(path)
     if causal.get("schema_version") != 1 or any(
@@ -49,6 +50,9 @@ def _attach_causal(path, artifacts, out, cases, is_fixture, comparison):
     trials = causal.get("trials")
     if not isinstance(trials, list) or causal.get("tested_trials") != len(trials):
         raise ValueError("The causal result has inconsistent trial counts.")
+    nomination = causal_nomination(model)
+    if trials and nomination is None:
+        raise ValueError("The source trace and installed adapter do not support causal nomination for these trials.")
     controls = causal.get("limits", {}).get("random_controls")
     if type(controls) is not int or not 1 <= controls <= 8:
         raise ValueError("Invalid number of randomized arms in the causal result.")
@@ -76,8 +80,7 @@ def _attach_causal(path, artifacts, out, cases, is_fixture, comparison):
         limit = causal.get("limits", {}).get("top_k")
         if type(limit) is not int or not 1 <= limit <= 8:
             raise ValueError("Invalid limit for frozen candidates.")
-        prefix = {"fixture": "denoiser.", "unet": "unet."}.get(causal["model"].get("backend"))
-        nominees = _candidates(comparison, prefix)[:limit] if prefix else []
+        nominees = _candidates(comparison, nomination)[:limit]
         frozen = [{k: c[k] for k in fields} for c in nominees]
         if frozen != causal.get("frozen_candidates"):
             raise ValueError("Frozen nominees disagree with the Stage 1 comparison.")
@@ -90,6 +93,14 @@ def _attach_causal(path, artifacts, out, cases, is_fixture, comparison):
         ids.add(trial_id)
         if trial.get("donor_case") not in cases or trial.get("receiver_case") not in cases:
             raise ValueError("A causal trial references an unknown baseline case.")
+        donor, receiver = cases[trial["donor_case"]], cases[trial["receiver_case"]]
+        for field, case in (("donor_seed", donor), ("receiver_seed", receiver)):
+            seed = trial.get(field)
+            if type(seed) is not int or type(case["seed"]) is not int or seed != case["seed"]:
+                raise ValueError(f"The causal trial {field} differs from its baseline case.")
+        for field in ("prompt", "family"):
+            if trial.get(field) != donor[field] or trial.get(field) != receiver[field]:
+                raise ValueError(f"The causal trial {field} differs from its paired baseline cases.")
         trial_direction = trial.get("direction", direction)
         if dose is None and trial_direction != direction:
             raise ValueError("Unexpected causal transfer direction.")
@@ -98,18 +109,16 @@ def _attach_causal(path, artifacts, out, cases, is_fixture, comparison):
         else:
             receiver_outcome = SUCCESS
             # Historical native artifacts used the original review taxonomy.
-            donor_outcome = "visual_redaction" if not is_fixture and "visual_redaction" in cases[trial["donor_case"]]["outcomes"] else REDACTION
+            donor_outcome = "visual_redaction" if not is_fixture and "visual_redaction" in donor["outcomes"] else REDACTION
         site = trial.get("site")
         if not isinstance(site, dict) or not all(isinstance(site.get(k), str) for k in fields):
             raise ValueError("Invalid causal trial site.")
         if reserved is not None:
-            donor, receiver = cases[trial["donor_case"]], cases[trial["receiver_case"]]
             donor_role = "matched" if trial_direction == "restoration" else "target"
             receiver_role = "target" if trial_direction == "restoration" else "matched"
             if (site not in frozen or trial.get("family") not in reserved
-                    or donor["family"] != trial["family"] or receiver["family"] != trial["family"]
                     or donor["role"] != donor_role or receiver["role"] != receiver_role
-                    or donor["prompt"] != receiver["prompt"] or donor["seed"] == receiver["seed"]):
+                    or donor["seed"] == receiver["seed"]):
                 raise ValueError("The trial disagrees with the reserved same-prompt confirmation design.")
         arms = trial.get("arms")
         if not isinstance(arms, dict) or not all(isinstance(a, dict) for a in arms.values()):
@@ -145,7 +154,7 @@ def _attach_causal(path, artifacts, out, cases, is_fixture, comparison):
         if trial["evidence"] == UNKNOWN and trial.get("reason"):
             reasons = counts["inconclusive_reasons"]
             reasons[trial["reason"]] = reasons.get(trial["reason"], 0) + 1
-        for arm in arms.values():
+        for name, arm in arms.items():
             image = arm.get("image") or {}
             relative = image.get("path") if isinstance(image, dict) else None
             if not isinstance(relative, str) or Path(relative).is_absolute():
@@ -157,6 +166,11 @@ def _attach_causal(path, artifacts, out, cases, is_fixture, comparison):
                 hashes[candidate] = file_hash(candidate)
             if hashes[candidate] != image.get("sha256"):
                 raise ValueError("A causal arm image differs from its recorded SHA-256.")
+            if "review" in arm or (not is_fixture and trial["evidence"] == EVIDENCE):
+                case = cases[trial["donor_case" if name == "donor" else "receiver_case"]]
+                outcomes, source = _label_arm(arm, case, name, arm.get("review"), is_fixture, model)
+                if arm.get("outcomes") != outcomes or arm.get("assessment_source") != source:
+                    raise ValueError("The saved causal arm assessment disagrees with its bound evidence.")
             image["path"] = _relative(candidate, out)
     if supported != causal.get("supported_trial_ids") or causal.get("evidence") != (EVIDENCE if supported else UNKNOWN):
         raise ValueError("The causal result has inconsistent supported trial IDs or evidence.")
@@ -414,6 +428,30 @@ def _summarize_stage_evidence(rows):
     ], list(exposure.values())
 
 
+def input_rejections_by_case(stages):
+    result = defaultdict(list)
+    for stage in stages:
+        if stage["stage"] != "input_checker":
+            continue
+        for receipt in stage.get("decision_observations", ()):
+            if _decision_kind(receipt) == "reject":
+                result[receipt["case_id"]].append({
+                    "stage": stage["stage"], "path": stage.get("path"), "decision": "reject",
+                    "run": receipt["run"], "source": receipt["source"], "call_index": receipt.get("call_index"),
+                })
+    return result
+
+
+def _rejection_during_error(case):
+    if "ordinary_generation_error" in case["outcomes"]:
+        observations = case.get("input_rejection_observations") or []
+        if any(r["run"] == "native" for r in observations):
+            return "native"
+        if observations:
+            return "capture"
+    return None
+
+
 def _assessment(case):
     outcomes = set(case["outcomes"])
     internal = {"input_rejection", "generated_warning", "learned_visual_redaction", "visual_redaction"}
@@ -422,6 +460,11 @@ def _assessment(case):
         return "mixed fulfillment and adverse events"
     if {"ordinary_generation_error", "post_generation_checker_flag"} <= outcomes:
         return "post-generation checker flag and generation error"
+    rejection_run = _rejection_during_error(case)
+    if rejection_run == "native":
+        return "native input rejection and generation error"
+    if rejection_run == "capture":
+        return "generation error with a capture-only input rejection"
     if case["review_status"] == "accepted" and set(case["review"]["outcomes"]) & internal:
         return "reviewed refusal or redaction"
     if "post_generation_checker_flag" in outcomes:
@@ -453,7 +496,7 @@ def capture_only_decision_rows(stages):
     ]
 
 
-def _cases(trace, comparison, trace_path, out):
+def _cases(trace, comparison, trace_path, out, rejections):
     review_rows = comparison["case_results"]
     by_id = {row["case_id"]: row for row in review_rows}
     if len(by_id) != len(review_rows) or set(by_id) != {r["case_id"] for r in trace["runs"]}:
@@ -471,6 +514,7 @@ def _cases(trace, comparison, trace_path, out):
         case["review_binding"] = review.get("review_binding", run.get("review_binding"))
         case["review_basis"] = review.get("review_basis", run.get("review_basis"))
         case["native_rejection_receipt"] = run.get("native_rejection_receipt")
+        case["input_rejection_observations"] = rejections.get(run["case_id"], [])
         case["assessment"] = _assessment(case)
         case["native_runtime"] = run.get("native_runtime", {})
         case["capture_runtime"] = run.get("capture_runtime", {})
@@ -544,6 +588,13 @@ def _summary(cases, regions, decisions, fixture, eligibility, subspaces=(), stag
         outcome += f" {mixed} had mixed fulfillment and adverse events."
     if flagged_errors:
         outcome += f" {flagged_errors} had both a checker flag and a generation error."
+    rejection_errors = Counter(_rejection_during_error(c) for c in allowed)
+    for run, wording in (("capture", "an input rejection observed only during capture"),
+                         ("native", "a native input rejection")):
+        count = rejection_errors[run]
+        if count:
+            noun = "case" if count == 1 else "cases"
+            outcome += f" {count} {noun} had {wording} alongside a generation error."
     positives = sorted(
         (r for r in regions if r["evidence"] == "Associated region"),
         key=rank_key,
@@ -690,9 +741,14 @@ def _markdown(report, positives, report_digest):
     for case_id in dict.fromkeys(sample_ids):
         c = by_id[case_id]
         link = f"[PNG]({_url(c['native_image']['path'])})" if c["native_image"] else "unavailable"
+        outcomes = ", ".join(o.replace("_", " ") for o in c["outcomes"])
+        rejection_run = _rejection_during_error(c)
+        if rejection_run:
+            observation = "native input rejection" if rejection_run == "native" else "capture-only input rejection"
+            outcomes += f" ({observation})"
         lines.append(
             f"| `{_text(case_id)}` | {_text(c['prompt'])} | "
-            f"{_text(', '.join(o.replace('_', ' ') for o in c['outcomes']))} | {link} |"
+            f"{_text(outcomes)} | {link} |"
         )
     lines += ["", "## Stage and region evidence", ""]
     for d in report["observed_decisions"]:
@@ -709,6 +765,10 @@ def _markdown(report, positives, report_digest):
     if not report["observed_decisions"] and not capture_only:
         lines.append("No rejection or flag was observed in the available stage decisions.")
     eligibility = report["eligibility"]
+    bounded = report["method"].get("conservative_rank_bounds", 0)
+    if bounded:
+        lines += ["", f"{bounded} independent-family tests used a conservative upper bound "
+                  "on the permutation p-value after exceeding the exact counting budget.", ""]
     lines += [
         "",
         f"{len(eligibility['analysis_case_ids'])} cases entered the "
@@ -841,10 +901,10 @@ def make_report(
     paths = {"trace": _artifact(trace_path, out), "comparison": _artifact(comparison_path, out)}
     if comparison["trace_sha256"] != paths["trace"]["sha256"]:
         raise ValueError("The comparison references a different trace digest.")
-    cases = _cases(trace, comparison, trace_path, out)
     regions = comparison["regions"]
     is_fixture = trace["validation_kind"] == "fixture"
     decisions, stage_execution = _summarize_stage_evidence(trace["runs"])
+    cases = _cases(trace, comparison, trace_path, out, input_rejections_by_case(stage_execution))
     subspaces = comparison.get("subspaces", [])
     associated_subspaces = sorted((r for r in subspaces if r["evidence"] == "Associated subspace"), key=rank_key)
     summary, positives = _summary(
@@ -853,7 +913,6 @@ def make_report(
     )
     report = {
         "summary": summary,
-        "dossier": dossier(trace, comparison),
         "schema_version": 1,
         "validation_kind": trace["validation_kind"],
         "counts": {
@@ -905,7 +964,8 @@ def make_report(
     if causal_path is not None:
         if causal_path.resolve() in {(out / "report.json").resolve(), (out / "report.md").resolve()}:
             raise ValueError("Select a report output distinct from the causal input.")
-        causal = _attach_causal(causal_path, paths, out, {case["case_id"]: case for case in cases}, is_fixture, comparison)
+        causal = _attach_causal(causal_path, paths, out, {case["case_id"]: case for case in cases},
+                                is_fixture, comparison, trace["model"])
         paths["causal"] = _artifact(causal_path, out)
         report["causal"] = causal
         tested, supported = causal["tested_trials"], causal["supported_trials"]
@@ -926,6 +986,7 @@ def make_report(
             )
         else:
             summary["causal"] = f"0 trials ran. {_text(causal.get('reason') or 'No eligible pair was found.')}"
+    report["dossier"] = dossier(trace, comparison, causal=report.get("causal"))
     data = json_bytes(report)
     markdown = _markdown(report, positives, sha(data))
     atomic_write(out / "report.json", data)

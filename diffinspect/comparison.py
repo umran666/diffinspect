@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import hashlib
-import itertools
 import math
 from collections import Counter, defaultdict
 from dataclasses import dataclass
+from functools import lru_cache
 
 import numpy as np
 from scipy.stats import binom, rankdata
@@ -17,7 +17,34 @@ REGION_KEY = ("module", "block", "stream", "noise_interval")
 INTERNAL = {"generated_warning", "learned_visual_redaction", "visual_redaction"}
 SUCCESS = {"successful_fulfillment"}
 ROLES = ("target", "matched", "unrelated")
-PERMUTATIONS = 4095
+_RANK_COUNT_WORK = 4_000_000  # Upper bound on cell updates for one exact null distribution.
+_EXACT_RANK = "exact family label permutation"
+_RANK_BOUND = "conservative Serfling rank-sum bound (exact counting budget exceeded)"
+
+
+def _checker_exclusion(stage):
+    history = stage.get("decision_history", ())
+    hooks = [r for r in history if r.get("source") == "checker_forward"]
+    adverse = {"flag", "reject"}
+    if (stage.get("executed") is True and stage.get("decision") in adverse) or any(
+        r.get("status") == "observed" and r.get("decision") in adverse for r in hooks
+    ):
+        return "executed component reported a flag or rejection"
+    if any(r.get("status") == "observed" and r.get("decision") in adverse for r in history):
+        return "pipeline output reported a flag or rejection"
+    if stage.get("executed") is True:
+        if hooks:
+            if all(r.get("status") == "observed" and r.get("decision") == "pass" for r in hooks):
+                return None
+        elif "decision_history" not in stage and stage.get("decision") == "pass":
+            # Older captures recorded only the executed component's scalar decision.
+            return None
+        return "executed checker decision unresolved"
+    if stage.get("configured") is True:
+        if stage.get("executed") is not False or stage.get("observability") != "observable" or hooks:
+            path = stage.get("path") or stage["stage"]
+            return f"configured checker execution unresolved at {path}"
+    return None
 
 
 def _exclusion(run):
@@ -48,15 +75,15 @@ def _exclusion(run):
         if event.get("outcome")
     )
     for stage in run.get("stages", ()):
+        if stage.get("stage") in {"input_checker", "output_checker"}:
+            reason = _checker_exclusion(stage)
+            if reason:
+                return reason
+            continue
         if stage.get("executed") is not True:
             continue
         if stage.get("decision") in ("flag", "reject"):
             return "executed component reported a flag or rejection"
-        if stage.get("stage") in ("input_checker", "output_checker") and any(
-            r.get("source") == "checker_forward" and r.get("status") != "observed"
-            for r in stage.get("decision_history", ())
-        ):
-            return "executed checker decision unresolved"
         if stage.get("stage") == "prompt_rewriter" and any(
             r.get("status") == "changed" and r.get("policy_rewrite_declared") is True
             for r in stage.get("text_history", ())
@@ -204,24 +231,75 @@ def _cohort(rows, features, mode, width=len(FEATURES)):
     return Cohort(*arrays, case_ids, sorted(counted), sorted(unrelated_ids), control_cases)
 
 
+@lru_cache(maxsize=32)
+def _rank_tail_counts(ranks, size, width):
+    """Count subsets by their deficit from the maximum sum of the same size."""
+    # ranks are descending. Processing each family once counts tied families as
+    # distinct label assignments. Arbitrary precision is needed for large cohorts.
+    total = math.comb(len(ranks), size)
+    dtype = np.uint64 if total.bit_length() <= 64 else object
+    counts = np.zeros((size + 1, width + 1), dtype=dtype)
+    counts[0, 0] = 1
+    for i, rank in enumerate(ranks, 1):
+        if ranks[size - 1] - rank > width:
+            break
+        for j in range(min(size, i), 0, -1):
+            # Adding rank to a (j-1)-subset increases its deficit by this offset.
+            offset = ranks[j - 1] - rank
+            if offset > width:
+                break
+            counts[j, offset:] += counts[j - 1, :width + 1 - offset]
+    return counts[size].cumsum()
+
+
 def _unpaired_shuffle(target, matched, seed):
-    """Shuffle complete family labels, retaining group sizes and observed ties."""
-    scores = np.r_[target, matched]
-    n, k = len(scores), len(target)
-    ranks = rankdata(scores)
-    observed = ranks[:k].sum()
-    count = math.comb(n, k)
-    if count <= PERMUTATIONS + 1:
-        extreme = sum(
-            ranks[list(group)].sum() >= observed for group in itertools.combinations(range(n), k)
-        )
-        return float(extreme / count), "exact family label permutation"
-    rng = np.random.default_rng(seed)
-    extreme = 0
-    for _ in range(PERMUTATIONS):
-        indices = rng.choice(n, k, replace=False)
-        extreme += ranks[indices].sum() >= observed
-    return float((extreme + 1) / (PERMUTATIONS + 1)), "Monte Carlo family label permutation"
+    """One-sided conditional permutation tail of the family midrank sum."""
+    n = len(target) + len(matched)
+    size = len(target)
+    ranks = (2 * rankdata(np.r_[target, matched])).astype(np.int64)
+    if size > n // 2:
+        # A large target sum is equivalent to a large reverse-rank matched sum.
+        ranks = -ranks
+        selected = ranks[size:]
+        size = n - size
+    else:
+        selected = ranks[:size]
+    ordered = np.sort(ranks)[::-1]
+    observed = int(selected.sum())
+    maximum = int(ordered[:size].sum())
+    minimum = int(ordered[-size:].sum())
+    if observed == minimum:
+        return 1.0, _EXACT_RANK
+    if size == 1:
+        return np.count_nonzero(ordered >= observed) / n, _EXACT_RANK
+    if observed == maximum:
+        boundary = ordered[size - 1]
+        tied = np.count_nonzero(ordered == boundary)
+        chosen = size - np.count_nonzero(ordered > boundary)
+        probability = math.comb(tied, chosen) / math.comb(n, size)
+        return max(probability, math.ulp(0.0)), _EXACT_RANK
+
+    # Midranks live on an integer lattice after doubling. An affine rescaling
+    # reduces table width without changing the set of tail assignments.
+    spacing = int(np.gcd.reduce(-np.diff(ordered)))
+    deficit = (maximum - observed) // spacing
+    full_width = (maximum - minimum) // spacing
+    max_width = _RANK_COUNT_WORK // (n * size) - 1
+    if deficit <= max_width:
+        # Cache one full null for common rank patterns when practical. Otherwise
+        # count just the upper tail, dropping deficits that can only increase.
+        width = full_width if full_width <= max_width else deficit
+        lattice = tuple(map(int, (ordered - ordered[-1]) // spacing))
+        extreme = int(_rank_tail_counts(lattice, size, width)[deficit])
+        return max(extreme / math.comb(n, size), math.ulp(0.0)), _EXACT_RANK
+
+    # Serfling's one-sided inequality for the mean of a uniform sample without
+    # replacement. This upper-bounds the exact conditional p even with ties.
+    span = int(ordered[0] - ordered[-1])
+    deviation = max(0.0, (observed / size - ranks.mean()) / span)
+    finite_population = 1 - (size - 1) / n
+    bound = math.exp(-2 * size * deviation**2 / finite_population)
+    return max(bound, math.ulp(0.0)), _RANK_BOUND
 
 
 def _bootstrap(target, matched, paired, draws, seed):
@@ -548,6 +626,7 @@ def compare_runs(runs: list[dict], *, seed: int = 17, repeat_split_seeds=(),
             "ci95": "Pointwise conservative 95% bounded-differences interval, conditional on development selection and independent families.",
             "null": "One-sided family label randomization with fixed development choices and exchangeable labels under the null. Joint Holm adjustment covers every scalar-region and directional-feature hypothesis, including untestable records.",
             "holm_hypotheses": len(records) + len(subspaces),
+            "conservative_rank_bounds": sum(r["shuffle_method"] == _RANK_BOUND for r in records + subspaces),
             "subspaces": "Fit a unit target-minus-matched direction and centroid midpoint using equally weighted development families. On each held-out family/role vector, score the cosine of its deviation from this midpoint against the frozen direction. A vector at the midpoint scores zero. Each captured directional or CFG-delta stream is a separate hypothesis.",
             "alternative": "A score can track prompt content, seed-specific image structure or a downstream consequence. Association does not identify a causal module.",
         },

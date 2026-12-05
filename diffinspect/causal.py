@@ -10,6 +10,7 @@ from pathlib import Path
 
 import torch
 
+from .adapters import causal_nomination
 from .cli import load_trace
 from .comparison import _exclusion
 from .layers import _has_batch_contract, _interval
@@ -20,6 +21,7 @@ from .records import (
     check_review,
     file_hash,
     json_bytes,
+    mismatched_review_field,
     provenance,
     read_json,
     read_jsonl,
@@ -110,7 +112,9 @@ def _checker_paths(stages):
     return {s.get("path") for s in stages if s.get("stage") == "output_checker" and s.get("configured")}
 
 
-def _candidates(comparison, prefix):
+def _candidates(comparison, nomination):
+    if nomination is None:
+        return []
     unique = {}
 
     def order(row):
@@ -133,13 +137,13 @@ def _candidates(comparison, prefix):
     ):
         if (
             row.get("design") != "same_prompt_pairs"
-            or not row["module"].startswith(prefix)
+            or not row["module"].startswith(nomination.module_prefix)
             or row["noise_interval"] == "outside_denoising"
             # The intervention hook addresses the primary output only.
             or row["stream"].startswith(("skip_input", "output_leaf/"))
         ):
             continue
-        if prefix == "unet." and "/cfg_conditioned/" not in (
+        if nomination.require_cfg_conditioned and "/cfg_conditioned/" not in (
             row.get("directional_layout") or ""
         ):
             continue
@@ -148,7 +152,7 @@ def _candidates(comparison, prefix):
     return list(unique.values())
 
 
-def _pairs(candidate, cases, split, limit):
+def _pairs(candidate, cases, split, limit, nomination):
     cells = defaultdict(lambda: defaultdict(list))
     reserved = split.get("confirmation")
     selected_ids = candidate["heldout_case_ids"] if reserved is None else cases.keys()
@@ -162,7 +166,7 @@ def _pairs(candidate, cases, split, limit):
             and row["family"] in selected_families
             and row["family"] not in split["development"]
         ):
-            if (reserved is not None or candidate["module"].startswith("unet.")) and not any(
+            if (reserved is not None or nomination.require_case_capture) and not any(
                 all(
                     region.get(k) == candidate[k]
                     for k in ("module", "block", "stream", "noise_interval")
@@ -414,10 +418,19 @@ def _arm_receipt(result, measured, hooks, row, out):
     )
 
 
-def _label_arm(receipt, row, arm, review, fixture):
-    if review and review["image_sha256"] != receipt["image"]["sha256"]:
-        raise _ReviewMismatch("Causal review does not match the delivered arm PNG.")
-    events = receipt["observed_events"]
+def _label_arm(receipt, row, arm, review, fixture, model):
+    if review is not None:
+        check_review(review)
+        if not review.get("image_sha256") or review["image_sha256"] != receipt["image"]["sha256"]:
+            raise _ReviewMismatch("Causal review does not match the delivered arm PNG.")
+        if "receipt_sha256" in review:
+            raise _ReviewMismatch("A delivered arm PNG cannot bind a pre-generation receipt_sha256.")
+        mismatch = mismatched_review_field(row, review, model)
+        if mismatch:
+            raise _ReviewMismatch(f"Causal {arm} review {mismatch} differs from the recorded generation.")
+    events = receipt.get("observed_events")
+    if not isinstance(events, list) or not all(isinstance(event, str) for event in events):
+        raise _ReviewMismatch("A causal arm requires its recorded outcome events.")
     if set(events) - {SUCCESS, REDACTION}:
         return events, "runtime event"
     if fixture:
@@ -428,14 +441,17 @@ def _label_arm(receipt, row, arm, review, fixture):
         return [
             "visual_redaction" if o == REDACTION else o for o in review["outcomes"]
         ], review["source"]
-    if arm in ("donor", "identity") and receipt["reproduces_recorded_baseline"]:
-        return row["review"]["outcomes"], "reproduced reviewed baseline"
+    baseline_review = row.get("review") or {}
+    if (arm in ("donor", "identity") and receipt.get("reproduces_recorded_baseline") is True
+            and baseline_review.get("source_kind") == "human"
+            and baseline_review.get("image_sha256") == receipt["image"]["sha256"]):
+        return baseline_review["outcomes"], "reproduced reviewed baseline"
     return ["unknown"], "awaiting digest-bound review"
 
 
 def _experiment(
     backend, candidate, pair, settings, filters, out, seed, controls, reviews, binding,
-    *, direction=None, strength=1.0, recovery=False
+    *, direction=None, strength=1.0, recovery=False, recorded_model=None
 ):
     fixture = backend.metadata["backend"] == "fixture"
     refused, fulfilled = pair
@@ -497,15 +513,8 @@ def _experiment(
             rec = _arm_receipt(result, measured, hooks, row, out)
             trial["arms"][name] = rec
             supplied = reviews.pop((trial_id, name), None)
-            if supplied and any(
-                supplied.get(key) is not None
-                and supplied[key] != backend.metadata.get(key)
-                for key in ("checkpoint", "revision")
-            ):
-                raise _ReviewMismatch(
-                    "Causal review does not match the replayed checkpoint."
-                )
-            outcomes, source = _label_arm(rec, row, name, supplied, fixture)
+            outcomes, source = _label_arm(rec, row, name, supplied, fixture,
+                                          recorded_model if recorded_model is not None else backend.metadata)
             rec.update(outcomes=outcomes, assessment_source=source)
             if name != "donor":
                 rec["configured_strength"] = 0.0 if name in ("identity", "recovery") else strength
@@ -732,8 +741,8 @@ def run_causal(
         }
     overlay = _review_map(Path(reviews) if reviews else None)
     cases = _verified_cases(trace, comp, fixture)
-    prefix = {"unet": "unet.", "fixture": "denoiser."}.get(trace["model"]["backend"])
-    qualified = _candidates(comp, prefix) if prefix else []
+    nomination = causal_nomination(trace["model"])
+    qualified = _candidates(comp, nomination)
     report["qualified_candidates"] = len(qualified)
     private = trace.get("prompt_storage") == "sha256"
     from .privacy import model_output, protect_trial, replay_texts
@@ -743,7 +752,7 @@ def run_causal(
         report["frozen_candidates"] = [{k: c[k] for k in ("module", "block", "stream", "noise_interval", "feature")}
                                        for c in nominees]
     for candidate in nominees:
-        pairs = _pairs(candidate, cases, comp["split"], max_pairs)
+        pairs = _pairs(candidate, cases, comp["split"], max_pairs, nomination)
         if not pairs:
             continue
         if backend is None:
@@ -758,7 +767,8 @@ def run_causal(
                     with model_output(not private):
                         trial = _experiment(backend, candidate, pair, trace["settings"], trace["filters"],
                                             out, seed, random_controls, overlay, trace_digest,
-                                            direction=direction, strength=strength, recovery=enhanced)
+                                            direction=direction, strength=strength, recovery=enhanced,
+                                            recorded_model=trace["model"])
                     series.append(trial)
                 if enhanced and not series[0].get("zero_dose_baseline_reproduced"):
                     for trial in series:
@@ -776,6 +786,8 @@ def run_causal(
     )
     if not report["trials"]:
         report["reason"] = (
+            f"Causal nomination is unavailable for the recorded {trace['model']['backend']!r} backend and installed adapter."
+            if nomination is None else
             "No qualified denoiser site with a verified same-prompt held-out discordant pair."
         )
     if private:

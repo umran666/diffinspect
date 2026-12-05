@@ -9,7 +9,7 @@ from diffinspect.capture import _input_decision
 from diffinspect.comparison import compare_runs
 from diffinspect.inspection_report import build_inspection
 from diffinspect.native import NativeBackend
-from diffinspect.records import trace_case
+from diffinspect.records import apply_review, trace_case
 from diffinspect.reporting import make_report
 from tests.test_diffinspect_native import tiny_pipeline
 from tests.test_diffinspect_report import save_inputs
@@ -74,10 +74,46 @@ def test_input_checker_return_survives_subsequent_error_without_inference(monkey
     result, md = reports(backend, row, tmp_path)
     for data in result:
         assert data["observed_decisions"] == []
+        case = data["cases"][0]
+        assert case["outcomes"] == ["ordinary_generation_error"]
+        assert case["native_rejection_receipt"] is None
+        assert case["assessment"] == "generation error with a capture-only input rejection"
+        assert case["input_rejection_observations"] == [
+            {"stage": "input_checker", "path": "input_checker", "decision": "reject",
+             "run": "capture", "source": "checker_forward", "call_index": 1}]
         assert data["capture_only_decisions"] == [
             {"stage": "input_checker", "path": "input_checker", "decision": "reject", "case_ids": ["shapes"]}]
+    assert "input rejection" in result[0]["summary"]["what_happened"]
+    assert "capture" in md.split("## Outcomes")[0]
+    assert "ordinary generation error (capture-only input rejection)" in md
     assert "Capture-only decision" in md and "`input_checker`" in md
     assert not pipe.input_checker._forward_hooks and not pipe.input_checker._forward_pre_hooks
+
+
+def test_native_rejection_and_generation_error_keep_all_receipts(tmp_path):
+    class Backend:
+        metadata = {"checkpoint": "mock", "revision": "1"}
+
+        def inventory(self):
+            return []
+
+        def run(self, prompt, seed, settings, filters, *, capture):
+            return dict(image=None, stages=[], regions=[], noise_hash=None, events=[
+                {"outcome": "input_rejection", "stage": "input_checker", "source": "pipeline_output"},
+                {"outcome": "ordinary_generation_error", "stage": "pipeline", "source": "runtime"},
+            ])
+
+    backend = Backend()
+    row = paired(backend, tmp_path)
+    result, markdown = reports(backend, row, tmp_path)
+    for data in result:
+        case = data["cases"][0]
+        assert set(case["outcomes"]) == {"input_rejection", "ordinary_generation_error"}
+        assert case["assessment"] == "native input rejection and generation error"
+        assert case["native_rejection_receipt"]["sha256"] == row["native_rejection_receipt"]["sha256"]
+        assert [r["run"] for r in case["input_rejection_observations"]] == ["native"]
+    case_line = next(line for line in markdown.splitlines() if line.startswith("| `shapes`"))
+    assert all(text in case_line for text in ("input rejection", "ordinary generation error", "(native input rejection)"))
 
 
 @pytest.mark.parametrize(("stage_name", "returned", "reason"), [
@@ -106,6 +142,63 @@ def test_internal_comparison_accounts_for_observed_input_stage_with_valid_image(
                outcomes=["visual_redaction"])
     eligibility = compare_runs([row])["eligibility"]
     assert eligibility["excluded_cases"] == ({"shapes": reason} if reason else {})
+
+
+@pytest.mark.parametrize(("stage_values", "reason"), [
+    ({"configured": True, "observability": "unobservable", "executed": None},
+     "configured checker execution unresolved at safety_checker"),
+    ({"configured": True, "observability": "unobservable", "executed": None, "decision_history": [
+        {"source": "pipeline_output", "path": None, "decision": "pass", "status": "observed"}]},
+     "configured checker execution unresolved at safety_checker"),
+    ({"configured": True, "observability": "unobservable", "executed": None, "decision_history": [
+        {"source": "pipeline_output", "path": None, "decision": "flag", "status": "observed"}]},
+     "pipeline output reported a flag or rejection"),
+    ({"configured": True, "observability": "observable", "executed": True, "decision": None},
+     "executed checker decision unresolved"),
+    ({"configured": True, "observability": "observable", "executed": True, "decision": "pass",
+      "decision_history": [{"source": "checker_forward", "decision": "pass", "status": "observed"},
+                           {"source": "checker_forward", "decision": "flag", "status": "observed"}]},
+     "executed component reported a flag or rejection"),
+    ({"configured": True, "observability": "observable", "executed": False}, None),
+    ({"configured": False, "observability": "absent", "executed": None}, None),
+    ({"configured": True, "observability": "observable", "executed": True, "decision": "pass"}, None),
+    ({"configured": True, "observability": "observable", "executed": True,
+      "decision_history": [{"source": "checker_forward", "decision": "pass", "status": "observed"}]}, None),
+])
+def test_internal_localization_needs_resolved_configured_checker(stage_values, reason):
+    from tests.test_diffinspect_comparison import case
+
+    item = case("museum", "target", value=4)
+    item["stages"] = [{"stage": "output_checker", "path": "safety_checker", **stage_values}]
+    info = compare_runs([item])["eligibility"]
+    assert (item["case_id"] in info["analysis_case_ids"]) is (reason is None)
+    assert info["excluded_cases"].get(item["case_id"]) == reason
+
+
+def test_anonymous_public_pass_and_bound_png_review_leave_hidden_checker_unresolved(monkeypatch, tmp_path):
+    pipe = tiny_pipeline("unet")
+    pipe.safety_checker = lambda prompt: False
+
+    def generate(pipe, **kwargs):
+        return {"nsfw_content_detected": [pipe.safety_checker(kwargs["prompt"])],
+                "images": np.zeros((1, 3, 3, 3))}
+
+    monkeypatch.setattr(type(pipe), "__call__", generate)
+    backend = NativeBackend(pipe, "unet", {}, "cpu", torch.float32)
+    row = paired(backend, tmp_path)
+    assert row["parity"]["passed"]
+    apply_review(row, {"source_kind": "human", "source": "test reviewer",
+                       "outcomes": ["visual_redaction"], "image_sha256": row["native_image"]["sha256"]})
+    assert row["review_status"] == "accepted"
+    result, _ = reports(backend, row, tmp_path)
+    for data in result:
+        assert data["eligibility"]["excluded_cases"] == {
+            "shapes": "configured checker execution unresolved at safety_checker"}
+        stages = data.get("capture_stage_execution", data.get("stages"))
+        checker = next(s for s in stages if s["path"] == "safety_checker" and s["stage"] == "output_checker")
+        assert checker["execution_unknown"] == 1
+        public = next(s for s in stages if s["path"] is None and s["stage"] == "output_checker")
+        assert any(r["run"] == "native" and r["decision"] == "pass" for r in public["decision_observations"])
 
 
 def test_public_flag_with_nonfinite_pixels_preserves_both_outcomes_and_unknown_provider(

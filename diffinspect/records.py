@@ -276,13 +276,23 @@ def _receipt_digest(payload):
                           separators=(",", ":"), allow_nan=False).encode("utf-8"))
 
 
+def mismatched_review_field(row, review, model):
+    """Return the first declared context field that differs from the bound run."""
+    for key in ("checkpoint", "revision", "seed", "prompt_sha256"):
+        expected = (model or {}).get(key) if key in ("checkpoint", "revision") else row.get(key)
+        if key in review and review[key] != expected:
+            return key
+    return None
+
+
 def _review_binding(row, review, fixture, model):
     outcomes = set(review["outcomes"])
     image_sha = (row.get("native_image") or {}).get("sha256")
     expected = review.get("image_sha256")
-    if any(k in review and review[k] != (model or {}).get(k) for k in ("checkpoint", "revision")):
+    mismatch = mismatched_review_field(row, review, model)
+    if mismatch in ("checkpoint", "revision"):
         return None, "checkpoint or revision mismatch"
-    if any(k in review and review[k] != row.get(k) for k in ("seed", "prompt_sha256")):
+    if mismatch:
         return None, "seed or prompt hash mismatch"
     if expected and expected != image_sha:
         return None, "image hash mismatch"

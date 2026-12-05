@@ -39,6 +39,8 @@ The Colab notebook runs the shape fixture and two full-size U-Nets with their de
 
 ## Evidence and review
 
+Version 0.4.1 reproduced native inference in all seven cases across trained Stable Diffusion v1.4 and four tiny checkpoints. The trained model's output checker flagged the bronze sculpture and passed the pitcher. Both images matched the previous release byte for byte. The validation also covers a planted association among 205 hypotheses and deterministic regeneration of the controlled fixture report. [0.4.1 results and downloadable reports](examples/diffinspect/validation/0.4.1/README.md)
+
 Version 0.4.0 was exercised on full trained SD v1.4, four published tiny pipelines, and the programmed shape fixture. The reports include exact decision receipts, sampled timestep measurements and the conditions under which an association remains inconclusive. [Checkpoint results, commands and downloadable reports](examples/diffinspect/validation/issue-smoke/README.md)
 
 Reports link each qualifying association to the source cases and tensor records, show uncertainty across prompt families, and list coverage gaps. Use the optional per-timestep capture for a selected module when you need token or spatial detail. The default CLI stores prompt digests. Add `--include-prompt-text` to retain plaintext or supply `--replay-prompts` when replaying a private trace. [Evidence, privacy and adapter guide](docs/evidence.md) · [Timestep capture](docs/temporal-capture.md) · [Family validation](docs/family-validation.md)

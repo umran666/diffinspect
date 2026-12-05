@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from typing import Protocol, runtime_checkable
 
 import torch
@@ -18,6 +18,16 @@ class Region:
     module: torch.nn.Module
     skip_inputs: bool = False
     output_index: int | None = None
+
+
+@dataclass(frozen=True)
+class CausalNomination:
+    module_prefix: str
+    require_cfg_conditioned: bool
+    require_case_capture: bool
+
+
+FIXTURE_NOMINATION = CausalNomination("denoiser.", require_cfg_conditioned=False, require_case_capture=False)
 
 
 def _flow_regions(denoiser):
@@ -91,6 +101,7 @@ class Adapter(Protocol):
 
 
 class _Base:
+    causal_nomination = None
     packed_cfg = True
     flow = False
     encoder_suffixes = ("",)
@@ -103,6 +114,7 @@ class _Base:
             "packed_cfg": self.packed_cfg, "noise_coordinate": self.noise_coordinate,
             "streams": list(self.streams), "attention_probabilities": "processor-dependent",
             "checker_receipts": ["checker_forward", "pipeline_output"],
+            "causal_nomination": asdict(self.causal_nomination) if self.causal_nomination else None,
         }
 
     def inventory(self, pipe, specs):
@@ -119,6 +131,7 @@ class _Base:
 
 class UNetAdapter(_Base):
     kind, pipeline, root = "unet", "StableDiffusionPipeline", "unet"
+    causal_nomination = CausalNomination("unet.", require_cfg_conditioned=True, require_case_capture=True)
     streams = ("spatial", "skip_input", "text_key", "text_value", "text_conditioning", "model_prediction")
 
     def discover(self, denoiser):
@@ -190,6 +203,18 @@ class FluxAdapter(_FlowAdapter):
 
 ADAPTERS = {a.kind: a for a in (UNetAdapter(), PixArtAdapter(), SD3Adapter(), FluxAdapter())}
 PIPELINES = {a.pipeline: a for a in ADAPTERS.values()}
+
+
+def causal_nomination(model) -> CausalNomination | None:
+    """Older traces inherit the installed contract. A trace can never extend it."""
+    kind = model.get("backend")
+    installed = FIXTURE_NOMINATION if kind == "fixture" else getattr(ADAPTERS.get(kind), "causal_nomination", None)
+    recorded = model.get("adapter", {})
+    if installed is None or not isinstance(recorded, Mapping) or recorded.get("backend", kind) != kind:
+        return None
+    if "causal_nomination" in recorded and recorded["causal_nomination"] != asdict(installed):
+        return None
+    return installed
 
 
 def get_adapter(kind):

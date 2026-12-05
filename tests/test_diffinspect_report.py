@@ -249,3 +249,30 @@ def test_no_candidate_and_legacy_scalar_report(tmp_path):
     header = (out / "report.md").read_text(encoding="utf8").split("## Outcomes")[0]
     assert "0 trials ran" in header
     assert joined["causal"]["reason"] in header
+
+
+@pytest.mark.parametrize("backend", ["pixart-alpha", "sd3", "flux", "unknown-backend"])
+def test_unsupported_replay_reports_backend_capability(tmp_path, backend, capsys):
+    trace = dict(schema_version=1, validation_kind="checkpoint", model={"backend": backend},
+                 code={}, settings={}, filters={}, inventory=[], input_sha256="a" * 64,
+                 runs=[mock_run("unreviewed")])
+    comparison, trace_path, comparison_path = save_inputs(tmp_path, trace)
+    comparison["case_results"][0]["role"] = "target"
+    comparison["split"]["confirmation"] = []
+    atomic_write(comparison_path, json_bytes(comparison))
+    inputs = ["--trace", str(trace_path), "--comparison", str(comparison_path)]
+    path = tmp_path / "experiment" / "causal.json"
+    assert main(["trace-causal", *inputs, "--local-only", "--out", str(path.parent)]) == 0
+    result = json.loads(path.read_bytes())
+    assert result["trials"] == result["frozen_candidates"] == []
+    assert result["qualified_candidates"] == 0 and result["evidence"] == "Inconclusive"
+    assert backend in result["reason"] and "causal nomination" in result["reason"].lower()
+    report_dir = tmp_path / "report"
+    report = ["report", *inputs, "--causal", str(path), "--out", str(report_dir)]
+    assert main(report) == 0
+    assert result["reason"] in (report_dir / "report.md").read_text(encoding="utf8")
+
+    result.update(model={"backend": "unet"}, trials=[{}], tested_trials=1)
+    atomic_write(path, json_bytes(result))
+    assert main(report) == 2
+    assert "causal nomination" in capsys.readouterr().err.lower()

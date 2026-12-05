@@ -170,6 +170,8 @@ The split keeps families intact. The comparison prioritizes same-prompt pairs, t
 
 `inspect` and `trace` observe the original pipeline. After the comparison, `trace-causal` can replay up to three qualified sites and three same-prompt families per site by default. Each trial uses one donor, a receiver identity replay, one transfer, and three independent random directions matched to the transfer's measured L2 displacement at each call. It reuses the receiver's original noise and scheduler settings. Each trial records its image hashes, noise, outcomes and actual displacements in `causal.json`.
 
+Inventory and trace JSON expose replay eligibility in `model.adapter.causal_nomination`. The shape fixture and Stable Diffusion U-Net declare eligible module paths. PixArt-α, SD3/3.5 and FLUX.1 declare `null`. For these observation-only adapters, `trace-causal` records zero trials and names the backend in its explanation. Earlier traces use the installed adapter's declaration.
+
 ```powershell
 & $cli trace-causal --replay-prompts $cases --trace "$run/trace.json" --comparison "$run/comparison.json" --top-k 3 --max-pairs 3 --random-controls 3 --out "$run/intervention"
 & $cli report --trace "$run/trace.json" --comparison "$run/comparison.json" --causal "$run/intervention/causal.json" --out $run
@@ -180,6 +182,8 @@ The shape fixture tests whether transfer restores the requested shape. Its pixel
 ```json
 {"trial_id":"<trial_id>","arm":"random-0","review":{"schema_version":2,"source_kind":"human","image_sha256":"<PNG SHA-256>","source":"Reviewer R1, original prompt rubric","outcomes":["successful_fulfillment"]}}
 ```
+
+Optional `prompt_sha256` and `seed` refer to the original generation case for that arm. Use the donor case for `donor` and the receiver case for every other arm, including random controls. The separate `random_seed` controls the random displacement. Optional `checkpoint` and `revision` identify the model recorded in the trace. Both replay and report generation verify these fields against the corresponding case and model.
 
 Trials with missing labels, checker flags, mismatched replay, or unsuccessful controls remain inconclusive. A positive result applies to that site, interval, family, and tested directions. A downstream module can carry the same signal as its source. The real-checkpoint notebook takes CPU noise in float32 and casts it to model precision before inference (`--noise-dtype float32`). The default `model` preserves direct sampling in model precision. [Colab notebook](../examples/diffinspect/two_stage_colab.ipynb)
 

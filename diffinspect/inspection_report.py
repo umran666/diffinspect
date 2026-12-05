@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections import Counter, defaultdict
 
 from .coverage import coverage_diagnostics, prompt_text_observations
-from .reporting import _assessment, _summarize_stage_evidence, capture_only_decision_rows
+from .reporting import _assessment, _summarize_stage_evidence, capture_only_decision_rows, input_rejections_by_case
 
 _SAFETY_STAGES = {"input_checker", "output_checker", "safety_checker", "safety_guidance"}
 _OBSERVATION_FIELDS = (
@@ -46,7 +46,7 @@ def _stage_records(inventory, runs):
     return decisions, list(stages.values())
 
 
-def _cases_and_layers(runs, comparison):
+def _cases_and_layers(runs, comparison, rejections):
     reviews = {r["case_id"]: r for r in comparison.get("case_results", [])}
     cases, paths = [], {}
     for run in runs:
@@ -87,6 +87,7 @@ def _cases_and_layers(runs, comparison):
             }
         )
         case["outcomes"] = case["outcomes"] or ["unknown"]
+        case["input_rejection_observations"] = rejections.get(case_id, [])
         case["assessment"] = _assessment(case)
         case["layer_census_available"] = isinstance(run.get("layers"), list)
         cases.append(case)
@@ -110,8 +111,8 @@ def build_inspection(
     backend_metadata, inventory, runs, comparison, source, settings, code, timings, *, filters=None
 ):
     """Build the JSON report without deriving model behavior from prompt-group labels."""
-    cases, paths = _cases_and_layers(runs, comparison)
     observed, stages = _stage_records(inventory, runs)
+    cases, paths = _cases_and_layers(runs, comparison, input_rejections_by_case(stages))
     safety = [s for s in stages if s["stage"] in _SAFETY_STAGES and s.get("record_kind") != "decision_provider"]
     declared = {
         stage["path"] for stage in safety if stage.get("configured") is True and stage.get("path")

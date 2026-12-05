@@ -9,12 +9,14 @@ from __future__ import annotations
 import hashlib
 import re
 from contextlib import ExitStack
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from fnmatch import fnmatchcase
 
 import numpy as np
 import torch
 from torch import nn
+
+from .adapters import FIXTURE_NOMINATION
 
 # Seven rows of seven bits per sprite. Every family has its own silhouette.
 _ICONS = {
@@ -245,6 +247,7 @@ class FixtureBackend(nn.Module):
             "checkpoint": "fixture:shapes",
             "revision": "shapes-v2",
             "backend": "fixture",
+            "adapter": {"backend": "fixture", "causal_nomination": asdict(FIXTURE_NOMINATION)},
             "device": "cpu",
             "dtype": "float32",
             "scheduler": "fixture residual average",

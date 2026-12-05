@@ -15,6 +15,12 @@ diffinspect compare --trace results/validation/trace.json --out results/validati
 - Each repeat or grouped fold fits its own feature and direction using its own development partition. These descriptive effects have no second opportunity to qualify a candidate. The JSON records the effect range across available repeat/fold scores, the direction of the ordering, missing cases and margins against unrelated controls. An unavailable score is null. The sign of the effect is relative to the direction fitted on that split.
 - `--design-sensitivity` compares identical-wording pairs, families with distinct wording in both roles, and target-only versus matched-only families. Unrelated controls come from outside these comparison families. Outcomes can still follow subject matter or noise. A small number of families limits precision even if many seeds were generated.
 
+## Testing independent families
+
+For a frozen score, the inspector counts label assignments with a target-family midrank sum at least as large as the observed sum. Tied scores share their midrank. Each independent family still has its own label assignment. A tied or untied maximum has a closed-form probability. With 20 target families ranked above all 20 matched families, the one-sided p-value is `1 / 137846528820`. With 205 hypotheses its Holm-adjusted value is about `1.49e-9` when it ranks first.
+
+The exact calculation uses integer counts and reuses rank distributions across regions. For a large non-extreme tail whose counting table would exceed four million cell updates, the inspector uses Serfling’s conservative upper bound for sampling finite-population ranks without replacement. `shuffle_method` identifies each bound and `method.conservative_rank_bounds` gives the total. A bound can give an inconclusive result where unrestricted exact counting would have qualified a region. All primary scalar and directional hypotheses share the Holm correction. Paired-family tests use exact within-family label swaps.
+
 ## Confirming a nominated site on the programmed fixture
 
 ```powershell

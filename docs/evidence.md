@@ -4,11 +4,19 @@ Start with the first four lines of findings in `report.md`. The native decision 
 
 The JSON field `dossier.ranked_candidates` sorts qualifying regions and subspaces by ascending Holm-adjusted p, descending held-out effect and descending family count. Each row points into `comparison.json` and into the contributing cases' `trace.json` records. Use the exclusion pointer in the same row for cases omitted from the cohort. Coverage diagnostics list missing, sampled and unobservable paths. The model fingerprint uses the resolved revision. The configuration fingerprint covers the adapter, scheduler, precision, filters, inputs, split, analysis choices and available source digests. The artifact hashes also bind the recorded outputs and timings.
 
+When a report includes controlled trials, `dossier.configuration_sha256` also covers the recorded causal method, limits, control seed, review and source digests, reserved families, frozen candidates and trial conditions. This includes a requested experiment that found zero eligible trials. Compare `dossier.observation_configuration_sha256` across the observational and combined reports to verify they share the same inspection configuration. The separate causal artifact SHA-256 identifies the recorded outcomes and images.
+
 ## Prompt storage
 
 The CLI stores a SHA-256 identifier in the prompt field by default. Exact prompt equality remains available for paired analysis. Preprocessor receipts retain before/after digests and the observed change status. Reviewer names and free-text annotations are replaced with digests. Runtime failure receipts retain a detail digest. Python pipeline stdout, stderr and log messages are suppressed during private inference. `--quiet` controls only the size of the final terminal response.
 
 Use `--include-prompt-text` on `inspect` or `trace` to retain original prompts, rewrite text and generation diagnostics. Use `--replay-prompts original.jsonl` if a private trace qualifies for replay. The CLI verifies each supplied prompt against its saved digest before inference. These settings apply at capture time. Existing plaintext traces and derived reports retain their original disclosure level. A digest permits guessing a known prompt. Input manifests, delivered pixels, case IDs, family IDs, model paths and opaque external IDs can also disclose information. Use neutral identifiers for material you intend to share.
+
+## Checker evidence
+
+A configured checker with unknown execution or an unresolved return excludes that case from internal localization. An anonymous public pass and a review of the delivered image can both remain in the report. The exclusion reason identifies the unresolved checker. A checker observed to skip the case, or one whose observed calls all passed, permits the other eligibility checks to proceed.
+
+When generation fails, inspect `cases[].input_rejection_observations` for the run, path and source of each input rejection. A capture-only rejection can accompany a native generation error. The native outcome and any independently recorded native rejection receipt remain available on the same case.
 
 ## External stage evidence
 

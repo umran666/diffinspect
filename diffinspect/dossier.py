@@ -21,7 +21,28 @@ def rank_key(row):
             *(str(row.get(k) or "") for k in (*SITE, "feature", "evidence")))
 
 
-def dossier(trace, comparison):
+def _causal_configuration(causal):
+    """Fingerprint replay conditions separately from measured outcomes and image bytes."""
+    method = causal["method"]
+    trial_designs = []
+    for trial in causal["trials"]:
+        design = {k: trial.get(k) for k in ("site", "family", "donor_case", "receiver_case",
+                                            "donor_seed", "receiver_seed")}
+        design["direction"] = trial.get("direction", method["direction"])
+        design["configured_strength"] = trial.get("configured_strength", 1.0)
+        trial_designs.append(design)
+    return {
+        "method": method, "limits": causal["limits"],
+        "random_control_seed": causal.get("random_control_seed"),
+        "reviews_sha256": causal.get("reviews_sha256"),
+        "source_tree_sha256": (causal.get("source") or {}).get("source_tree_sha256"),
+        "confirmation_families": causal.get("confirmation_families"),
+        "frozen_candidates": causal.get("frozen_candidates"),
+        "trial_designs": trial_designs,
+    }
+
+
+def dossier(trace, comparison, *, causal=None):
     runs = trace["runs"]
     qualified = []
     for group in ("regions", "subspaces"):
@@ -73,8 +94,13 @@ def dossier(trace, comparison):
         "reviews_sha256": comparison.get("reviews_sha256"),
         "external_receipts_sha256": comparison.get("external_receipts_sha256"),
     }
+    observation_digest = checksum(config)
+    if causal is not None:
+        config["causal"] = _causal_configuration(causal)
     return {
-        "checkpoint_sha256": config["checkpoint_sha256"], "configuration_sha256": checksum(config),
+        "checkpoint_sha256": config["checkpoint_sha256"],
+        "observation_configuration_sha256": observation_digest,
+        "configuration_sha256": observation_digest if causal is None else checksum(config),
         "configuration": config, "ranked_candidates": candidates,
         "ranking": "Ascending joint Holm p, then descending held-out effect and independent family count. "
                    "Ties use module, block, stream, interval, feature and evidence label.",
