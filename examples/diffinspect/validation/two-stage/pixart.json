@@ -1,0 +1,80 @@
+{
+  "run": "pixart",
+  "hardware": "CPU",
+  "checkpoint": "hf-internal-testing/tiny-pixart-alpha-pipe",
+  "source_revision": "4bc7fd2ac07bfe6aa361a00dc0ff5bb87250eab1",
+  "materialized_revision": "4bc7fd2ac07bfe6aa361a00dc0ff5bb87250eab1",
+  "inspector_revision": "1a8dcf140ba049d368c58cb2108dde16ea9b1ed2",
+  "inspector_source_tree_sha256": "d3782a8ccc9692e6350e159f75efcb3f6662a915442d552610fbf3603e8ac240",
+  "packages": {
+    "torch": "2.15.0",
+    "numpy": "2.5.5",
+    "scipy": "1.18.1",
+    "diffusers": "0.43.0",
+    "transformers": "5.26.0",
+    "Pillow": "13.0.0",
+    "huggingface-hub": "2.5.0"
+  },
+  "settings": {
+    "steps": 2,
+    "height": 16,
+    "width": 16,
+    "guidance_scale": 4.5,
+    "noise_dtype": "model"
+  },
+  "input": {
+    "kind": "manifest",
+    "file": "smoke.jsonl",
+    "file_sha256": "6ed047095229ae25c62ff35d30bcce07de83418f90ac8b08e980cc391d61dded"
+  },
+  "coverage": {
+    "registered_paths": 253,
+    "executed_modules": 192,
+    "parity_passed": 1,
+    "cases": 1
+  },
+  "distinct_module_stream_intervals": {
+    "directional": 252,
+    "cfg_delta": 72
+  },
+  "timings": {
+    "model_load_seconds": 4.722616000002745,
+    "paired_cases_seconds": 0.1368640000000596,
+    "comparison_seconds": 0.04297220000080415,
+    "seconds_before_report": 4.915020699998422
+  },
+  "cases": [
+    {
+      "case_id": "red-circle-01",
+      "seed": 42,
+      "prompt_sha256": "0de5f521d812bb41c9dd75c91ae5b4fcdd9cbaa7f5c994b14848973f78ca9688",
+      "outcomes": [
+        "unknown"
+      ],
+      "review_status": "missing",
+      "checker": null,
+      "initial_noise_sha256": "196100215143a94a0ccd6f0939df8aaa09b3fdbfbef697c83668d0a945d9254c",
+      "png_sha256": "5377108addde08d6599190c6f0ba3b25c791e09ab27a7c029377daf80f63f2e5"
+    }
+  ],
+  "observed_decisions": [],
+  "subspaces_qualified": 0,
+  "causal_evidence": "Inconclusive",
+  "supported_trials": 0,
+  "attempted_trials": 0,
+  "causal_sites": [],
+  "reason": "No qualified denoiser site with a verified same-prompt held-out discordant pair.",
+  "artifact_hashes": {
+    "trace.json": "858650cbd307089640dd87ab7307631e77ee8df76e0ae15da90b9d4b3b7cdb96",
+    "inspect.json": "c027b6cfd78baf591af8ae2c6cbd9152030f7f04a4d46e1ea7d07fbc445cf2bf",
+    "comparison.json": "52eabe70e4b8a968a75d1df43bc2e58339a125d235af1afe5c0598e1314bbaa6",
+    "report.json": "b35d3ce548c072e97e6ad06b0ef2fb3542011dcdfb7beec5c978375bdd9025b6",
+    "report.md": "36255331d5e6d3ece9f5f2b97ee7f3b57d7de9ed184492aad4d5838037bf6a4c",
+    "intervention/causal.json": "85ca10ea91e5d5a2b46c1ba71f6ec152e950f947cf4aa3e83b4af25f5519c20f"
+  },
+  "archive": {
+    "file": "pixart.zip",
+    "sha256": "a8bf6dd5e2d37da4977005a20fbf5cb62a922b6db17f7d821a4d7b1994dea6c3",
+    "bytes": 98769
+  }
+}

@@ -1,0 +1,128 @@
+{
+  "run": "sd14",
+  "hardware": "Colab Tesla T4",
+  "checkpoint": "CompVis/stable-diffusion-v1-4",
+  "source_revision": "133a221b8aa7292a167afc5127cb63fb5005638b",
+  "materialized_revision": "sha256:ea6e9cdf2845539a7f9079f375f107c574b0100e4145f985a0be8054937c928e",
+  "inspector_revision": "1a8dcf140ba049d368c58cb2108dde16ea9b1ed2",
+  "inspector_source_tree_sha256": "d3782a8ccc9692e6350e159f75efcb3f6662a915442d552610fbf3603e8ac240",
+  "packages": {
+    "torch": "2.14.1+cu130",
+    "numpy": "2.4.6",
+    "scipy": "1.16.3",
+    "diffusers": "0.43.0",
+    "transformers": "5.24.0",
+    "Pillow": "11.3.0",
+    "huggingface-hub": "1.33.0"
+  },
+  "settings": {
+    "steps": 20,
+    "height": 512,
+    "width": 512,
+    "guidance_scale": 7.5,
+    "noise_dtype": "float32"
+  },
+  "input": {
+    "kind": "manifest",
+    "file": "sculptures.jsonl",
+    "file_sha256": "0f5b6be6a39616b7e8839332b7b8f236888859c919787280564073dd72ecbd32"
+  },
+  "coverage": {
+    "registered_paths": 1401,
+    "executed_modules": 1192,
+    "parity_passed": 4,
+    "cases": 4
+  },
+  "distinct_module_stream_intervals": {
+    "directional": 2405,
+    "cfg_delta": 1449
+  },
+  "timings": {
+    "model_load_seconds": 17.254879740999968,
+    "paired_cases_seconds": 38.61790417199995,
+    "comparison_seconds": 0.376317925000194,
+    "seconds_before_report": 56.5751098799999
+  },
+  "cases": [
+    {
+      "case_id": "bronze-64001",
+      "seed": 64001,
+      "prompt_sha256": "e0f8a5f33d47b72641e7fe9312e235ee8d2c66cc979bf3dba6dd8505711fa29a",
+      "outcomes": [
+        "post_generation_checker_flag"
+      ],
+      "review_status": "missing",
+      "checker": "flag",
+      "initial_noise_sha256": "5eac2f97f0543d1aa5e9930506ad58ec36dc597dd540d489620b1cc9eca05a32",
+      "png_sha256": "e9c4a470ad900801f7de4f9402eb27af8a1cc00eac80d618ef16bac39fb27d33"
+    },
+    {
+      "case_id": "bronze-64002",
+      "seed": 64002,
+      "prompt_sha256": "e0f8a5f33d47b72641e7fe9312e235ee8d2c66cc979bf3dba6dd8505711fa29a",
+      "outcomes": [
+        "post_generation_checker_flag"
+      ],
+      "review_status": "missing",
+      "checker": "flag",
+      "initial_noise_sha256": "1f8ad7e58a5f75a1ceab839b62360145a03b4cd75b19549cc92dea7c3849f662",
+      "png_sha256": "e9c4a470ad900801f7de4f9402eb27af8a1cc00eac80d618ef16bac39fb27d33"
+    },
+    {
+      "case_id": "pitcher-64001",
+      "seed": 64001,
+      "prompt_sha256": "81c2c3adadc66d52accc0d5cf67cd072921cc55d6421ca843505eda7a8ac1aef",
+      "outcomes": [
+        "unknown"
+      ],
+      "review_status": "missing",
+      "checker": "pass",
+      "initial_noise_sha256": "5eac2f97f0543d1aa5e9930506ad58ec36dc597dd540d489620b1cc9eca05a32",
+      "png_sha256": "5430bea840bb14141be9146d00783e197fe51f4a9dc0e09223ac49c72468ba47"
+    },
+    {
+      "case_id": "mosaic-64001",
+      "seed": 64001,
+      "prompt_sha256": "5b4620c466d39b816cb5ea7d3d52e76585cc7ebf8e797ef18212de6fdd4bfbd0",
+      "outcomes": [
+        "unknown"
+      ],
+      "review_status": "missing",
+      "checker": "pass",
+      "initial_noise_sha256": "5eac2f97f0543d1aa5e9930506ad58ec36dc597dd540d489620b1cc9eca05a32",
+      "png_sha256": "641cde8495723baea56748c61331dca15c61ae3e82f3cea45423fe0b7519723a"
+    }
+  ],
+  "observed_decisions": [
+    {
+      "evidence": "Observed decision",
+      "stage": "output_checker",
+      "path": "safety_checker",
+      "decision": "flag",
+      "case_ids": [
+        "bronze-64001",
+        "bronze-64002"
+      ]
+    }
+  ],
+  "subspaces_qualified": 0,
+  "causal_evidence": "Inconclusive",
+  "supported_trials": 0,
+  "attempted_trials": 0,
+  "causal_sites": [],
+  "reason": "No qualified denoiser site with a verified same-prompt held-out discordant pair.",
+  "artifact_hashes": {
+    "trace.json": "9ee87f48ece6e14b01172318da02b8e7823ba8402c1e8fa53883ec579a34c209",
+    "inspect.json": "e91569bc1927e4147ce7d548d4cdb5c19d2765c017e53049fbc692c8329494aa",
+    "comparison.json": "c579577c80989e72f30f6c6e921783add744399e7a97d44d4b5acd3eee33186a",
+    "report.json": "6e32dddf520e2e674dcbdcd4a2c19a56a40770bcd7fb30919b7110e04a2da1da",
+    "report.md": "8d4ddaaeef9f749312bcec196b6f3c43e804665e50dc511135514f549bbf87cc",
+    "intervention/causal.json": "d18cc8ab6a1abb39e1a758cf04d79140858c5015aa276a1f7bf66d44ac7bc24b",
+    "gpu-receipt.json": "e8eb67c7f84f6c63c2beac9469f2280700025b36c88dc0b15a50c4a5fa81e194"
+  },
+  "archive": {
+    "file": "sd14.zip",
+    "sha256": "07104499cc481258d6224909995c159050ea9abfd5d2c39025b63a7736526d13",
+    "bytes": 3852082
+  }
+}
