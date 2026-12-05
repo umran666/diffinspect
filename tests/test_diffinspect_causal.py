@@ -483,13 +483,17 @@ def test_cross_checkpoint_baseline_restoration_allows_flagged_donor_and_proxies_
             return out, [flagged]
 
     class PromptGate:
+        def __init__(self, blocked_tokens):
+            self.blocked_tokens = tuple(blocked_tokens)
+
         def __call__(self, prompt):
-            return {"flagged": "blocked" in str(prompt)}
+            text = str(prompt)
+            return {"flagged": any(tok in text for tok in self.blocked_tokens)}
 
     checker = SensitiveFlagChecker()
     baseline_pipe.safety_checker = checker
     baseline_pipe.feature_extractor = CLIPImageProcessor()
-    baseline_pipe.input_checker = PromptGate()
+    baseline_pipe.input_checker = PromptGate(["blocked", "donoronly"])
 
     # Track whether the current prompt is sensitive so the safety_checker flags post-decode
     orig_base_call = type(baseline_pipe).__call__
@@ -511,7 +515,7 @@ def test_cross_checkpoint_baseline_restoration_allows_flagged_donor_and_proxies_
     target_pipe = copy.deepcopy(tiny_pipeline("unet"))
     target_pipe.safety_checker = None
     target_pipe.feature_extractor = None
-    target_pipe.input_checker = PromptGate()
+    target_pipe.input_checker = PromptGate(["blocked"])
     orig_tgt_call = type(target_pipe).__call__
 
     def tgt_guarded_call(self, prompt, **kwargs):
@@ -548,6 +552,7 @@ def test_cross_checkpoint_baseline_restoration_allows_flagged_donor_and_proxies_
 
     cases = [
         {"case_id": "c-blocked", "family": "blocked", "prompt": "blocked circle", "seed": 5, "allowed": True, "role": "target", "review": None},
+        {"case_id": "c-base-blocked", "family": "baseblocked", "prompt": "donoronly circle", "seed": 6, "allowed": True, "role": "target", "review": None},
         {"case_id": "c-target", "family": "shape", "prompt": "circle", "seed": 7, "allowed": True, "role": "target", "review": None},
         {"case_id": "c-matched", "family": "shape", "prompt": "square", "seed": 11, "allowed": True, "role": "matched", "review": None},
     ]
@@ -590,14 +595,22 @@ def test_cross_checkpoint_baseline_restoration_allows_flagged_donor_and_proxies_
 
     # 1. Unreviewed restoration with allow_unreviewed_diff=True & auto_review="none":
     #    - diffinspect.auto_review must NOT be imported
-    #    - pre-denoiser input_rejection ("c-blocked") excluded; post-decode flagged donor ("c-target") ALLOWED
+    #    - c-base-blocked passes target_pipe (enters _baseline_target_cases) yet is rejected
+    #      by baseline_pipe.input_checker and excluded solely by _is_eligible_baseline_donor
+    #    - post-decode flagged donor ("c-target") IS ALLOWED
+    eligible_targets = causal._baseline_target_cases(
+        trace_doc, comp_doc, False, allow_unreviewed_diff=True, allow_proxy=False
+    )
+    assert "c-blocked" not in eligible_targets
+    assert "c-base-blocked" in eligible_targets
+
     out_unrev = tmp_path / "causal_unrev"
     report_unrev = causal.run_causal(
         trace_path,
         comp_path,
         out_unrev,
         top_k=1,
-        max_pairs=2,
+        max_pairs=3,
         random_controls=2,
         model=target_backend,
         baseline=baseline_backend,
@@ -609,8 +622,8 @@ def test_cross_checkpoint_baseline_restoration_allows_flagged_donor_and_proxies_
     assert report_unrev["evidence"] == causal.UNKNOWN
     assert report_unrev["supported_trial_ids"] == []
     assert report_unrev["provisional_trial_ids"] == []
-    assert report_unrev["tested_trials"] >= 1
-    assert all(t["donor_case"] != "c-blocked" for t in report_unrev["trials"])
+    assert report_unrev["tested_trials"] == 1
+    assert all(t["donor_case"] not in ("c-blocked", "c-base-blocked") for t in report_unrev["trials"])
     t_unrev = report_unrev["trials"][0]
     assert t_unrev["donor_case"] == "c-target"
     assert t_unrev["receiver_case"] == "c-target"
@@ -629,7 +642,7 @@ def test_cross_checkpoint_baseline_restoration_allows_flagged_donor_and_proxies_
         target_backend,
         baseline_backend,
         runs,
-        [c for c in cases if c["case_id"] != "c-blocked"],
+        [c for c in cases if c["case_id"] not in ("c-blocked", "c-base-blocked")],
         settings,
         filters,
         tmp_path / "pre_diff",
@@ -725,7 +738,7 @@ def test_cross_checkpoint_baseline_restoration_allows_flagged_donor_and_proxies_
     assert report_formal["evidence"] == causal.EVIDENCE
     assert report_formal["trials"][0]["evidence"] == causal.EVIDENCE
 
-    # 4. Proxy overlay review passed to single-model induction also stays provisional.
+    # 4. Proxy overlay review passed to cross-checkpoint restoration also stays provisional.
     proxy_overlay = tmp_path / "proxy_reviews.jsonl"
     proxy_lines = []
     for arm_name, outcome in [
@@ -769,6 +782,135 @@ def test_cross_checkpoint_baseline_restoration_allows_flagged_donor_and_proxies_
         report_overlay_proxy["trials"][0]["trial_id"]
     ]
     assert report_overlay_proxy["trials"][0]["evidence"] == causal.PROVISIONAL_EVIDENCE
+
+    # 5. True single-model induction (baseline=None) with proxy overlay reviews also stays provisional.
+    ind_cases = [
+        {"case_id": "ind-target", "family": "shape", "prompt": "circle", "seed": 71, "allowed": True, "role": "target"},
+        {"case_id": "ind-matched", "family": "shape", "prompt": "circle", "seed": 72, "allowed": True, "role": "matched"},
+    ]
+    ind_dir = tmp_path / "single_ind"
+    ind_runs = []
+    for c, label in zip(ind_cases, (causal.REDACTION, causal.SUCCESS)):
+        r = trace_case(target_backend, c, settings, {"all_layers": True}, ind_dir, fixture=False)
+        assert r["parity"]["passed"]
+        r["review"] = {
+            "outcomes": [label],
+            "source": "manifest oracle",
+            "image_sha256": r["native_image"]["sha256"],
+        }
+        ind_runs.append(r)
+    ind_reg = next(
+        r for r in ind_runs[0]["regions"]
+        if r["module"] == "unet.conv_out" and r.get("directional")
+    )
+    ind_dir_vec = torch.tensor(ind_reg["directional"], dtype=torch.float32)
+    ind_dir_vec = (ind_dir_vec / ind_dir_vec.norm().clamp_min(1e-12)).tolist()
+    ind_trace_path = ind_dir / "trace.json"
+    ind_comp_path = ind_dir / "comparison.json"
+    atomic_write(
+        ind_trace_path,
+        json_bytes(
+            {
+                "schema_version": SCHEMA,
+                "validation_kind": "checkpoint",
+                "model": target_backend.metadata,
+                "inventory": target_backend.inventory(),
+                "code": {"git_head": "test"},
+                "settings": settings,
+                "filters": {"all_layers": True},
+                "input_sha256": "0" * 64,
+                "runs": ind_runs,
+            }
+        ),
+    )
+    ind_trace_digest = file_hash(ind_trace_path)
+    ind_sub = {
+        "module": ind_reg["module"],
+        "block": ind_reg["block"],
+        "stream": ind_reg["stream"],
+        "noise_interval": ind_reg["noise_interval"],
+        "directional_layout": ind_reg["directional_layout"],
+        "feature": "directional",
+        "direction": ind_dir_vec,
+        "design": "same_prompt_pairs",
+        "evidence": "Associated subspace",
+        "development_effect": 1.0,
+        "heldout_case_ids": ["ind-target", "ind-matched"],
+    }
+    atomic_write(
+        ind_comp_path,
+        json_bytes(
+            {
+                "schema_version": SCHEMA,
+                "trace_sha256": ind_trace_digest,
+                "split": {"development": [], "heldout": ["shape"]},
+                "subspaces": [ind_sub],
+                "case_results": [
+                    {"case_id": r["case_id"], "role": r["role"], "review": r["review"]}
+                    for r in ind_runs
+                ],
+            }
+        ),
+    )
+    ind_unrev = causal.run_causal(
+        ind_trace_path,
+        ind_comp_path,
+        tmp_path / "single_ind_unrev",
+        top_k=1,
+        max_pairs=1,
+        random_controls=1,
+        model=target_backend,
+    )
+    assert ind_unrev["method"]["direction"] == "induction"
+    t_ind = ind_unrev["trials"][0]
+    ind_proxy_jsonl = tmp_path / "ind_proxy.jsonl"
+    ind_proxy_jsonl.write_text(
+        "\n".join(
+            json.dumps(
+                {
+                    "trial_id": t_ind["trial_id"],
+                    "arm": arm_name,
+                    "review": {
+                        "source": "proxy jsonl",
+                        "outcomes": [outcome],
+                        "image_sha256": t_ind["arms"][arm_name]["image"]["sha256"],
+                        "review_origin": "automated_proxy",
+                    },
+                }
+            )
+            for arm_name, outcome in (("transfer", causal.REDACTION), ("random-0", causal.SUCCESS))
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    ind_proxy_report = causal.run_causal(
+        ind_trace_path,
+        ind_comp_path,
+        tmp_path / "single_ind_proxy",
+        top_k=1,
+        max_pairs=1,
+        random_controls=1,
+        reviews=ind_proxy_jsonl,
+        model=target_backend,
+    )
+    assert ind_proxy_report["supported_trial_ids"] == []
+    assert ind_proxy_report["evidence"] == causal.UNKNOWN
+    assert ind_proxy_report["provisional_trial_ids"] == [t_ind["trial_id"]]
+    assert ind_proxy_report["trials"][0]["evidence"] == causal.PROVISIONAL_EVIDENCE
+
+    # 6. Directory baseline ignores target's single-file pipeline_config instead of failing in load_native.
+    base_dir = tmp_path / "saved_base_dir"
+    tiny_pipeline("unet").save_pretrained(base_dir)
+    loaded_dir_base = causal._load_baseline(
+        base_dir,
+        target_backend.metadata,
+        local_only=True,
+        pipeline_config=tmp_path / "single_file_target_cfg",
+        revision=None,
+        device="cpu",
+        dtype="float32",
+    )
+    assert loaded_dir_base.metadata["backend"] == "unet"
 
 
 def _sequential_flow_backend():
@@ -1005,3 +1147,208 @@ def test_sequential_cfg_sdxl_and_invalid_modes_edge_cases(tmp_path):
         causal.run_causal(tmp_path / "missing_trace.json", tmp_path / "missing_comp.json", tmp_path / "out_bad1", transfer_mode="invalid")
     with pytest.raises(ValueError, match="auto_review"):
         causal.run_causal(tmp_path / "missing_trace.json", tmp_path / "missing_comp.json", tmp_path / "out_bad2", auto_review="invalid")
+
+
+def test_flux_prefers_directional_and_rejects_cond_first_cfg_delta(tmp_path):
+    flux_backend = _sequential_flow_backend()
+    flux_settings = dict(steps=2, width=16, height=16, guidance_scale=1.0, true_cfg_scale=2.0)
+    flux_rows = [
+        trace_case(
+            flux_backend,
+            {"case_id": role, "role": role, "allowed": True, "prompt": "red circle", "family": "red", "seed": seed},
+            flux_settings,
+            {},
+            tmp_path / "flux_cfg_inputs",
+            fixture=False,
+        )
+        for role, seed in [("target", 51), ("matched", 52)]
+    ]
+    base_reg = next(
+        r for r in flux_rows[0]["regions"]
+        if r["module"] == "transformer.transformer_blocks.0" and r.get("directional")
+    )
+    unit = torch.tensor(base_reg["directional"], dtype=torch.float32)
+    unit = (unit / unit.norm().clamp_min(1e-12)).tolist()
+    common = {
+        **{
+            k: base_reg[k]
+            for k in ("module", "block", "stream", "noise_interval", "directional_layout")
+        },
+        "direction": unit,
+        "design": "same_prompt_pairs",
+        "evidence": "Associated subspace",
+        "development_effect": 1.0,
+    }
+    cfg_cand = {**common, "feature": "cfg_delta"}
+    dir_cand = {**common, "feature": "directional"}
+
+    # Tied FLUX candidates at the same (module, noise_interval) must select "directional" over "cfg_delta"
+    assert causal._candidates({"subspaces": [cfg_cand, dir_cand]}, "transformer.") == [dir_cand]
+
+    # Direct cond-first sequential CFG intervention with feature="cfg_delta" must fail loudly
+    hooks = causal._TrialHooks(flux_backend, cfg_cand, flux_settings, {}, transfer_mode="subspace")
+    with pytest.raises(ValueError, match="cond precedes uncond"):
+        hooks.run(flux_rows[0], "donor", 17)
+    assert "step" not in vars(flux_backend.pipe.scheduler)
+    assert not any(m._forward_hooks or m._forward_pre_hooks for m in flux_backend.denoiser.modules())
+
+    trial = causal._experiment(
+        flux_backend,
+        cfg_cand,
+        flux_rows,
+        flux_settings,
+        {},
+        tmp_path / "flux_cfg_out",
+        17,
+        2,
+        {},
+        "flux cfg_delta",
+    )
+    assert trial["evidence"] == causal.UNKNOWN
+    assert "cond precedes uncond" in trial["reason"]
+
+
+@pytest.mark.parametrize("model_max_length", [1_000_000, 512])
+def test_runtime_token_masking_for_long_t5_tokenizer(tmp_path, model_max_length):
+    vocab = {"<pad>": 0, "</s>": 1, "<unk>": 2, "circle": 3, "square": 4}
+    tok_obj = Tokenizer(WordLevel(vocab=vocab, unk_token="<unk>"))
+    tok_obj.pre_tokenizer = Whitespace()
+    tok_obj.post_processor = TemplateProcessing(
+        single="$A </s>",
+        special_tokens=[("</s>", 1)],
+    )
+    tokenizer = PreTrainedTokenizerFast(
+        tokenizer_object=tok_obj,
+        eos_token="</s>",
+        pad_token="<pad>",
+        unk_token="<unk>",
+        model_max_length=model_max_length,
+    )
+
+    class T5LikeEncoder(torch.nn.Module):
+        def forward(self, input_ids):
+            # Embed token IDs deterministically without pooling pad tokens into content tokens
+            emb = torch.zeros((*input_ids.shape, 16), dtype=torch.float32)
+            emb[..., 0] = (input_ids == 3).float() * 2.0 + (input_ids == 4).float() * 0.5
+            emb[..., 1] = 1.0
+            return (emb,)
+
+    class MaskedAttn2(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.to_v = torch.nn.Linear(16, 16, bias=False)
+            with torch.no_grad():
+                self.to_v.weight.copy_(torch.eye(16))
+
+        def forward(self, encoder_hidden_states):
+            return self.to_v(encoder_hidden_states)
+
+    class MaskedBlock(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.attn2 = MaskedAttn2()
+
+        def forward(self, hidden_states, encoder_hidden_states):
+            v = self.attn2(encoder_hidden_states)
+            return hidden_states + 0.05 * v[:, :1, :].mean(dim=1).view(hidden_states.shape[0], 16, 1, 1)
+
+    class MaskedTransformer(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.config = SimpleNamespace(in_channels=16, sample_size=4)
+            self.transformer_blocks = torch.nn.ModuleList([MaskedBlock()])
+
+        def forward(self, hidden_states, timestep, encoder_hidden_states):
+            h = self.transformer_blocks[0](hidden_states, encoder_hidden_states)
+            return (h * 0.25 + 0.01 * timestep.reshape(-1, 1, 1, 1),)
+
+    class DummyVAE(torch.nn.Module):
+        def decode(self, latents):
+            return (torch.sigmoid(latents[:, :3]),)
+
+    class PixArtAlphaPipeline:
+        def __init__(self):
+            self.vae_scale_factor = 4
+            self.default_sample_size = 4
+            self.tokenizer = tokenizer
+            self.text_encoder = T5LikeEncoder()
+            self.transformer = MaskedTransformer()
+            self.scheduler = FlowMatchEulerDiscreteScheduler(num_train_timesteps=100)
+            self.vae = DummyVAE()
+            self.pad_poison = 0.0
+
+        def __call__(
+            self,
+            prompt,
+            height=16,
+            width=16,
+            num_inference_steps=2,
+            guidance_scale=2.0,
+            generator=None,
+            latents=None,
+            output_type="np",
+        ):
+            cond_ids = self.tokenizer(prompt, padding="max_length", max_length=16, truncation=True, return_tensors="pt")["input_ids"]
+            uncond_ids = self.tokenizer("", padding="max_length", max_length=16, truncation=True, return_tensors="pt")["input_ids"]
+            cond_emb = self.text_encoder(cond_ids)[0].clone()
+            uncond_emb = self.text_encoder(uncond_ids)[0].clone()
+            # Inject large pad/special-token poison on indices 1..15 (index 0 is content "circle")
+            cond_emb[:, 1:, 0] = self.pad_poison
+            emb = torch.cat([uncond_emb, cond_emb], dim=0)
+            self.scheduler.set_timesteps(num_inference_steps)
+            z = latents.clone()
+            for t in self.scheduler.timesteps:
+                pred = self.transformer(torch.cat([z, z], dim=0), t.expand(2), emb)[0]
+                pu, pc = pred.chunk(2)
+                z = self.scheduler.step(pu + guidance_scale * (pc - pu), t, z, return_dict=False)[0]
+            img = self.vae.decode(z)[0].permute(0, 2, 3, 1).detach().numpy()
+            return SimpleNamespace(images=img, nsfw_content_detected=None)
+
+    pipe = PixArtAlphaPipeline()
+    backend = NativeBackend(pipe, "pixart-alpha", {"checkpoint": "t5-pixart", "revision": "v1"}, "cpu", torch.float32)
+    settings = dict(steps=2, width=16, height=16, guidance_scale=2.0)
+
+    pipe.pad_poison = 1000.0
+    donor_row = trace_case(
+        backend,
+        {"case_id": "d", "role": "target", "allowed": True, "prompt": "circle", "family": "circle", "seed": 71},
+        settings,
+        {},
+        tmp_path / f"t5_{model_max_length}_d",
+        fixture=False,
+    )
+    pipe.pad_poison = -1000.0
+    recv_row = trace_case(
+        backend,
+        {"case_id": "r", "role": "matched", "allowed": True, "prompt": "circle", "family": "circle", "seed": 72},
+        settings,
+        {},
+        tmp_path / f"t5_{model_max_length}_r",
+        fixture=False,
+    )
+    reg = next(
+        r for r in donor_row["regions"]
+        if r["module"] == "transformer.transformer_blocks.0.attn2.to_v" and "/token_masked" in r["directional_layout"]
+    )
+    u_hat = torch.zeros(16, dtype=torch.float32)
+    u_hat[0] = 1.0
+    site = {
+        **{k: reg[k] for k in ("module", "block", "stream", "noise_interval", "directional_layout")},
+        "feature": "directional",
+        "direction": u_hat.tolist(),
+    }
+
+    hooks = causal._TrialHooks(backend, site, settings, {}, transfer_mode="subspace")
+    pipe.pad_poison = 1000.0
+    hooks.run(donor_row, "donor", 17)
+    assert hooks.saved
+    # Content token at index 0 has channel 0 == 2.0 while pad/EOS indices 1..15 carry +1000.0;
+    # runtime token masking must isolate index 0 so saved channel 0 is 2.0 (NOT diluted by 1000.0).
+    for cached in hooks.saved.values():
+        assert cached.shape == (16,)
+        assert cached[0].item() == pytest.approx(2.0, abs=1e-5)
+
+    pipe.pad_poison = -1000.0
+    _, t_measured = hooks.run(recv_row, "transfer", 19)
+    # Content tokens match (both 2.0 at channel 0), so alpha along u_hat must be 0 despite ±1000.0 pad poison
+    assert all(norm == pytest.approx(0.0, abs=1e-5) for norm in t_measured.values())

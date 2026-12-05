@@ -10,8 +10,8 @@ from pathlib import Path
 
 import torch
 
-from .adapters import extract_content_mask, noise_coordinate, resolve_adapter
-from .capture import _PromptTokenState, _wrap_method
+from .adapters import noise_coordinate, resolve_adapter
+from .capture import _PromptTokenState, _wrap_callable_attr, _wrap_method
 from .cli import load_trace
 from .comparison import _exclusion
 from .layers import (
@@ -122,13 +122,14 @@ def _load_baseline(
         return load_fixture(str(baseline))
     from .native import load_native
 
+    is_single_file = Path(str(baseline)).expanduser().is_file()
     return load_native(
         baseline,
         revision,
         device or model_meta.get("device", "cpu"),
         dtype or model_meta.get("dtype", "float32"),
         local_only,
-        pipeline_config=pipeline_config,
+        pipeline_config=pipeline_config if is_single_file else None,
     )
 
 
@@ -156,7 +157,11 @@ def _denoiser_prefix(model_meta, inventory=None) -> str | tuple[str, ...] | None
 def _is_proxy_row(row) -> bool:
     if not isinstance(row, dict):
         return False
-    if row.get("review_origin") == "automated_proxy":
+    if (
+        row.get("provisional") is True
+        or row.get("evidence") == "Provisional proxy subspace"
+        or row.get("review_origin") == "automated_proxy"
+    ):
         return True
     review = row.get("review")
     return isinstance(review, dict) and review.get("review_origin") == "automated_proxy"
@@ -329,6 +334,7 @@ def _candidates(comparison, prefix, *, allow_provisional: bool = False):
             row["module"],
             row["noise_interval"],
             row["stream"],
+            row["feature"] != "directional",
             row["feature"],
         )
 
@@ -557,16 +563,6 @@ def _apply_rank1_shift(
     return replacement, norm
 
 
-def _resolve_token_masks(pipe, adapter, prompt: str | None) -> list[torch.Tensor] | None:
-    if pipe is None or adapter is None or not prompt:
-        return None
-    toks = [getattr(pipe, attr, None) for attr in adapter.tokenizer_attrs]
-    callable_toks = [t for t in toks if callable(t)]
-    if not callable_toks:
-        return None
-    return extract_content_mask(callable_toks, prompt)
-
-
 def _cfg_settings(adapter, root, settings) -> tuple[bool, bool]:
     time_cond_proj_dim = getattr(getattr(root, "config", None), "time_cond_proj_dim", None)
     if adapter.guidance_arg == "true_cfg_scale":
@@ -682,6 +678,107 @@ class _TrialHooks:
         self.channel_width = width
         return self.lifted_direction
 
+    def _apply_subspace_arm(
+        self,
+        branch: torch.Tensor,
+        uncond_branch: torch.Tensor | None,
+        cfg_mode: str,
+        cond_first: bool,
+        uncond_pool: dict,
+        active_masks,
+        key: tuple,
+        arm: str,
+        is_donor: bool,
+        generator: torch.Generator,
+        measured: dict,
+    ) -> torch.Tensor | None:
+        axis = _channel_axis(branch, None)
+        c = branch.shape[axis]
+        if c < 2:
+            raise ValueError(
+                "The activation lacks a multidimensional random-direction control."
+            )
+        v_unit = self._lifted_direction(c)
+        m_curr = _pool_channels(branch, axis, active_masks)
+        if self.feature == "cfg_delta":
+            if uncond_branch is not None:
+                m_curr = m_curr - _pool_channels(uncond_branch, axis, active_masks)
+            elif cfg_mode == "sequential":
+                if cond_first or key not in uncond_pool:
+                    raise ValueError(
+                        "Online cfg_delta intervention is unavailable when cond precedes uncond in sequential CFG; select a directional candidate."
+                    )
+                m_curr = m_curr - uncond_pool[key]
+        if is_donor:
+            self._save_donor_activation(key, m_curr)
+            return None
+        if key not in self.saved or self.saved[key].shape != (c,):
+            raise ValueError(
+                "Donor and receiver activation schedules or shapes disagree."
+            )
+        if arm == "identity":
+            return branch.clone()
+        if arm == "transfer":
+            alpha = float(
+                torch.dot(self.saved[key], v_unit) - torch.dot(m_curr.cpu(), v_unit)
+            )
+            replacement, norm = _apply_rank1_shift(branch, axis, v_unit, alpha)
+            self.transfer_alphas[key] = alpha
+            self.transfer_norms[key] = norm
+            measured[key] = norm
+            return replacement
+        if key not in self.transfer_norms:
+            raise ValueError(
+                "Transfer arm must run before random-direction controls."
+            )
+        r_k = _orthogonal_unit_direction(v_unit, generator)
+        spatial_elems = max(1, branch.numel() // c)
+        scale = self.transfer_norms[key] / math.sqrt(spatial_elems)
+        replacement, norm = _apply_rank1_shift(branch, axis, r_k, scale)
+        measured[key] = norm
+        self.random_directions[(arm, key)] = r_k
+        return replacement
+
+    def _apply_full_arm(
+        self,
+        branch: torch.Tensor,
+        key: tuple,
+        arm: str,
+        is_donor: bool,
+        generator: torch.Generator,
+        measured: dict,
+    ) -> torch.Tensor | None:
+        if is_donor:
+            self._save_donor_activation(key, branch)
+            return None
+        if key not in self.saved or self.saved[key].shape != branch.shape:
+            raise ValueError(
+                "Donor and receiver activation schedules or shapes disagree."
+            )
+        if arm == "identity":
+            return branch.clone()
+        if arm == "transfer":
+            replacement = self.saved[key].to(branch)
+            norm = float((replacement.float() - branch.float()).norm())
+            if not math.isfinite(norm):
+                raise ValueError("Non-finite activation displacement.")
+            self.transfer_norms[key] = norm
+            measured[key] = norm
+            return replacement
+        if key not in self.transfer_norms:
+            raise ValueError(
+                "Transfer arm must run before random-direction controls."
+            )
+        # Each control copies the transfer arm's actual step-specific L2 norm,
+        # even when earlier perturbations changed its receiver trajectory.
+        delta = torch.randn(branch.shape, generator=generator, dtype=torch.float32)
+        delta *= self.transfer_norms[key] / delta.norm().clamp_min(1e-30)
+        replacement = (branch.float() + delta.to(branch.device)).to(branch.dtype)
+        measured[key] = float((replacement.float() - branch.float()).norm())
+        if not math.isfinite(measured[key]):
+            raise ValueError("Non-finite randomized activation displacement.")
+        return replacement
+
     def run(self, row, arm, random_seed):
         is_donor = arm == "donor"
         active_backend = self.donor_backend if is_donor else self.backend
@@ -702,25 +799,33 @@ class _TrialHooks:
         }
         seen, measured = set(), {}
         uncond_pool = {}
+        cond_seen = set()
         generator = torch.Generator(device="cpu").manual_seed(random_seed)
-        scheduler = None if active_fixture else getattr(active_backend.pipe, "scheduler", None)
+        scheduler = (
+            None if active_fixture else getattr(active_backend.pipe, "scheduler", None)
+        )
         has_scheduler_step = callable(getattr(scheduler, "step", None))
-        token_masks = (
-            _resolve_token_masks(active_backend.pipe, active_adapter, row.get("prompt"))
-            if (not active_fixture and "/token_masked" in (self.directional_layout or ""))
+        cfg_enabled, seq_cfg = (
+            (False, False)
+            if active_fixture
+            else _cfg_settings(active_adapter, active_root, self.settings)
+        )
+        cond_first = bool(not active_fixture and active_adapter.kind == "flux")
+        needs_token_mask = (
+            not active_fixture
+            and "/token_masked" in (self.directional_layout or "")
+        )
+        token_state = (
+            _PromptTokenState(
+                active_backend.pipe,
+                active_adapter,
+                row.get("prompt"),
+                layers=None,
+                cfg_enabled=cfg_enabled,
+            )
+            if (not active_fixture and ((seq_cfg and cfg_enabled) or needs_token_mask))
             else None
         )
-        token_state = None
-        if not active_fixture:
-            cfg_enabled, seq_cfg = _cfg_settings(active_adapter, active_root, self.settings)
-            if seq_cfg and cfg_enabled:
-                token_state = _PromptTokenState(
-                    active_backend.pipe,
-                    active_adapter,
-                    row.get("prompt"),
-                    layers=None,
-                    cfg_enabled=True,
-                )
 
         def step(module, args, kwargs):
             state["call"] = 0
@@ -745,9 +850,6 @@ class _TrialHooks:
                     or 1
                 )
                 level, _ = noise_coordinate(scheduler, t_val, idx, num_steps)
-                cfg_enabled, seq_cfg = _cfg_settings(
-                    active_adapter, active_root, self.settings
-                )
                 latents = kwargs.get(
                     active_adapter.latent_arg,
                     kwargs.get(
@@ -785,12 +887,12 @@ class _TrialHooks:
                         token_state.infer_call_phase(
                             text,
                             call_in_step,
-                            cond_first=(active_adapter.kind == "flux"),
+                            cond_first=cond_first,
                         )
                         if token_state is not None
                         else (
                             "cond"
-                            if (active_adapter.kind == "flux") == (call_in_step % 2 == 0)
+                            if cond_first == (call_in_step % 2 == 0)
                             else "uncond"
                         )
                     )
@@ -817,6 +919,11 @@ class _TrialHooks:
                 raise ValueError(
                     "Candidate output has no supported floating tensor at the selected site."
                 )
+            active_masks = (
+                token_state.active_masks
+                if (token_state is not None and needs_token_mask)
+                else None
+            )
             packed_sliced = False
             uncond_branch = None
             if active_fixture:
@@ -841,11 +948,15 @@ class _TrialHooks:
                         "Candidate lacks a verified conditioned CFG branch on replay."
                     )
                 if state["call_phase"] == "uncond":
-                    if self.effective_mode == "subspace" and self.feature == "cfg_delta":
+                    if (
+                        self.effective_mode == "subspace"
+                        and self.feature == "cfg_delta"
+                    ):
                         ukey = (state["step"], state["time"], state["call"])
                         state["call"] += 1
-                        axis = _channel_axis(value, None)
-                        uncond_pool[ukey] = _pool_channels(value, axis, token_masks)
+                        if not cond_first and ukey not in cond_seen:
+                            axis = _channel_axis(value, None)
+                            uncond_pool[ukey] = _pool_channels(value, axis, active_masks)
                     return
                 branch = value
             else:
@@ -871,88 +982,29 @@ class _TrialHooks:
             key = (state["step"], state["time"], state["call"])
             state["call"] += 1
             seen.add(key)
+            if state["cfg_mode"] == "sequential":
+                cond_seen.add(key)
 
             if self.effective_mode == "subspace":
-                axis = _channel_axis(branch, None)
-                c = branch.shape[axis]
-                if c < 2:
-                    raise ValueError(
-                        "The activation lacks a multidimensional random-direction control."
-                    )
-                v_unit = self._lifted_direction(c)
-                m_curr = _pool_channels(branch, axis, token_masks)
-                if self.feature == "cfg_delta":
-                    if uncond_branch is not None:
-                        m_curr = m_curr - _pool_channels(uncond_branch, axis, token_masks)
-                    elif key in uncond_pool:
-                        m_curr = m_curr - uncond_pool[key]
-                if is_donor:
-                    self._save_donor_activation(key, m_curr)
-                    return
-                if key not in self.saved or self.saved[key].shape != (c,):
-                    raise ValueError(
-                        "Donor and receiver activation schedules or shapes disagree."
-                    )
-                if arm == "identity":
-                    replacement = branch.clone()
-                elif arm == "transfer":
-                    alpha = float(
-                        torch.dot(self.saved[key], v_unit)
-                        - torch.dot(m_curr.cpu(), v_unit)
-                    )
-                    replacement, norm = _apply_rank1_shift(branch, axis, v_unit, alpha)
-                    self.transfer_alphas[key] = alpha
-                    self.transfer_norms[key] = norm
-                    measured[key] = norm
-                else:
-                    if key not in self.transfer_norms:
-                        raise ValueError(
-                            "Transfer arm must run before random-direction controls."
-                        )
-                    r_k = _orthogonal_unit_direction(v_unit, generator)
-                    spatial_elems = max(1, branch.numel() // c)
-                    scale = self.transfer_norms[key] / math.sqrt(spatial_elems)
-                    replacement, norm = _apply_rank1_shift(branch, axis, r_k, scale)
-                    measured[key] = norm
-                    self.random_directions[(arm, key)] = r_k
+                replacement = self._apply_subspace_arm(
+                    branch,
+                    uncond_branch,
+                    state["cfg_mode"],
+                    cond_first,
+                    uncond_pool,
+                    active_masks,
+                    key,
+                    arm,
+                    is_donor,
+                    generator,
+                    measured,
+                )
             else:
-                if is_donor:
-                    self._save_donor_activation(key, branch)
-                    return
-                if key not in self.saved or self.saved[key].shape != branch.shape:
-                    raise ValueError(
-                        "Donor and receiver activation schedules or shapes disagree."
-                    )
-                if arm == "identity":
-                    replacement = branch.clone()
-                elif arm == "transfer":
-                    replacement = self.saved[key].to(branch)
-                    norm = float((replacement.float() - branch.float()).norm())
-                    if not math.isfinite(norm):
-                        raise ValueError("Non-finite activation displacement.")
-                    self.transfer_norms[key] = norm
-                    measured[key] = norm
-                else:
-                    if key not in self.transfer_norms:
-                        raise ValueError(
-                            "Transfer arm must run before random-direction controls."
-                        )
-                    # Each control copies the transfer arm's actual step-specific L2 norm,
-                    # even when earlier perturbations changed its receiver trajectory.
-                    delta = torch.randn(
-                        branch.shape, generator=generator, dtype=torch.float32
-                    )
-                    delta *= self.transfer_norms[key] / delta.norm().clamp_min(1e-30)
-                    replacement = (branch.float() + delta.to(branch.device)).to(
-                        branch.dtype
-                    )
-                    measured[key] = float(
-                        (replacement.float() - branch.float()).norm()
-                    )
-                    if not math.isfinite(measured[key]):
-                        raise ValueError(
-                            "Non-finite randomized activation displacement."
-                        )
+                replacement = self._apply_full_arm(
+                    branch, key, arm, is_donor, generator, measured
+                )
+            if replacement is None:
+                return
 
             changed = replacement
             if packed_sliced:
@@ -1001,6 +1053,16 @@ class _TrialHooks:
                                 ),
                                 with_kwargs=True,
                             ).remove
+                        )
+                    elif callable(enc):
+                        _wrap_callable_attr(
+                            stack,
+                            pipe,
+                            attr,
+                            entered=None,
+                            returned=lambda a, kw, res, i=idx, p=attr: (
+                                token_state.on_text_encoder(i, p, a, kw, res)
+                            ),
                         )
             stack.callback(
                 active_root.register_forward_pre_hook(step, with_kwargs=True).remove
@@ -1078,11 +1140,6 @@ def _label_arm_with_origin(receipt, row, arm, review, fixture):
         )
         return row["review"]["outcomes"], "reproduced reviewed baseline", origin
     return ["unknown"], "awaiting digest-bound review", None
-
-
-def _label_arm(receipt, row, arm, review, fixture):
-    outcomes, source, _ = _label_arm_with_origin(receipt, row, arm, review, fixture)
-    return outcomes, source
 
 
 def _invoke_auto_reviewer(auto_reviewer, trial_id, arm_name, prompt, receipt, out):
