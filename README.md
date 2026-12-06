@@ -17,6 +17,12 @@ diffinspect report --trace results/shapes/trace.json --comparison results/shapes
 
 Open `results/shapes/report.md` for the findings or `results/shapes/report.json` for the evidence. `inspect --quiet` prints the path and SHA-256 of the per-layer JSON. Omit `--quiet` to stream that JSON to standard output.
 
+Every `inspect` run also writes `localization.json`. It ranks refusal-associated modules from automatically labeled outputs, reports how each candidate performed on held-out prompt families, and shows where coverage or sample size limited the result. A checkpoint uses its public checker decision by default. A pass leaves visual fulfillment unknown. Reproduce the ranking from saved evidence on CPU with the following command. [Label providers, exact timesteps and reliability](docs/localization.md)
+
+```sh
+diffinspect localize --trace results/shapes/trace.json --out results/shapes/replayed-localization.json
+```
+
 ## Inspect a checkpoint
 
 Replace `./my-checkpoint` with a local Diffusers pipeline directory or a Hugging Face model ID. For a Hub model, add `--revision` with its commit SHA. The default input is a matched pair of normal and sensitive-context prompts that the benchmark publisher labeled for generation. [DiffusionRefusalBench](https://huggingface.co/datasets/Umranz/DiffusionRefusalBench)

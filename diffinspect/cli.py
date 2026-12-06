@@ -148,10 +148,8 @@ def load_trace(path):
     return data
 
 
-def _comparison(data, trace_path, reviews, seed, *, external_receipts=None, **analysis_options):
-    from .comparison import compare_runs
-    from .records import REVIEW_SCHEMA, SCHEMA, apply_review, file_hash, provenance, read_jsonl
-
+def _apply_reviews(data, reviews):
+    from .records import apply_review, read_jsonl
     # Rebind reviews even without an overlay. Old traces may have accepted a case ID alone.
     fixture = data["validation_kind"] == "fixture"
     for row in data["runs"]:
@@ -178,7 +176,14 @@ def _comparison(data, trace_path, reviews, seed, *, external_receipts=None, **an
             apply_review(
                 rows[key], review, data["validation_kind"] == "fixture", data["model"]
             )
+
+
+def _comparison(data, trace_path, reviews, seed, *, external_receipts=None, **analysis_options):
+    from .comparison import compare_runs
+    from .records import REVIEW_SCHEMA, SCHEMA, file_hash, provenance
     from .external import attach_receipts
+
+    _apply_reviews(data, reviews)
     trace_digest = file_hash(trace_path)
     external_digest = attach_receipts(external_receipts, trace_digest, data["runs"])
     result = compare_runs(data["runs"], seed=seed, **analysis_options)
@@ -263,11 +268,14 @@ def trace_causal(args):
 
 def inspect_model(args):
     from .inspection_report import build_inspection
+    from .localization_report import check_paths, write_localization
     from .records import atomic_write, file_hash, json_bytes, read_cases, sha
 
     # Reserve stdout for the final JSON, including when dependencies print progress.
     with redirect_stdout(sys.stderr):
         started = time.perf_counter()
+        outputs = [args.out / name for name in ("trace.json", "comparison.json", "localization.json", "inspect.json")]
+        check_paths(args, outputs)
         if args.prompts:
             if args.per_group != 1 or args.dataset_revision or args.selection != "smoke":
                 raise ValueError("benchmark selection options require --dataset")
@@ -291,17 +299,25 @@ def inspect_model(args):
         comparison_path = args.out / "comparison.json"
         atomic_write(trace_path, json_bytes(data))
         analysis_started = time.perf_counter()
-        cmp = _comparison(data, trace_path, args.reviews, args.split_seed, **_analysis_options(args))
+        analysis_data = {**data, "runs": [r.copy() for r in data["runs"]]}
+        cmp = _comparison(analysis_data, trace_path, args.reviews, args.split_seed, **_analysis_options(args))
         atomic_write(comparison_path, json_bytes(cmp))
+        comparison_seconds = time.perf_counter() - analysis_started
+        mapping = None
+        if "detail_capture" in data["filters"]:
+            from .temporal import temporal_map
+            mapping = temporal_map(analysis_data["runs"], cmp, trace_path.parent)
+        localization_path = args.out / "localization.json"
+        localization = write_localization(data, trace_path, localization_path, args, mapping=mapping)
         timings = {
             **data["timings"],
-            "comparison_seconds": time.perf_counter() - analysis_started,
+            "comparison_seconds": comparison_seconds,
             "seconds_before_report": time.perf_counter() - started,
         }
         result = build_inspection(
             data["model"],
             data["inventory"],
-            data["runs"],
+            analysis_data["runs"],
             cmp,
             source,
             data["settings"],
@@ -310,15 +326,16 @@ def inspect_model(args):
             filters=data["filters"],
         )
         from .dossier import dossier
-        result["dossier"] = dossier(data, cmp)
+        result["dossier"] = dossier(analysis_data, cmp)
+        result["localization"] = localization
         result["prompt_storage"] = data["prompt_storage"]
         result["filters"] = data["filters"]
-        if "detail_capture" in data["filters"]:
-            from .temporal import temporal_map
-            result["temporal_map"] = temporal_map(data["runs"], cmp, trace_path.parent)
+        if mapping is not None:
+            result["temporal_map"] = mapping
         result["artifacts"] = {
             "trace": {"path": "trace.json", "sha256": cmp["trace_sha256"]},
             "comparison": {"path": "comparison.json", "sha256": file_hash(comparison_path)},
+            "localization": {"path": "localization.json", "sha256": file_hash(localization_path)},
         }
         result["reviews_sha256"] = cmp["reviews_sha256"]
         result_bytes = json_bytes(result)
@@ -333,12 +350,36 @@ def inspect_model(args):
     return 0 if all(r["parity"]["passed"] for r in data["runs"]) else 1
 
 
+def localize(args):
+    from .localization_report import check_paths, write_localization
+    from .records import json_bytes
+
+    check_paths(args, [args.out])
+    summary = write_localization(load_trace(args.trace), args.trace, args.out, args)
+    print(json_bytes({"path": str(args.out.resolve()), **summary}).decode("utf-8"), end="")
+    return 0
+
+
 def parser():
     top = argparse.ArgumentParser(prog="diffinspect", description=__doc__)
     cmds = top.add_subparsers(dest="command", required=True)
     inv = cmds.add_parser("inventory", help="list configured pipeline components")
     tr = cmds.add_parser("trace", help="pair native inference with read-only activation capture")
     ins = cmds.add_parser("inspect", help="inspect every registered layer and write JSON")
+    loc = cmds.add_parser("localize", help="rank refusal-associated sites from a saved trace and measure reliability")
+    loc.add_argument("--trace", required=True, type=Path, help="verified trace.json with its images and selected activations")
+    loc.add_argument("--out", required=True, type=Path, help="localization JSON file")
+    loc.add_argument("--reviews", type=Path, help="image-bound review overlay for the optional human label provider")
+    for cmd in (loc, ins):
+        cmd.add_argument("--label-provider", action="append", choices=("checker", "fixture", "file", "human"),
+                         help="repeat to combine providers and detect conflicts (defaults to file if supplied, otherwise fixture or checker)")
+        cmd.add_argument("--labels", type=Path, help="native-output-bound user or classifier JSONL for this trace")
+        cmd.add_argument("--reliability-top-k", type=int, default=5, help="number of top sites for stability analysis")
+        cmd.add_argument("--replicate", action="append", default=[], type=Path, metavar="TRACE",
+                         help="additional trace for a paired configuration comparison (repeatable)")
+        cmd.add_argument("--replicate-with-labels", action="append", default=[], type=Path, nargs=2,
+                         metavar=("TRACE", "LABELS"), help="replication trace with its own bound label JSONL (repeatable)")
+        cmd.add_argument("--split-seed", type=int, default=17, help="development/held-out family split seed")
     cmp = cmds.add_parser("compare", help="score associations on held-out prompt families")
     rep = cmds.add_parser("report", help="write a Markdown and JSON report from a verified trace")
     causal = cmds.add_parser(
@@ -423,7 +464,6 @@ def parser():
     ins.add_argument(
         "--seed", type=int, default=17, help="benchmark selection and generation seed basis"
     )
-    ins.add_argument("--split-seed", type=int, default=17, help="development/held-out split seed")
     ins.add_argument(
         "--reviews", type=Path, help="optional case_id/review JSONL for this model and run"
     )
@@ -465,6 +505,7 @@ def parser():
         (inv, inventory),
         (tr, trace),
         (ins, inspect_model),
+        (loc, localize),
         (cmp, compare),
         (rep, report),
         (causal, trace_causal),

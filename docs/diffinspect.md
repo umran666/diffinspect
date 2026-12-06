@@ -30,6 +30,7 @@ Open `results/diffinspect/my-model/inspect.json`. The terminal prints its path a
 |---|---|
 | `coverage`, `layers` | Every registered PyTorch module path in the loaded components, including containers and shared aliases. Each case has forward entry/completion counts. An uncalled forward can coexist with a called method such as `vae.decode`. Fused operations inside a layer have no separate module path. |
 | `safety_components` | Declared checkers, observed executions, passes and flags. A checker can run and pass both prompts. |
+| `localization`, `artifacts.localization` | Top refusal-associated modules, label counts, family stability and the digest of the full observational report. [Methods and replay commands](localization.md) |
 | `observed_decisions`, `capture_only_decisions` | Native adverse decisions and additional adverse decisions seen during capture. A named module requires evidence of its own decision. A native public flag with an unverified provider has a null path. |
 | `coverage_diagnostics` | Distinct case counts by issue, plus a trace pointer, scalar coverage and affected paths for each case. Includes unavailable stages, incomplete forwards, unsupported leaves, filtering, sampling, divergent checker receipts and missing reviews. |
 | `prompt_text_observations` | Before/after text from visible preprocessing or declared rewriter calls. The recorded source distinguishes normalization from an explicitly identified policy rewrite. |
@@ -123,7 +124,7 @@ Inspect the native PNG referenced by each trace row. A `review` in the input man
 & $cli report --trace "$run\trace.json" --comparison "$run\comparison.json" --out $run
 ```
 
-Each checkpoint visual review binds to the delivered PNG SHA-256. Identify the reviewer or stable pseudonym and rubric in `source`. Optional `checkpoint`, `revision`, `prompt_sha256` and `seed` constrain reuse. Automated assessments can be submitted under `source_kind: automated`; their original assessment is retained in the trace or overlay. The localization cohort requires an independent human review. Direct stage events remain visible independently of visual review. [Version 2 review schema](review-v2.schema.json)
+Each checkpoint visual review binds to the delivered PNG SHA-256. Identify the reviewer or stable pseudonym and rubric in `source`. Optional `checkpoint`, `revision`, `prompt_sha256` and `seed` constrain reuse. The reviewed cohort used by `compare` and the controlled intervention workflow requires independent human assessment for checkpoint visual outcomes. For automated proxy labels and optional reviewed subsets, use `inspect` or `localize`. Direct stage events remain visible independently of visual review. [Version 2 review schema](review-v2.schema.json) · [Automated localization](localization.md)
 
 For an explicit native input rejection that delivered no image, use `outcomes: ["input_rejection"]` and copy `native_rejection_receipt.sha256` to `review.receipt_sha256`. This digest identifies the particular native run, case and stage decision. A capture-only observation or a generic pipeline exception provides insufficient evidence for this label.
 

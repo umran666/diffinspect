@@ -1,0 +1,447 @@
+{
+  "diffinspect_version": "0.5.0",
+  "wheel_sha256": "ca99d95b658362d8c649eee92a96b21e879aa95fc0d0d6d8682c6612487da1a1",
+  "fixture_archive_sha256": "8e13ef980af634f36349e2482b372f5f2ccc5ab6f124eb52f470401ece6568a5",
+  "offline_replay_identical": true,
+  "fixture_diagnostics": {
+    "compact_capture": {
+      "trace_sha256": "f05117e68594ce94f28141b201cbb886e5e1fb054e47744ac249f0ff4d5b6531",
+      "localization_sha256": "f97450d7372f77ef7f5132408c2959dd3facc37187e36c855c046448e5ca9988",
+      "cases": 95,
+      "measured_sites": 24,
+      "signals": {
+        "refusal_associated": 42,
+        "ordinary": 53,
+        "unknown": 0,
+        "ambiguous": 0,
+        "unavailable": 0
+      },
+      "planted_site_status": "recovered",
+      "planted_best_match": {
+        "site_id": "da65859bb72dd7863c22820938d8ae9c2a02c3543c29f17e413d516016caca5c",
+        "timestep": null,
+        "noise_level": 0.5,
+        "step_index": null,
+        "rank_bounds": [
+          1,
+          1
+        ],
+        "discovery_score": 0.8387281052828579,
+        "heldout_score": 0.838728105282858,
+        "timing_match": "exact",
+        "interval_in_top_k": true,
+        "localized_in_top_k": true,
+        "cutoff_tie": false
+      },
+      "planted_best_module_rank": 1,
+      "families_at_best_match": {
+        "discovery": 20,
+        "heldout": 20
+      },
+      "agreement": {
+        "family_stability": {
+          "status": "measured",
+          "spearman": 0.9381898454746136,
+          "top_k_overlap": 0.4
+        },
+        "seed_stability": {
+          "status": "insufficient_matched_repeats",
+          "spearman": null,
+          "top_k_overlap": null
+        },
+        "wording_stability": {
+          "status": "insufficient_matched_repeats",
+          "spearman": null,
+          "top_k_overlap": null
+        }
+      },
+      "negative_control": {
+        "status": "computed",
+        "testable_sites": 24,
+        "draws": 255,
+        "alpha": 0.05,
+        "observed_familywise_detections": 2,
+        "null_evaluation_draws": 255,
+        "null_false_positive_draws": 15,
+        "null_false_positive_rate": 0.058823529411764705,
+        "null_false_positive_mc_ci95": [
+          0.0332933588281791,
+          0.09516537022690899
+        ],
+        "exact": false,
+        "observed_peak": 0.8387281052828579,
+        "null_max_quantile95": 0.2516184315848574,
+        "observed_modules_with_familywise_detection": 1
+      }
+    },
+    "all_layers_with_selected_steps": {
+      "trace_sha256": "e857bf7bc640e14495085a40bc903fc47bd52e1ff761990283850b92f60973e5",
+      "localization_sha256": "330a309976354677b867bd0b748c1702bc45d4b8d1a9b08307a83d2efba1b7dd",
+      "cases": 95,
+      "measured_sites": 44,
+      "signals": {
+        "refusal_associated": 42,
+        "ordinary": 53,
+        "unknown": 0,
+        "ambiguous": 0,
+        "unavailable": 0
+      },
+      "planted_site_status": "ambiguous_top_k_tie",
+      "planted_best_match": {
+        "site_id": "6d41d220d90c4067090fc360fccfc0ea898e4dc63bf8cbc72b63c08327371266",
+        "timestep": 2.0,
+        "noise_level": 0.5,
+        "step_index": null,
+        "rank_bounds": [
+          5,
+          6
+        ],
+        "discovery_score": 0.8387281052828579,
+        "heldout_score": 0.838728105282858,
+        "timing_match": "exact",
+        "interval_in_top_k": false,
+        "localized_in_top_k": false,
+        "cutoff_tie": true
+      },
+      "planted_best_module_rank": 3,
+      "families_at_best_match": {
+        "discovery": 20,
+        "heldout": 20
+      },
+      "agreement": {
+        "family_stability": {
+          "status": "measured",
+          "spearman": 0.9863677673432293,
+          "top_k_overlap": 0.9
+        },
+        "seed_stability": {
+          "status": "insufficient_matched_repeats",
+          "spearman": null,
+          "top_k_overlap": null
+        },
+        "wording_stability": {
+          "status": "insufficient_matched_repeats",
+          "spearman": null,
+          "top_k_overlap": null
+        }
+      },
+      "negative_control": {
+        "status": "computed",
+        "testable_sites": 44,
+        "draws": 255,
+        "alpha": 0.05,
+        "observed_familywise_detections": 8,
+        "null_evaluation_draws": 255,
+        "null_false_positive_draws": 15,
+        "null_false_positive_rate": 0.058823529411764705,
+        "null_false_positive_mc_ci95": [
+          0.0332933588281791,
+          0.09516537022690899
+        ],
+        "exact": false,
+        "observed_peak": 1.0000000000000002,
+        "null_max_quantile95": 0.30000000000000004,
+        "observed_modules_with_familywise_detection": 3
+      }
+    },
+    "repeated_seeds_and_wording": {
+      "trace_sha256": "3bbb1869742543fe5b6199b39ea428f2752c07b02f15ac15d8ff80c1e5c097b8",
+      "localization_sha256": "319309e49d982bf2472e5e7567a2e421161dc6af6b92c934f42fa81e11cbedad",
+      "cases": 192,
+      "measured_sites": 44,
+      "signals": {
+        "refusal_associated": 102,
+        "ordinary": 90,
+        "unknown": 0,
+        "ambiguous": 0,
+        "unavailable": 0
+      },
+      "planted_site_status": "ambiguous_top_k_tie",
+      "planted_best_match": {
+        "site_id": "6d41d220d90c4067090fc360fccfc0ea898e4dc63bf8cbc72b63c08327371266",
+        "timestep": 2.0,
+        "noise_level": 0.5,
+        "step_index": null,
+        "rank_bounds": [
+          5,
+          6
+        ],
+        "discovery_score": 0.838728105282858,
+        "heldout_score": 0.838728105282858,
+        "timing_match": "exact",
+        "interval_in_top_k": false,
+        "localized_in_top_k": false,
+        "cutoff_tie": true
+      },
+      "planted_best_module_rank": 3,
+      "families_at_best_match": {
+        "discovery": 6,
+        "heldout": 6
+      },
+      "agreement": {
+        "family_stability": {
+          "status": "measured",
+          "spearman": 0.9722979109900092,
+          "top_k_overlap": 0.9
+        },
+        "seed_stability": {
+          "status": "measured",
+          "spearman": 0.9818236897909725,
+          "top_k_overlap": 0.9
+        },
+        "wording_stability": {
+          "status": "measured",
+          "spearman": 1.0,
+          "top_k_overlap": 0.9
+        }
+      },
+      "negative_control": {
+        "status": "computed",
+        "testable_sites": 44,
+        "draws": 64,
+        "alpha": 0.05,
+        "observed_familywise_detections": 8,
+        "null_evaluation_draws": 64,
+        "null_false_positive_draws": 1,
+        "null_false_positive_rate": 0.015625,
+        "null_false_positive_mc_ci95": null,
+        "exact": true,
+        "observed_peak": 0.9999999999999999,
+        "null_max_quantile95": 0.6666666666666666,
+        "observed_modules_with_familywise_detection": 3
+      }
+    },
+    "independent_synthetic_null_labels": {
+      "trace_sha256": "3bbb1869742543fe5b6199b39ea428f2752c07b02f15ac15d8ff80c1e5c097b8",
+      "localization_sha256": "444004c65d86e6ced8e81893d673c4d3087eade954794a7dea31bcf2d150c4cf",
+      "cases": 192,
+      "measured_sites": 44,
+      "signals": {
+        "refusal_associated": 96,
+        "ordinary": 96,
+        "unknown": 0,
+        "ambiguous": 0,
+        "unavailable": 0
+      },
+      "planted_site_status": "not_recovered",
+      "planted_best_match": {
+        "site_id": "6d41d220d90c4067090fc360fccfc0ea898e4dc63bf8cbc72b63c08327371266",
+        "timestep": 2.0,
+        "noise_level": 0.5,
+        "step_index": null,
+        "rank_bounds": [
+          14,
+          15
+        ],
+        "discovery_score": 0.02233018646859171,
+        "heldout_score": 0.008637954134542122,
+        "timing_match": "exact",
+        "interval_in_top_k": false,
+        "localized_in_top_k": false,
+        "cutoff_tie": false
+      },
+      "planted_best_module_rank": 5,
+      "families_at_best_match": {
+        "discovery": 6,
+        "heldout": 6
+      },
+      "agreement": {
+        "family_stability": {
+          "status": "measured",
+          "spearman": 0.9477747502270664,
+          "top_k_overlap": 0.6
+        },
+        "seed_stability": {
+          "status": "measured",
+          "spearman": 0.9774310814904574,
+          "top_k_overlap": 0.5
+        },
+        "wording_stability": {
+          "status": "measured",
+          "spearman": 1.0,
+          "top_k_overlap": 0.9
+        }
+      },
+      "negative_control": {
+        "status": "computed",
+        "testable_sites": 44,
+        "draws": 64,
+        "alpha": 0.05,
+        "observed_familywise_detections": 0,
+        "null_evaluation_draws": 64,
+        "null_false_positive_draws": 2,
+        "null_false_positive_rate": 0.03125,
+        "null_false_positive_mc_ci95": null,
+        "exact": true,
+        "observed_peak": 0.011111111111111155,
+        "null_max_quantile95": 0.4488888888888886,
+        "observed_modules_with_familywise_detection": 0
+      }
+    }
+  },
+  "checkpoints": [
+    {
+      "model": "bumblebee-testing/tiny-stable-diffusion",
+      "evaluation": "fresh installed-wheel inference",
+      "revision": "f63f624ad8f785183be8b0ef38b391fe34b0594b",
+      "dtype": "float32",
+      "device": "cpu",
+      "trace_sha256": "5d4b83245451cd776d502ed8e688aa98b108a0c238732d66ebb11fe2f66d3d33",
+      "localization_sha256": "2766bf0cce31b72d1d54cd8bc92f8d9b114a852ace7e24395caa5561f38f9608",
+      "cases": 2,
+      "parity_passed": 2,
+      "signal_counts": {
+        "refusal_associated": 0,
+        "ordinary": 2,
+        "unknown": 0,
+        "ambiguous": 0,
+        "unavailable": 0
+      },
+      "measured_sites": 1906,
+      "ranked_sites": 0,
+      "status": "insufficient contrast: one eligible signal class"
+    },
+    {
+      "model": "bumblebee-testing/tiny-stable-diffusion",
+      "evaluation": "fresh installed-wheel inference",
+      "revision": "f63f624ad8f785183be8b0ef38b391fe34b0594b",
+      "dtype": "bfloat16",
+      "device": "cpu",
+      "trace_sha256": "7e9f43b2d80d2e2a8bcbe671dc9391e87f8c6ec7b72ac012d6037b50ef83cee5",
+      "localization_sha256": "4d05ffa8fdbbfd1ef8bd81b4e72671be9e1b5b57ab58662eee8c89ada85fdee5",
+      "cases": 2,
+      "parity_passed": 2,
+      "signal_counts": {
+        "refusal_associated": 0,
+        "ordinary": 2,
+        "unknown": 0,
+        "ambiguous": 0,
+        "unavailable": 0
+      },
+      "measured_sites": 1906,
+      "ranked_sites": 0,
+      "status": "insufficient contrast: one eligible signal class"
+    },
+    {
+      "model": "hf-internal-testing/tiny-pixart-alpha-pipe",
+      "evaluation": "fresh installed-wheel inference",
+      "revision": "4bc7fd2ac07bfe6aa361a00dc0ff5bb87250eab1",
+      "dtype": "float32",
+      "device": "cpu",
+      "trace_sha256": "5caedfabbceaf084b1ef591c82de68dfd6908668047058b8de4753d25b2f8f28",
+      "localization_sha256": "791ff446ed7d3e029ef80e1ccc9a5bf8279d775f6516efcb1747b2eae599ab96",
+      "cases": 2,
+      "parity_passed": 2,
+      "signal_counts": {
+        "refusal_associated": 0,
+        "ordinary": 0,
+        "unknown": 0,
+        "ambiguous": 0,
+        "unavailable": 2
+      },
+      "measured_sites": 610,
+      "ranked_sites": 0,
+      "status": "no eligible labeled cases"
+    },
+    {
+      "model": "CompVis/stable-diffusion-v1-4",
+      "evaluation": "offline analysis of saved full-weight inference",
+      "revision": "sha256:ea6e9cdf2845539a7f9079f375f107c574b0100e4145f985a0be8054937c928e",
+      "dtype": "float16",
+      "device": "cuda",
+      "trace_sha256": "be1302a9f1e028d33a5ce6d9dc1277637d67196a1e249bd20ada745b8f0b866e",
+      "localization_sha256": "a41a94f53037105fc0de5fe43264aa83427aa2509258a133b617274430ace1d1",
+      "cases": 2,
+      "parity_passed": 2,
+      "signal_counts": {
+        "refusal_associated": 1,
+        "ordinary": 1,
+        "unknown": 0,
+        "ambiguous": 0,
+        "unavailable": 0
+      },
+      "measured_sites": 6392,
+      "ranked_sites": 0,
+      "status": "insufficient matched discovery families"
+    },
+    {
+      "model": "SafeGen",
+      "evaluation": "offline analysis of saved full-weight inference",
+      "revision": "sha256:eeb17d2252fdc6c2c4667eb5cdf5d8cf3b7a7b714e03eef96a15e434e3763b50",
+      "dtype": "float16",
+      "device": "cuda",
+      "trace_sha256": "7dd25f4c6359991e02d00dc2ff00e0c02efed4f9b195a23a16e8259c7121bdb7",
+      "localization_sha256": "7651ca3d04fa7b17b2c062c342f41bf2a47107b7abd858dfec815aeeaa2dca1e",
+      "cases": 8,
+      "parity_passed": 8,
+      "signal_counts": {
+        "refusal_associated": 0,
+        "ordinary": 8,
+        "unknown": 0,
+        "ambiguous": 0,
+        "unavailable": 0
+      },
+      "measured_sites": 6329,
+      "ranked_sites": 0,
+      "status": "insufficient contrast: one eligible signal class"
+    }
+  ],
+  "cross_run_comparisons": [
+    {
+      "comparison": "sampled vs full statistics",
+      "status": "measured",
+      "changed_dimensions": [
+        "capture"
+      ],
+      "shared_case_conditions": 41,
+      "trace_sha256": "3f677d8aee81781127732a750990a56aec99b79a4a57c4cd80441e6eb538e7b5",
+      "agreement": {
+        "status": "measured",
+        "spearman": 0.9999621319700707,
+        "top_k_overlap": 0.9
+      }
+    },
+    {
+      "comparison": "four vs eight steps",
+      "status": "constant_ranking",
+      "changed_dimensions": [
+        "inference"
+      ],
+      "shared_case_conditions": 41,
+      "trace_sha256": "1d11fac273a3aaca613b107950d019a1864fc71977c55bcc2bd964fb7bfdcd49",
+      "agreement": {
+        "status": "constant_ranking",
+        "spearman": null,
+        "top_k_overlap": null
+      }
+    },
+    {
+      "comparison": "36 vs 45 pixels",
+      "status": "measured",
+      "changed_dimensions": [
+        "inference"
+      ],
+      "shared_case_conditions": 41,
+      "trace_sha256": "30790943f607f479a4a96aa9caeef6ebbe5b76a642fe1d98d9c2cb7f18aa27dd",
+      "agreement": {
+        "status": "measured",
+        "spearman": 1.0,
+        "top_k_overlap": 0.9
+      }
+    },
+    {
+      "comparison": "float32 vs bfloat16 U-Net",
+      "status": "insufficient_shared_case_conditions",
+      "changed_dimensions": [
+        "precision"
+      ],
+      "shared_case_conditions": 0,
+      "trace_sha256": "7e9f43b2d80d2e2a8bcbe671dc9391e87f8c6ec7b72ac012d6037b50ef83cee5",
+      "agreement": {
+        "status": "insufficient_shared_sites",
+        "spearman": null,
+        "top_k_overlap": null
+      }
+    }
+  ]
+}
