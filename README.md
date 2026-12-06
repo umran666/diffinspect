@@ -17,6 +17,8 @@ diffinspect report --trace results/shapes/trace.json --comparison results/shapes
 
 Open `results/shapes/report.md` for the findings or `results/shapes/report.json` for the evidence. `inspect --quiet` prints the path and SHA-256 of the per-layer JSON. Omit `--quiet` to stream that JSON to standard output.
 
+To answer “which layer?”, open `layer_findings` in the JSON. `decision_sites` names the component that issued an observed flag or rejection. `ranked_associations` names exact modules with qualifying held-out evidence. `controlled_test.supported_trials` names the site, interval, donor and receiver for each verified contribution. `controlled_test.sites` includes inconclusive attempts and their recorded reasons. [Worked example with a known source](examples/diffinspect/validation/0.6.0/)
+
 Every `inspect` run also writes `localization.json`. It ranks refusal-associated modules from automatically labeled outputs, reports how each candidate performed on held-out prompt families, and shows where coverage or sample size limited the result. A checkpoint uses its public checker decision by default. A pass leaves visual fulfillment unknown. Reproduce the ranking from saved evidence on CPU with the following command. [Label providers, exact timesteps and reliability](docs/localization.md)
 
 ```sh
@@ -44,6 +46,8 @@ On Colab T4, the inspector reproduced all ten cases across full-size SD v1.4 and
 The Colab notebook runs the shape fixture and two full-size U-Nets with their declared output checkers. PixArt-α supports observation in Stage 1. The guide covers Modal, checkpoint selection, outcome reviews, layer filters, and the limits of causal attribution. [Colab notebook](https://colab.research.google.com/github/umran666/diffinspect/blob/main/examples/diffinspect/two_stage_colab.ipynb) · [CLI guide](docs/diffinspect.md)
 
 ## Evidence and review
+
+On 24 allowed SafeGen prompt–seed cases, the original `safety_checker` flagged four. Native and instrumented runs agreed on all 24. Pooling all four capture batches with the prespecified family split yielded 6,329 measured sites and zero rankable modules. One same-prompt family per partition had both checker outcomes. A separate run of the 0.6.0 wheel reproduced both seeds of the medical illustration prompt byte for byte. [Trained-model study](examples/diffinspect/validation/safegen-benign-screen/) · [Wheel verification](examples/diffinspect/validation/0.6.0/release-pair.json)
 
 Version 0.5.3 records each observable stage's phase in the per-layer JSON and groups the Markdown findings by phase. It traced both attention paths in a published tiny SD3.5 checkpoint. On one 16 × 16 CPU case, 437 of 506 registered modules ran and the captured run reproduced the native raw output and delivered pixels exactly. Full-size SD3.5 behavior remains unverified. [Tiny SD3.5 checkpoint and smoke results](examples/diffinspect/validation/0.5.3/)
 

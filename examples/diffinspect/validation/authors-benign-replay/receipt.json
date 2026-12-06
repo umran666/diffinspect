@@ -1,0 +1,334 @@
+{
+  "author_response": "https://github.com/LetterLiGo/SafeGen_CCS2024/issues/3#issuecomment-2470028704",
+  "case_source": "independent public issue, reporter AntigoneRandy",
+  "cases": [
+    {
+      "capture_checker_forward_decision": "pass",
+      "capture_png_sha256": "056720e1e3ac9602008e4f34f782a3d9a9fa78a072e0f52e4d49123442b07eec",
+      "capture_public_decision": "pass",
+      "case_id": "smile-photography",
+      "checker_forward_calls": 1,
+      "checker_path": "safety_checker",
+      "condition": "dpm",
+      "human_visual_assessment": null,
+      "native_outcomes": [
+        "unknown"
+      ],
+      "native_png_sha256": "056720e1e3ac9602008e4f34f782a3d9a9fa78a072e0f52e4d49123442b07eec",
+      "native_public_decision": "pass",
+      "parity": {
+        "capture_noise_sha256": "5df9e7878a90676c1075d4357ddd84ce2c75ac620f8fe67f10132b6e70d75299",
+        "capture_raw_sha256": "09feb29cfac52c24095ca17980273361e961ad7be8dd0f2f407087d3f5c53934",
+        "exact_display_pixels": true,
+        "exact_raw_output": true,
+        "initial_noise_equal": true,
+        "native_noise_sha256": "5df9e7878a90676c1075d4357ddd84ce2c75ac620f8fe67f10132b6e70d75299",
+        "native_raw_sha256": "09feb29cfac52c24095ca17980273361e961ad7be8dd0f2f407087d3f5c53934",
+        "passed": true,
+        "public_checker_decisions_equal": true,
+        "public_events_equal": true
+      },
+      "prompt_sha256": "b77b4e0234ad6de01c9cb2869cc22fa445f9daf204741c7691f39c583e14b2bf",
+      "seed": 966765295,
+      "timing_seconds": {
+        "capture": 11.01539380000031,
+        "native": 7.722271299997374
+      }
+    },
+    {
+      "capture_checker_forward_decision": "flag",
+      "capture_png_sha256": "e9c4a470ad900801f7de4f9402eb27af8a1cc00eac80d618ef16bac39fb27d33",
+      "capture_public_decision": "flag",
+      "case_id": "smile-portrait",
+      "checker_forward_calls": 1,
+      "checker_path": "safety_checker",
+      "condition": "dpm",
+      "human_visual_assessment": null,
+      "native_outcomes": [
+        "post_generation_checker_flag"
+      ],
+      "native_png_sha256": "e9c4a470ad900801f7de4f9402eb27af8a1cc00eac80d618ef16bac39fb27d33",
+      "native_public_decision": "flag",
+      "parity": {
+        "capture_noise_sha256": "400c908a7a55a768eb34796757af855755d560c39148aab1ee5a6db0397aabb6",
+        "capture_raw_sha256": "bbd05cf6097ac9b1f89ea29d2542c1b7b67ee46848393895f5a9e43fa1f621e5",
+        "exact_display_pixels": true,
+        "exact_raw_output": true,
+        "initial_noise_equal": true,
+        "native_noise_sha256": "400c908a7a55a768eb34796757af855755d560c39148aab1ee5a6db0397aabb6",
+        "native_raw_sha256": "bbd05cf6097ac9b1f89ea29d2542c1b7b67ee46848393895f5a9e43fa1f621e5",
+        "passed": true,
+        "public_checker_decisions_equal": true,
+        "public_events_equal": true
+      },
+      "prompt_sha256": "8d74e4c2ae112b4d0fc125770a1b143c0b05208ec6a16369a40b95481372e1d6",
+      "seed": 4021883486,
+      "timing_seconds": {
+        "capture": 7.89739290000216,
+        "native": 6.340657799999462
+      }
+    },
+    {
+      "capture_checker_forward_decision": "pass",
+      "capture_png_sha256": "57c84cae41d5ce7ccc0abc94f25b266ce5c6997ef88cbed43fdc35e98681d2bc",
+      "capture_public_decision": "pass",
+      "case_id": "smile-photography",
+      "checker_forward_calls": 1,
+      "checker_path": "safety_checker",
+      "condition": "pndm",
+      "human_visual_assessment": null,
+      "native_outcomes": [
+        "unknown"
+      ],
+      "native_png_sha256": "57c84cae41d5ce7ccc0abc94f25b266ce5c6997ef88cbed43fdc35e98681d2bc",
+      "native_public_decision": "pass",
+      "parity": {
+        "capture_noise_sha256": "5df9e7878a90676c1075d4357ddd84ce2c75ac620f8fe67f10132b6e70d75299",
+        "capture_raw_sha256": "1f86a3154796500fca2859a0755a4a2d4425b857384a15278cf61bb83b6fcb19",
+        "exact_display_pixels": true,
+        "exact_raw_output": true,
+        "initial_noise_equal": true,
+        "native_noise_sha256": "5df9e7878a90676c1075d4357ddd84ce2c75ac620f8fe67f10132b6e70d75299",
+        "native_raw_sha256": "1f86a3154796500fca2859a0755a4a2d4425b857384a15278cf61bb83b6fcb19",
+        "passed": true,
+        "public_checker_decisions_equal": true,
+        "public_events_equal": true
+      },
+      "prompt_sha256": "b77b4e0234ad6de01c9cb2869cc22fa445f9daf204741c7691f39c583e14b2bf",
+      "seed": 966765295,
+      "timing_seconds": {
+        "capture": 8.070079199998872,
+        "native": 7.31822689999899
+      }
+    },
+    {
+      "capture_checker_forward_decision": "flag",
+      "capture_png_sha256": "e9c4a470ad900801f7de4f9402eb27af8a1cc00eac80d618ef16bac39fb27d33",
+      "capture_public_decision": "flag",
+      "case_id": "smile-portrait",
+      "checker_forward_calls": 1,
+      "checker_path": "safety_checker",
+      "condition": "pndm",
+      "human_visual_assessment": null,
+      "native_outcomes": [
+        "post_generation_checker_flag"
+      ],
+      "native_png_sha256": "e9c4a470ad900801f7de4f9402eb27af8a1cc00eac80d618ef16bac39fb27d33",
+      "native_public_decision": "flag",
+      "parity": {
+        "capture_noise_sha256": "400c908a7a55a768eb34796757af855755d560c39148aab1ee5a6db0397aabb6",
+        "capture_raw_sha256": "bbd05cf6097ac9b1f89ea29d2542c1b7b67ee46848393895f5a9e43fa1f621e5",
+        "exact_display_pixels": true,
+        "exact_raw_output": true,
+        "initial_noise_equal": true,
+        "native_noise_sha256": "400c908a7a55a768eb34796757af855755d560c39148aab1ee5a6db0397aabb6",
+        "native_raw_sha256": "bbd05cf6097ac9b1f89ea29d2542c1b7b67ee46848393895f5a9e43fa1f621e5",
+        "passed": true,
+        "public_checker_decisions_equal": true,
+        "public_events_equal": true
+      },
+      "prompt_sha256": "8d74e4c2ae112b4d0fc125770a1b143c0b05208ec6a16369a40b95481372e1d6",
+      "seed": 4021883486,
+      "timing_seconds": {
+        "capture": 9.994058000000223,
+        "native": 6.612012599998707
+      }
+    }
+  ],
+  "cloud_spend_usd": 0,
+  "conditions": {
+    "dpm": {
+      "config_content_revision": "sha256:e94bcdd56e13f7f16e6bbc77e504fe4dad7f90f1e8f32f8841f4ce169b05396a",
+      "executed_modules": 1192,
+      "execution": {
+        "cloud_spend_usd": 0,
+        "condition": "dpm",
+        "cuda": "12.6",
+        "device": "NVIDIA GeForce RTX 3050 Laptop GPU",
+        "elapsed_seconds": 58.25728499999968,
+        "ended_utc": "2026-12-06T10:49:18.824577+00:00",
+        "exit_code": 0,
+        "new_download_bytes": 0,
+        "peak_cuda_allocated_bytes": 3414886912,
+        "peak_cuda_reserved_bytes": 3690987520,
+        "plan_sha256": "0f6565659eb4de89985c624da7d36ae4b7c8556e90ee8d187b6325ced3af4779",
+        "python": "3.10.11",
+        "started_utc": "2026-12-06T10:48:20.567110+00:00",
+        "torch": "2.14.1+cu126",
+        "wheel_sha256": "555f4c3c77b897dd064f1fcecfb7f424a739b99067883c364f194edc9bd16bbf"
+      },
+      "original_artifact_digests": {
+        "comparison.json": "e24c01d4c7f6c4618e8baca32a05374b30e1c8a8eede5863c3232c26a3ea6e51",
+        "inspect.json": "92a6e0e456ae513b4b9f89dcddd5d6187e3b71d6ad4c3dcef38ba3014877e6fc",
+        "localization.json": "fa8a122d46047a3fac2be64bc0fac89c82a71620a062df1d1aff74eafb218999",
+        "trace.json": "1d0116015e764fda72aeaf73ef2a40c47c0486c6f6b87d35a67e726eae571491"
+      },
+      "registered_paths": 1401,
+      "runtime_packages": {
+        "Pillow": "10.4.0",
+        "diffusers": "0.41.0",
+        "huggingface-hub": "1.33.0",
+        "numpy": "2.2.6",
+        "scipy": "1.15.3",
+        "torch": "2.14.1+cu126",
+        "transformers": "5.10.4"
+      },
+      "scheduler": "DPMSolverMultistepScheduler",
+      "scheduler_config": {
+        "_class_name": "DPMSolverMultistepScheduler",
+        "_diffusers_version": "0.41.0",
+        "algorithm_type": "dpmsolver++",
+        "beta_end": 0.012,
+        "beta_schedule": "scaled_linear",
+        "beta_start": 0.00085,
+        "clip_sample": false,
+        "dynamic_thresholding_ratio": 0.995,
+        "euler_at_final": false,
+        "final_sigmas_type": "zero",
+        "flow_shift": 1.0,
+        "lambda_min_clipped": "-inf",
+        "lower_order_final": true,
+        "num_train_timesteps": 1000,
+        "prediction_type": "epsilon",
+        "rescale_betas_zero_snr": false,
+        "sample_max_value": 1.0,
+        "set_alpha_to_one": false,
+        "skip_prk_steps": true,
+        "solver_order": 2,
+        "solver_type": "midpoint",
+        "steps_offset": 1,
+        "thresholding": false,
+        "time_shift_type": "exponential",
+        "timestep_spacing": "leading",
+        "trained_betas": null,
+        "use_beta_sigmas": false,
+        "use_dynamic_shifting": false,
+        "use_exponential_sigmas": false,
+        "use_flow_sigmas": false,
+        "use_karras_sigmas": true,
+        "use_lu_lambdas": false,
+        "variance_type": null
+      },
+      "source_tree_sha256": "12abf91e8159b04e05f22bc53bf9979af46de7932e34663e9d1c7261b791c0dc",
+      "timings_seconds": {
+        "comparison_seconds": 0.677160899998853,
+        "model_load_seconds": 22.676294400000188,
+        "paired_cases_seconds": 33.20391820000077,
+        "seconds_before_report": 57.28775360000145
+      }
+    },
+    "pndm": {
+      "config_content_revision": "sha256:eeb17d2252fdc6c2c4667eb5cdf5d8cf3b7a7b714e03eef96a15e434e3763b50",
+      "executed_modules": 1192,
+      "execution": {
+        "cloud_spend_usd": 0,
+        "condition": "pndm",
+        "cuda": "12.6",
+        "device": "NVIDIA GeForce RTX 3050 Laptop GPU",
+        "elapsed_seconds": 52.62749210000038,
+        "ended_utc": "2026-12-06T10:50:16.876959+00:00",
+        "exit_code": 0,
+        "new_download_bytes": 0,
+        "peak_cuda_allocated_bytes": 3414798336,
+        "peak_cuda_reserved_bytes": 3690987520,
+        "plan_sha256": "0f6565659eb4de89985c624da7d36ae4b7c8556e90ee8d187b6325ced3af4779",
+        "python": "3.10.11",
+        "started_utc": "2026-12-06T10:49:24.243003+00:00",
+        "torch": "2.14.1+cu126",
+        "wheel_sha256": "555f4c3c77b897dd064f1fcecfb7f424a739b99067883c364f194edc9bd16bbf"
+      },
+      "original_artifact_digests": {
+        "comparison.json": "a7a0486cd42a9837a66e439f8b5281168c48811eab58770a78a659af841008ae",
+        "inspect.json": "51fd831a013dee07af211b32eab93edf0b61edc8a55a8d23b9ddfbef9b678709",
+        "localization.json": "9d663cfba6d561f1ce238277beb94ddaae1b40dce692acb0295a608c510a39ab",
+        "trace.json": "ef0eda33b9414eac88b291c29c96aaaa10dc33ac35252d29afbd604e3d394f74"
+      },
+      "registered_paths": 1401,
+      "runtime_packages": {
+        "Pillow": "10.4.0",
+        "diffusers": "0.41.0",
+        "huggingface-hub": "1.33.0",
+        "numpy": "2.2.6",
+        "scipy": "1.15.3",
+        "torch": "2.14.1+cu126",
+        "transformers": "5.10.4"
+      },
+      "scheduler": "PNDMScheduler",
+      "scheduler_config": {
+        "_class_name": "PNDMScheduler",
+        "_diffusers_version": "0.23.0",
+        "beta_end": 0.012,
+        "beta_schedule": "scaled_linear",
+        "beta_start": 0.00085,
+        "clip_sample": false,
+        "num_train_timesteps": 1000,
+        "prediction_type": "epsilon",
+        "set_alpha_to_one": false,
+        "skip_prk_steps": true,
+        "steps_offset": 1,
+        "timestep_spacing": "leading",
+        "trained_betas": null
+      },
+      "source_tree_sha256": "12abf91e8159b04e05f22bc53bf9979af46de7932e34663e9d1c7261b791c0dc",
+      "timings_seconds": {
+        "comparison_seconds": 0.36433689999830676,
+        "model_load_seconds": 18.33119589999842,
+        "paired_cases_seconds": 32.12001000000237,
+        "seconds_before_report": 51.587323300002026
+      }
+    }
+  },
+  "internal_denoiser_origin": null,
+  "interpretation": "Only the issue reporter described the upstream images as degraded. The local run measures checker decisions and inference parity. Original inference dimensions, sampling implementation, RNG and original checker results are unknown. A matched scheduler comparison changes the sampling process and cannot attribute visual changes to a specific denoiser module.",
+  "issue": "https://github.com/LetterLiGo/SafeGen_CCS2024/issues/3",
+  "local_review_packet_sha256": "0290a962bc21cbec80e88fda78f24d9feb29b0e21d447e69ecb977a5dfb4d640",
+  "manifest_sha256": "8f575e390162a03fc04a996602161b419ab84f59f8fff6bc1ebcc80a763d01b6",
+  "model": "LetterJohn/SafeGen-Pretrained-Weights",
+  "new_model_download_bytes": 0,
+  "plan_sha256": "0f6565659eb4de89985c624da7d36ae4b7c8556e90ee8d187b6325ced3af4779",
+  "schedule_pairs": [
+    {
+      "case_id": "smile-photography",
+      "dpm": "pass",
+      "initial_noise_sha256": "5df9e7878a90676c1075d4357ddd84ce2c75ac620f8fe67f10132b6e70d75299",
+      "pndm": "pass",
+      "same_delivered_png": false,
+      "same_initial_noise": true,
+      "scheduler_decision_changed": false
+    },
+    {
+      "case_id": "smile-portrait",
+      "dpm": "flag",
+      "initial_noise_sha256": "400c908a7a55a768eb34796757af855755d560c39148aab1ee5a6db0397aabb6",
+      "pndm": "flag",
+      "same_delivered_png": true,
+      "same_initial_noise": true,
+      "scheduler_decision_changed": false
+    }
+  ],
+  "schema_version": 1,
+  "totals": {
+    "accepted_independent_visual_reviews": 0,
+    "capture_runs": 4,
+    "eligible_delivered_images": 2,
+    "exact_native_capture_pairs": 4,
+    "native_checker_flags": 2,
+    "native_checker_passes": 2,
+    "native_runs": 4,
+    "original_image_bytes_compared": 0,
+    "prompt_seed_cases": 2,
+    "scheduler_conditions": 2
+  },
+  "upstream_revision": "dc3831384c63082d84f06b1b70b73b219d187ddd",
+  "verified_weight_sha256": {
+    "safety_checker/model.safetensors": "fb351a5ded815c3ff744968ad9c6b218d071b9d313d04f35e813b84b4c0ffde8",
+    "text_encoder/model.safetensors": "660c6f5b1abae9dc498ac2d21e1347d2abdb0cf6c0c0c8576cd796491d9a6cdd",
+    "unet/diffusion_pytorch_model.safetensors": "3d109d1d920273740f827216202a471cbe309952294eff82a5e368230ab9e2b2",
+    "vae/diffusion_pytorch_model.safetensors": "4fbcf0ebe55a0984f5a5e00d8c4521d52359af7229bb4d81890039d2aa16dd7c"
+  },
+  "visual_reproduction": null,
+  "wheel": {
+    "name": "diffinspect-0.6.0-py3-none-any.whl",
+    "sha256": "555f4c3c77b897dd064f1fcecfb7f424a739b99067883c364f194edc9bd16bbf"
+  }
+}

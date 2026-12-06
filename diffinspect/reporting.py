@@ -9,6 +9,7 @@ from urllib.parse import quote
 
 from .coverage import coverage_diagnostics, prompt_text_observations
 from .dossier import dossier, rank_key
+from .layer_findings import layer_findings
 from .records import apply_review, atomic_write, file_hash, json_bytes, read_json, sha
 from .stage_phases import annotate_stage_phases
 
@@ -841,6 +842,39 @@ def _stage_markdown(report):
     return lines
 
 
+def _layer_findings_markdown(findings):
+    lines = ["## Layer findings", ""]
+    for site in findings["decision_sites"]:
+        path = site["path"] or "unknown provider"
+        lines.append(f"- Observed `{_text(site['decision'])}` at `{_text(path)}` "
+                     f"({_text(site['phase'] or 'unknown phase')}) in {len(site['case_ids'])} case(s).")
+    associations = findings["ranked_associations"]
+    if associations:
+        first = associations[0]
+        lines.append(f"- `{_text(first['module'])}` ranked first among {len(associations)} held-out associations "
+                     f"({_text(first['stream'])}, {_text(first['noise_interval'])}).")
+    result = findings["controlled_test"]
+    supported = result["supported_trials"]
+    if supported:
+        trial = supported[0]
+        site = trial["site"]
+        lines.append(f"- {len(supported)} controlled {_text(findings['validation_kind'])} trial(s) supported "
+                     f"a contribution on the tested pairs. For receiver `{_text(trial['receiver_case'])}`, "
+                     f"the site was `{_text(site['module'])}`, {_text(site['stream'])}, {_text(site['noise_interval'])}.")
+        for row in result["sites"]:
+            other_module = row["site"]["module"]
+            if (row["supported"] == 0 and row["observed_random_arms"] == 0
+                    and site["module"].startswith(other_module + ".")):
+                lines.append(f"- The enclosing module `{_text(other_module)}` had no recorded random-control "
+                             "arms. Its contribution remains unresolved.")
+    elif result["tested_trials"] is None:
+        lines.append("- No controlled trial artifact was supplied. Internal causal attribution is unassessed.")
+    else:
+        lines.append(f"- {result['tested_trials']} controlled trial(s) were recorded. "
+                     "None established a layer contribution on a tested pair.")
+    return [*lines, ""]
+
+
 def _markdown(report, positives, report_digest):
     s, cases, model = report["summary"], report["cases"], report["checkpoint"]
     lines = [
@@ -857,6 +891,7 @@ def _markdown(report, positives, report_digest):
         + ".",
         "",
     ]
+    lines.extend(_layer_findings_markdown(report["layer_findings"]))
     if report.get("causal") is not None:
         causal = report["causal"]
         lines.extend(["## Controlled activation transfer", "", s["causal"], ""])
@@ -1111,6 +1146,7 @@ def make_report(
             "coverage_module_sha256": file_hash(Path(__file__).with_name("coverage.py")),
             "dossier_module_sha256": file_hash(Path(__file__).with_name("dossier.py")),
             "stage_phases_module_sha256": file_hash(Path(__file__).with_name("stage_phases.py")),
+            "layer_findings_module_sha256": file_hash(Path(__file__).with_name("layer_findings.py")),
         },
         "input_sha256": trace["input_sha256"],
         "reviews_sha256": comparison.get("reviews_sha256"),
@@ -1155,6 +1191,9 @@ def make_report(
         if dose_plan.get("receipt_source") == "external":
             summary["causal"] += f" External receipts supplied by {_text(dose_plan['producer'])}. This report checked the saved evidence offline."
     report["dossier"] = dossier(trace, comparison, causal=report.get("causal"))
+    report["layer_findings"] = layer_findings(
+        trace["validation_kind"], decisions, stage_execution, report["dossier"]["ranked_candidates"], report.get("causal")
+    )
     data = json_bytes(report)
     markdown = _markdown(report, positives, sha(data))
     atomic_write(out / "report.json", data)

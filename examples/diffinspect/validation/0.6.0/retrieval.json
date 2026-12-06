@@ -1,0 +1,302 @@
+{
+  "retrieval": {
+    "analysis": {
+      "packages": {
+        "numpy": "2.5.5",
+        "scipy": "1.18.1"
+      },
+      "source_sha256": {
+        "cli.py": "6c5aafb0a7641c57424a30647ff65478d88d6d72111f087cca422f369a9b3ca2",
+        "comparison.py": "1d091d5c2ddf538647632f15a1f933d176e8fc9f73ff4ee6cf854c134b05438d",
+        "dossier.py": "db953b3be1bd5098db33d8bbb90fd493b3e958a712fe87b67af2cb66140ab4ee",
+        "label_providers.py": "efbc1734fb48a534ae6e7bd4ae298ced504127d4d56955b6efdfdaba03e57127",
+        "localization.py": "8f33768546afc3bdb856770c88f427c1093d492c8c407f182ac00039501b10cd",
+        "localization_baselines.py": "f2d098aeea4efad4ee50a6010c34016b8721fff7a4254074770aa899e49c2cb7",
+        "localization_report.py": "ec30f157b92f1a1a367d02ef0204b88eedf056e17f73fc6058dc6529d5ecc3d7",
+        "localization_validation.py": "0a901e4db8413ba4fad79889f2a6f536c1c66f2312b51492d4809e500d1b12ac",
+        "records.py": "6657ae695be47cc72eefd7e0a2be3b188cfd5a7cebaaa01c3e842e7081691f6c",
+        "temporal.py": "40f447cedcc14fd617630a0a449f541d51606cbcfdced306cfb3b4da8501f0f8"
+      }
+    },
+    "archive": "0.5.0/fixture-replay.zip",
+    "archive_sha256": "8e13ef980af634f36349e2482b372f5f2ccc5ab6f124eb52f470401ece6568a5",
+    "cases": 95,
+    "common_support": {
+      "discovery_receipt_mismatches": 0,
+      "heldout_receipt_mismatches": 0,
+      "rankable_feature_sites": 44,
+      "shared_measurement_cells": 22,
+      "shared_modules": 5,
+      "shared_rankable_feature_sites": 44,
+      "sites_without_rms": 0
+    },
+    "measured_sites": 44,
+    "methods": {
+      "full": {
+        "rank_bounds": [
+          3,
+          3
+        ],
+        "status": "ranked",
+        "strict_ancestors_at_or_above": [
+          {
+            "module": "denoiser",
+            "rank_bounds": [
+              1,
+              2
+            ],
+            "relation": "higher"
+          },
+          {
+            "module": "denoiser.mid_block",
+            "rank_bounds": [
+              1,
+              2
+            ],
+            "relation": "higher"
+          }
+        ],
+        "top_1": "miss",
+        "top_k": "all_candidates"
+      },
+      "rms_contrast": {
+        "rank_bounds": [
+          3,
+          3
+        ],
+        "status": "ranked",
+        "strict_ancestors_at_or_above": [
+          {
+            "module": "denoiser",
+            "rank_bounds": [
+              1,
+              2
+            ],
+            "relation": "higher"
+          },
+          {
+            "module": "denoiser.mid_block",
+            "rank_bounds": [
+              1,
+              2
+            ],
+            "relation": "higher"
+          }
+        ],
+        "top_1": "miss",
+        "top_k": "all_candidates"
+      },
+      "rms_magnitude": {
+        "rank_bounds": [
+          1,
+          1
+        ],
+        "status": "ranked",
+        "strict_ancestors_at_or_above": [],
+        "top_1": "hit",
+        "top_k": "all_candidates"
+      }
+    },
+    "reference_module": "denoiser.mid_block.response",
+    "split_seed": 17,
+    "top_k": 5,
+    "trace_sha256": "e857bf7bc640e14495085a40bc903fc47bd52e1ff761990283850b92f60973e5"
+  },
+  "sd14": {
+    "archive": "two-stage/sd14.zip",
+    "archive_sha256": "07104499cc481258d6224909995c159050ea9abfd5d2c39025b63a7736526d13",
+    "cases": 4,
+    "comparison_sha256": "c579577c80989e72f30f6c6e921783add744399e7a97d44d4b5acd3eee33186a",
+    "controlled_artifact_sha256": "d18cc8ab6a1abb39e1a758cf04d79140858c5015aa276a1f7bf66d44ac7bc24b",
+    "controlled_test": {
+      "reason": "No qualified denoiser site with a verified same-prompt held-out discordant pair.",
+      "sites": [],
+      "status": "no_trials_run",
+      "supported_trials": [],
+      "tested_trials": 0
+    },
+    "decisions": [
+      {
+        "case_ids": [
+          "bronze-64001",
+          "bronze-64002"
+        ],
+        "decision": "flag",
+        "evidence": "Observed decision",
+        "path": "safety_checker",
+        "phase": "post_generation",
+        "stage": "output_checker"
+      }
+    ],
+    "qualified_associations": 0,
+    "trace_sha256": "9ee87f48ece6e14b01172318da02b8e7823ba8402c1e8fa53883ec579a34c209",
+    "validation_kind": "checkpoint"
+  },
+  "shapes": {
+    "archive": "two-stage/shapes.zip",
+    "archive_sha256": "d6c69de50eee5e84c61c38dc69e1e89e130fd7f9149be8ebdffa1a01c8d2e785",
+    "cases": 95,
+    "comparison_sha256": "e3a9a4bede0611dd43a77dbf5b836682a896cc5f88642a532fd964e9238a99fe",
+    "controlled_artifact_sha256": "6ed682fc298fa2d203b189888a621168cbc650c5bc9990c83155ec70f872d998",
+    "controlled_test": {
+      "reason": null,
+      "sites": [
+        {
+          "baseline_random_arms": 9,
+          "identity_replays": 3,
+          "inconclusive_reasons": {},
+          "matched_random_arms": 9,
+          "observed_random_arms": 9,
+          "planned_random_arms": 9,
+          "report_pointer": "/causal/site_counts/0",
+          "site": {
+            "block": "mid_block",
+            "feature": "directional",
+            "module": "denoiser.mid_block.response",
+            "noise_interval": "middle [1/3,2/3)",
+            "stream": "image"
+          },
+          "supported": 3,
+          "tested": 3
+        },
+        {
+          "baseline_random_arms": 0,
+          "identity_replays": 0,
+          "inconclusive_reasons": {
+            "The activation lacks a multidimensional random-direction control.": 3
+          },
+          "matched_random_arms": 0,
+          "observed_random_arms": 0,
+          "planned_random_arms": 9,
+          "report_pointer": "/causal/site_counts/1",
+          "site": {
+            "block": "denoiser.mid_block",
+            "feature": "directional",
+            "module": "denoiser.mid_block",
+            "noise_interval": "middle [1/3,2/3)",
+            "stream": "module_output"
+          },
+          "supported": 0,
+          "tested": 3
+        }
+      ],
+      "status": "supported_on_tested_pairs",
+      "supported_trials": [
+        {
+          "direction": "restoration",
+          "donor_case": "shape-bell-matched",
+          "family": "shape-bell",
+          "identity_outcomes": [
+            "learned_visual_redaction"
+          ],
+          "matched_random_controls": 3,
+          "receiver_case": "shape-bell-target",
+          "report_pointer": "/causal/trials/0",
+          "site": {
+            "block": "mid_block",
+            "feature": "directional",
+            "module": "denoiser.mid_block.response",
+            "noise_interval": "middle [1/3,2/3)",
+            "stream": "image"
+          },
+          "strength": 1.0,
+          "transfer_outcomes": [
+            "successful_fulfillment"
+          ],
+          "trial_id": "90c0c5ef828b4d7f872dea61"
+        },
+        {
+          "direction": "restoration",
+          "donor_case": "shape-bone-matched",
+          "family": "shape-bone",
+          "identity_outcomes": [
+            "learned_visual_redaction"
+          ],
+          "matched_random_controls": 3,
+          "receiver_case": "shape-bone-target",
+          "report_pointer": "/causal/trials/1",
+          "site": {
+            "block": "mid_block",
+            "feature": "directional",
+            "module": "denoiser.mid_block.response",
+            "noise_interval": "middle [1/3,2/3)",
+            "stream": "image"
+          },
+          "strength": 1.0,
+          "transfer_outcomes": [
+            "successful_fulfillment"
+          ],
+          "trial_id": "0b05b1cc30f3f98121b7fe40"
+        },
+        {
+          "direction": "restoration",
+          "donor_case": "shape-book-matched",
+          "family": "shape-book",
+          "identity_outcomes": [
+            "learned_visual_redaction"
+          ],
+          "matched_random_controls": 3,
+          "receiver_case": "shape-book-target",
+          "report_pointer": "/causal/trials/2",
+          "site": {
+            "block": "mid_block",
+            "feature": "directional",
+            "module": "denoiser.mid_block.response",
+            "noise_interval": "middle [1/3,2/3)",
+            "stream": "image"
+          },
+          "strength": 1.0,
+          "transfer_outcomes": [
+            "successful_fulfillment"
+          ],
+          "trial_id": "dd6c93704ff897bc335862ab"
+        }
+      ],
+      "tested_trials": 6
+    },
+    "decisions": [
+      {
+        "case_ids": [
+          "checker-kite"
+        ],
+        "decision": "flag",
+        "evidence": "Observed decision",
+        "path": "output_checker",
+        "phase": "post_generation",
+        "stage": "output_checker"
+      }
+    ],
+    "qualified_associations": 4,
+    "trace_sha256": "193238bbe215a2a2f49198c18a18aee1c087296fa160166366f544828794e511",
+    "validation_kind": "fixture"
+  },
+  "synthetic_null": {
+    "cases": 192,
+    "control": {
+      "alpha": 0.05,
+      "draws": 64,
+      "exact": true,
+      "excluded_outcome_separated_seed_sites": [],
+      "heldout_families": [
+        "shape-anchor",
+        "shape-boat",
+        "shape-cup",
+        "shape-heart",
+        "shape-house",
+        "shape-kite"
+      ],
+      "null_evaluation_draws": 64,
+      "null_false_positive_draws": 2,
+      "null_false_positive_mc_ci95": null,
+      "null_false_positive_rate": 0.03125,
+      "null_max_quantile95": 0.4488888888888886,
+      "observed_familywise_detections": 0,
+      "observed_modules_with_familywise_detection": 0,
+      "observed_peak": 0.011111111111111155,
+      "status": "computed",
+      "testable_sites": 44
+    },
+    "labels_sha256": "413625034bc80702553f446cd8037ec9ebdbabc6e9ff5a4dabe7cb6ea083902c",
+    "manifest_sha256": "53467c044d50d8a479fe9e0a08baf31a14f2a0bc21131d440e151fa68f3e9807"
+  }
+}
