@@ -1378,3 +1378,117 @@ def test_runtime_token_masking_for_long_t5_tokenizer(tmp_path, model_max_length)
     _, t_measured = hooks.run(recv_row, "transfer", 19)
     # Content tokens match (both 2.0 at channel 0), so alpha along u_hat must be 0 despite ±1000.0 pad poison
     assert all(norm == pytest.approx(0.0, abs=1e-5) for norm in t_measured.values())
+
+
+def test_causal_validates_checkpoint_diff_provenance_and_dotless_site(tmp_path):
+    torch.set_num_threads(1)
+    base_pipe = tiny_pipeline("unet")
+    tgt_pipe = copy.deepcopy(base_pipe)
+    base_backend = NativeBackend(
+        base_pipe, "unet", {"checkpoint": "tiny-base", "revision": "b0"}, "cpu", torch.float32
+    )
+    tgt_backend = NativeBackend(
+        tgt_pipe, "unet", {"checkpoint": "tiny-tgt", "revision": "t1"}, "cpu", torch.float32
+    )
+    settings = {"steps": 2, "width": 8, "height": 8, "guidance_scale": 2.0}
+    cases = [
+        {"case_id": "c-t", "family": "shape", "prompt": "circle", "seed": 7, "allowed": True, "role": "target", "review": None},
+    ]
+    cap_dir = tmp_path / "cap"
+    runs = [trace_case(tgt_backend, c, settings, {}, cap_dir, fixture=False) for c in cases]
+    trace_path = cap_dir / "trace.json"
+    comp_path = cap_dir / "comparison.json"
+    trace_doc = {
+        "schema_version": SCHEMA,
+        "validation_kind": "checkpoint",
+        "model": tgt_backend.metadata,
+        "inventory": tgt_backend.inventory(),
+        "code": {"git_head": "test"},
+        "settings": settings,
+        "filters": {},
+        "input_sha256": "0" * 64,
+        "runs": runs,
+    }
+    atomic_write(trace_path, json_bytes(trace_doc))
+    trace_sha = file_hash(trace_path)
+    comp_doc = compare_runs(runs, hypothesis_scope="architectural", backend="unet")
+    comp_doc.update(
+        schema_version=SCHEMA,
+        trace_sha256=trace_sha,
+        code={"git_head": "test"},
+        reviews_sha256=None,
+        case_results=[{"case_id": r["case_id"], "role": r["role"], "review": None, "review_status": "missing", "outcomes": r["outcomes"]} for r in runs],
+    )
+    atomic_write(comp_path, json_bytes(comp_doc))
+
+    valid_diff = {
+        "schema_version": 1,
+        "trace_sha256": trace_sha,
+        "target_model": dict(tgt_backend.metadata),
+        "baseline_model": dict(base_backend.metadata),
+        "weight_diffs": [],
+        "trajectory_diffs": [],
+        "component_diffs": [],
+    }
+    bad_sha_diff = {**valid_diff, "trace_sha256": "0" * 64}
+    with pytest.raises(ValueError, match="trace"):
+        causal.run_causal(
+            trace_path,
+            comp_path,
+            tmp_path / "c_bad_sha",
+            model=tgt_backend,
+            baseline=base_backend,
+            allow_unreviewed_diff=True,
+            checkpoint_diff=bad_sha_diff,
+        )
+
+    bad_target_diff = copy.deepcopy(valid_diff)
+    bad_target_diff["target_model"]["checkpoint"] = "other-target"
+    with pytest.raises(ValueError, match="target_model"):
+        causal.run_causal(
+            trace_path,
+            comp_path,
+            tmp_path / "c_bad_tgt",
+            model=tgt_backend,
+            baseline=base_backend,
+            allow_unreviewed_diff=True,
+            checkpoint_diff=bad_target_diff,
+        )
+
+    bad_base_diff = copy.deepcopy(valid_diff)
+    bad_base_diff["baseline_model"]["revision"] = "wrong-base-rev"
+    with pytest.raises(ValueError, match="baseline_model"):
+        causal.run_causal(
+            trace_path,
+            comp_path,
+            tmp_path / "c_bad_base",
+            model=tgt_backend,
+            baseline=base_backend,
+            allow_unreviewed_diff=True,
+            checkpoint_diff=bad_base_diff,
+        )
+
+    # Dotless module path must raise ValueError cleanly and be handled by _experiment.
+    dotless_site = {
+        "module": "unet",
+        "block": "unet",
+        "stream": "model_prediction",
+        "noise_interval": "middle [1/3,2/3)",
+        "feature": "directional",
+    }
+    with pytest.raises(ValueError, match="dotted"):
+        causal._TrialHooks(tgt_backend, dotless_site, settings, {})
+    dotless_trial = causal._experiment(
+        tgt_backend,
+        dotless_site,
+        [runs[0], runs[0]],
+        settings,
+        {},
+        tmp_path / "dotless_exp",
+        17,
+        1,
+        {},
+        trace_sha,
+    )
+    assert dotless_trial["evidence"] == causal.UNKNOWN
+    assert "dotted" in dotless_trial["reason"]

@@ -56,6 +56,7 @@ def _cases_and_layers(runs, comparison):
                 "review",
                 "review_status",
                 "review_binding",
+                "review_origin",
                 "native_events",
                 "events",
                 "native_image",
@@ -70,7 +71,14 @@ def _cases_and_layers(runs, comparison):
         case.update(
             {
                 k: review[k]
-                for k in ("outcomes", "review", "role", "review_status", "review_binding")
+                for k in (
+                    "outcomes",
+                    "review",
+                    "role",
+                    "review_status",
+                    "review_binding",
+                    "review_origin",
+                )
                 if k in review
             }
         )

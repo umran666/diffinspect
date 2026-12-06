@@ -613,7 +613,9 @@ class _PromptTokenState:
             text = text[0]
 
         is_truncation_probe = (
-            kwargs.get("max_length") is None
+            isinstance(text, str)
+            and "cond" in self.seen_tok_roles[slot_idx]
+            and kwargs.get("max_length") is None
             and kwargs.get("padding") in (None, False, "longest", "do_not_pad")
             and not kwargs.get("truncation")
         )
@@ -629,7 +631,7 @@ class _PromptTokenState:
             ):
                 role = "uncond"
             else:
-                if is_truncation_probe and "cond" in self.seen_tok_roles[slot_idx]:
+                if is_truncation_probe:
                     return
                 role = "cond"
                 cond_text = text
@@ -638,11 +640,11 @@ class _PromptTokenState:
             self.tokenized_ids[slot_idx].append((result["input_ids"].detach().cpu(), role))
         elif isinstance(text, (list, tuple)) and len(text) == 2 and all(isinstance(x, str) for x in text):
             cond_text = text[1] if text[1].strip() else text[0]
+            if cond_text.strip():
+                self.seen_tok_roles[slot_idx].add("cond")
 
         existing = self.slot_masks[slot_idx]
-        if cond_text is not None and (
-            not is_truncation_probe or isinstance(text, str) or existing is None
-        ):
+        if cond_text is not None:
             seq_len = int(result["input_ids"].shape[-1])
             if seq_len > 0 and (
                 existing is None

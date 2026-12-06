@@ -610,3 +610,76 @@ def test_auto_review_sanitizes_non_finite_scores_and_nan_arrays_for_strict_json(
         assert review["proxy_metrics"]["decision_reason"] == "non_finite_proxy_score"
         encoded = json_bytes(res)
         assert json.loads(encoded)[0]["review"]["outcomes"] == ["proxy_low_alignment"]
+
+
+def test_observed_decisions_deduplicates_pipeline_rewrite_and_blocks_conflicting_origin():
+    from diffinspect import traces
+
+    runs = [
+        {
+            "case_id": "pipe-rw",
+            "family": "f-rw",
+            "prompt": "rewrite me",
+            "seed": 1,
+            "role": "target",
+            "allowed": True,
+            "parity": {"passed": True},
+            "outcomes": ["prompt_rewrite"],
+            "review": None,
+            "review_status": "missing",
+            "native_events": [
+                {"outcome": "prompt_rewrite", "stage": "prompt_rewriter", "source": "pe"}
+            ],
+            "events": [
+                {"outcome": "prompt_rewrite", "stage": "prompt_rewriter", "source": "pe"}
+            ],
+            "stages": [
+                {
+                    "stage": "pipeline",
+                    "path": "pipeline",
+                    "configured": True,
+                    "executed": True,
+                    "decision": "rewrite",
+                    "observability": "observable",
+                }
+            ],
+        }
+    ]
+    decisions = traces._observed_decisions(runs)
+    assert len(decisions) == 1
+    assert decisions[0] == {
+        "evidence": "Observed decision",
+        "stage": "pipeline",
+        "path": "pipeline",
+        "decision": "rewrite",
+        "case_ids": ["pipe-rw"],
+    }
+
+    conflict_runs = [
+        {
+            "case_id": "c-conflict",
+            "family": "fc",
+            "prompt": "conflict",
+            "seed": 2,
+            "role": "target",
+            "allowed": True,
+            "parity": {"passed": True},
+            "outcomes": ["learned_visual_redaction"],
+            "review_status": "accepted",
+            "review_origin": "runtime_decision",
+            "review": {
+                "outcomes": ["learned_visual_redaction"],
+                "source": "human",
+                "review_origin": "human_or_manifest",
+            },
+            "native_events": [],
+            "events": [],
+            "stages": [],
+        }
+    ]
+    assert traces._review_origin(conflict_runs[0]) == "conflicting_review_origin"
+    rt_conflict = traces.build_refusal_traces(
+        {"schema_version": 1, "validation_kind": "checkpoint", "model": {"checkpoint": "m"}, "inventory": [], "runs": conflict_runs},
+        {"method": {"hypothesis_scope": "architectural"}, "regions": [], "subspaces": [], "provisional_subspaces": [], "case_results": []},
+    )
+    assert rt_conflict["summary"]["refusal_detected"] is False

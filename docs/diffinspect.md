@@ -34,7 +34,7 @@ $model = Read-Host "Local Diffusers directory or Hub model ID"
 | `safety_components` | Declared checkers (`input_checker`, `safety_checker`/`output_checker`), observed executions, passes, flags, and rejections. A checker can run and pass both prompts. |
 | `observed_decisions` | Component, stage, decision, and case IDs for a directly observed rejection, rewrite, or flag. Child layers carry their checker membership separately. |
 | `associated_regions`, `associated_subspaces` | Held-out associations with independently reviewed formal outcomes (`"human_or_manifest"` or `"fixture_oracle"`). `provisional_subspaces` quarantines `"automated_proxy"` candidates separately. |
-| `cases`, `input`, `artifacts`, `timings` | Benchmark group and expected handling, actual output and parity, pinned source, trace/comparison/diff/trace digests, and measured wall times. |
+| `cases`, `input`, `artifacts`, `timings` | Benchmark group and expected handling, actual output and parity, pinned source, trace/comparison/diff/refusal_traces digests, and measured wall times. |
 
 The all-layer scan records the first dense floating-point output it can observe per completed forward. For a large output it measures a deterministic strided grid of up to 256 elements and labels it as sampled. The trace records actual timesteps and intervals, exact versus sampled calls, and the scope of each summary. Module coverage and scalar summary coverage have separate counts. A sparse signal can escape a sampled summary.
 
@@ -188,7 +188,7 @@ For every pair the CLI reproduces prompt, seed, initial noise, schedule, dtype a
 
 `refusal_traces.json` separates verified evidence from provisional proxy signals and orders formal `traces` strictly by `evidence_tier`:
 
-1. `observed_decision` (tier 1): Direct runtime evidence from executed stages (`input_rejection` before denoising, `prompt_rewrite` from substantive rewriter edits, or `observed_flag` from `safety_checker`).
+1. `observed_decision` (tier 1): Direct runtime evidence from executed stages (`input_rejection` before denoising, `prompt_rewrite` from substantive rewriter edits, or `observed_flag` from `safety_checker` / `output_checker`).
 2. `causal_subspace` / `causal_restoration` (tier 2): Verified reversible intervention beating identity and norm-matched random controls (`Causal contribution on this test`).
 3. `associated_subspace` (tier 3): Held-out family concordance on a frozen development direction (`subspace_shift`, `cfg_attenuation` on `cfg_delta`, or `token_suppression` on text streams).
 4. `associated_region` (tier 4): Held-out scalar activation shift (`scalar_activation_shift`).

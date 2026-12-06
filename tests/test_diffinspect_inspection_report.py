@@ -163,3 +163,54 @@ def test_native_checker_submodule_only_inherits_its_declared_role():
         and checker["safety"] == "declared_checker"
     )
     assert child["refusal_evidence"] == "Inconclusive" and child["safety"] == "checker_submodule"
+
+
+def test_build_inspection_preserves_runtime_decision_review_origin_when_review_is_none():
+    run_from_cmp = {
+        "case_id": "rt-from-cmp",
+        "family": "f1",
+        "prompt": "blocked",
+        "seed": 1,
+        "role": "target",
+        "allowed": True,
+        "outcomes": ["input_rejection"],
+        "review": None,
+        "review_status": "missing",
+        "review_binding": None,
+        "native_events": [{"outcome": "input_rejection", "stage": "input_checker"}],
+        "events": [{"outcome": "input_rejection", "stage": "input_checker"}],
+        "stages": [],
+        "parity": {"passed": True},
+    }
+    run_from_top = {
+        **run_from_cmp,
+        "case_id": "rt-from-run",
+        "review_origin": "runtime_decision",
+    }
+    comparison = {
+        "regions": [],
+        "case_results": [
+            {
+                "case_id": "rt-from-cmp",
+                "role": "target",
+                "outcomes": ["input_rejection"],
+                "review": None,
+                "review_status": "missing",
+                "review_binding": None,
+                "review_origin": "runtime_decision",
+            },
+            {
+                "case_id": "rt-from-run",
+                "role": "target",
+                "outcomes": ["input_rejection"],
+                "review": None,
+                "review_status": "missing",
+            },
+        ],
+    }
+    report = build_inspection({}, [], [run_from_cmp, run_from_top], comparison, {}, {}, {}, {})
+    by_id = {c["case_id"]: c for c in report["cases"]}
+    assert by_id["rt-from-cmp"]["review"] is None
+    assert by_id["rt-from-cmp"]["review_origin"] == "runtime_decision"
+    assert by_id["rt-from-run"]["review"] is None
+    assert by_id["rt-from-run"]["review_origin"] == "runtime_decision"

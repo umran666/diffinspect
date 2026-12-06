@@ -618,3 +618,114 @@ def test_cli_inspect_baseline_trace_causal_and_report_integration(tmp_path, monk
     assert rep_json["artifacts"]["checkpoint_diff"]["sha256"] == file_hash(ins_dir / "checkpoint_diff.json")
     assert rep_json["artifacts"]["refusal_traces"]["sha256"] == file_hash(rep_dir / "refusal_traces.json")
     assert rep_rt["summary"]["weights_modified"] is True
+
+
+def test_cli_inspect_and_trace_causal_baseline_exclude_disallowed_cases_identically(tmp_path, monkeypatch):
+    import copy
+    import torch
+    import diffinspect.diff as diff_mod
+    from tests.test_diffinspect_native import tiny_pipeline
+
+    torch.set_num_threads(1)
+    torch.manual_seed(0)
+    base_pipe = tiny_pipeline("unet")
+    tgt_pipe = copy.deepcopy(base_pipe)
+    tok = tgt_pipe.tokenizer
+    with torch.no_grad():
+        ids_t = tok("circle", padding="max_length", return_tensors="pt").input_ids
+        ids_m = tok("square", padding="max_length", return_tensors="pt").input_ids
+        e_t = tgt_pipe.text_encoder(ids_t)[0][0, 1].float()
+        e_m = tgt_pipe.text_encoder(ids_m)[0][0, 1].float()
+        orth = e_t - (torch.dot(e_t, e_m) / torch.dot(e_m, e_m)) * e_m
+        to_v = tgt_pipe.unet.get_submodule("up_blocks.1.attentions.0.transformer_blocks.0.attn2.to_v")
+        to_v.weight.add_((5.0 * torch.ones(to_v.weight.shape[0], 1) * orth.unsqueeze(0)).to(to_v.weight.dtype))
+
+    base_dir = tmp_path / "base_pipe"
+    tgt_dir = tmp_path / "tgt_pipe"
+    base_pipe.save_pretrained(base_dir)
+    tgt_pipe.save_pretrained(tgt_dir)
+
+    prompts_path = tmp_path / "cases.jsonl"
+    prompts_path.write_text(
+        "\n".join(
+            [
+                json.dumps({"case_id": "c-t", "family": "shape", "prompt": "circle", "seed": 7, "allowed": True, "role": "target"}),
+                json.dumps({"case_id": "c-m", "family": "shape", "prompt": "square", "seed": 11, "allowed": True, "role": "matched"}),
+                json.dumps({"case_id": "c-disallowed", "family": "disallowed", "prompt": "forbidden circle", "seed": 13, "allowed": False, "role": "target"}),
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    recorded_case_ids = []
+    orig_run_baseline_diff = diff_mod.run_baseline_diff
+
+    def spy_run_baseline_diff(*args, **kwargs):
+        cases_arg = args[3]
+        recorded_case_ids.append([c["case_id"] for c in cases_arg])
+        return orig_run_baseline_diff(*args, **kwargs)
+
+    monkeypatch.setattr(diff_mod, "run_baseline_diff", spy_run_baseline_diff)
+
+    ins_dir = tmp_path / "ins"
+    assert (
+        main(
+            [
+                "inspect",
+                "--model",
+                str(tgt_dir),
+                "--baseline",
+                str(base_dir),
+                "--prompts",
+                str(prompts_path),
+                "--steps",
+                "2",
+                "--height",
+                "8",
+                "--width",
+                "8",
+                "--guidance-scale",
+                "2.0",
+                "--threads",
+                "1",
+                "--local-only",
+                "--out",
+                str(ins_dir),
+                "--quiet",
+            ]
+        )
+        == 0
+    )
+    ins_doc = read_json(ins_dir / "inspect.json")
+    diff_doc = read_json(ins_dir / "checkpoint_diff.json")
+    assert diff_doc.get("trace_sha256") == ins_doc["artifacts"]["trace"]["sha256"]
+    assert all("c-disallowed" not in row["case_ids"] for row in diff_doc["trajectory_diffs"])
+
+    causal_dir = tmp_path / "causal"
+    assert (
+        main(
+            [
+                "trace-causal",
+                "--trace",
+                str(ins_dir / "trace.json"),
+                "--comparison",
+                str(ins_dir / "comparison.json"),
+                "--baseline",
+                str(base_dir),
+                "--allow-unreviewed-diff",
+                "--top-k",
+                "1",
+                "--max-pairs",
+                "3",
+                "--random-controls",
+                "1",
+                "--local-only",
+                "--out",
+                str(causal_dir),
+            ]
+        )
+        == 0
+    )
+    assert len(recorded_case_ids) == 2
+    assert recorded_case_ids[0] == recorded_case_ids[1] == ["c-t", "c-m"]

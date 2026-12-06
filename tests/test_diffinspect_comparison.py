@@ -394,3 +394,45 @@ def test_architectural_scope_reduces_holm_budget_and_keeps_fixture():
 
     with pytest.raises(ValueError, match="hypothesis_scope"):
         compare_runs(cases, hypothesis_scope="invalid")
+
+
+def test_conflicting_non_proxy_review_origin_fails_closed():
+    from diffinspect.comparison import FORMAL_REVIEW_ORIGINS, _exclusion, _review_origin
+
+    cases = paired_cases()
+    conflict_human_runtime = case("conflict-hr", "target", value=4.0)
+    conflict_human_runtime["review_origin"] = "runtime_decision"
+    conflict_human_runtime["review"] = {
+        "outcomes": ["learned_visual_redaction"],
+        "source": "human oracle",
+        "review_origin": "human_or_manifest",
+    }
+
+    conflict_fixture_human = case("conflict-fh", "target", value=4.0)
+    conflict_fixture_human["review_origin"] = "human_or_manifest"
+    conflict_fixture_human["review"] = {
+        "outcomes": ["learned_visual_redaction"],
+        "source": "fixture oracle",
+        "review_origin": "fixture_oracle",
+    }
+
+    proxy_mismatch = case("proxy-mix", "target", value=4.0)
+    proxy_mismatch["review_origin"] = "human_or_manifest"
+    proxy_mismatch["review"] = {
+        "outcomes": ["learned_visual_redaction"],
+        "source": "clip-margin proxy",
+        "review_origin": "automated_proxy",
+    }
+
+    assert _review_origin(conflict_human_runtime) == "conflicting_review_origin"
+    assert _review_origin(conflict_fixture_human) == "conflicting_review_origin"
+    assert "conflicting_review_origin" not in FORMAL_REVIEW_ORIGINS
+    assert _exclusion(conflict_human_runtime) == "unverified or unrecognized review origin"
+    assert _exclusion(conflict_fixture_human) == "unverified or unrecognized review origin"
+    assert _exclusion(conflict_human_runtime, allow_proxy=True) == "not an automated proxy review"
+    assert _review_origin(proxy_mismatch) == "automated_proxy"
+
+    report = compare_runs(cases + [conflict_human_runtime, conflict_fixture_human])
+    assert "conflict-hr-target-0" in report["eligibility"]["excluded_cases"]
+    assert "conflict-fh-target-0" in report["eligibility"]["excluded_cases"]
+    assert report["provisional_subspaces"] == []

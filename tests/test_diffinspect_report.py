@@ -384,3 +384,69 @@ def test_report_surfaces_prompt_rewrite_and_quarantines_provisional_causal(tmp_p
     assert rt["causal_findings"]["supported_trials"] == 0
     assert rt["causal_findings"]["provisional_trials"] == 1
     assert any(p["mechanism"] == "provisional_proxy_causal" for p in rt["provisional_traces"])
+
+
+def test_make_report_preserves_runtime_decision_origin_and_validates_checkpoint_diff(tmp_path):
+    run = mock_run("rt-1")
+    run.update(
+        outcomes=["input_rejection"],
+        native_events=[{"outcome": "input_rejection", "stage": "input_checker"}],
+        events=[{"outcome": "input_rejection", "stage": "input_checker"}],
+        review=None,
+        review_status="missing",
+        review_origin="runtime_decision",
+    )
+    trace = dict(
+        schema_version=1,
+        validation_kind="checkpoint",
+        model={"checkpoint": "tiny-tgt", "backend": "unet", "revision": "t1"},
+        code={},
+        settings={},
+        filters={},
+        inventory=[],
+        input_sha256="c" * 64,
+        runs=[run],
+    )
+    comparison, trace_path, comparison_path = save_inputs(tmp_path, trace)
+    comparison["case_results"][0]["review_origin"] = "runtime_decision"
+    atomic_write(comparison_path, json_bytes(comparison))
+
+    trace_sha = file_hash(trace_path)
+    diff_path = tmp_path / "checkpoint_diff.json"
+    valid_diff = {
+        "schema_version": 1,
+        "trace_sha256": trace_sha,
+        "target_model": {"checkpoint": "tiny-tgt", "backend": "unet", "revision": "t1"},
+        "baseline_model": {"checkpoint": "tiny-base", "backend": "unet", "revision": "b0"},
+        "weight_diffs": [],
+        "trajectory_diffs": [],
+        "component_diffs": [],
+    }
+    atomic_write(diff_path, json_bytes(valid_diff))
+
+    out = tmp_path / "rep_valid"
+    make_report(trace, comparison, trace_path, comparison_path, out, checkpoint_diff_path=diff_path)
+    report = json.loads((out / "report.json").read_text(encoding="utf-8"))
+    assert report["cases"][0]["review"] is None
+    assert report["cases"][0]["review_origin"] == "runtime_decision"
+
+    # Also verify fallback from run["review_origin"] when case_results omits it
+    del comparison["case_results"][0]["review_origin"]
+    atomic_write(comparison_path, json_bytes(comparison))
+    out_fb = tmp_path / "rep_fallback"
+    make_report(trace, comparison, trace_path, comparison_path, out_fb)
+    report_fb = json.loads((out_fb / "report.json").read_text(encoding="utf-8"))
+    assert report_fb["cases"][0]["review"] is None
+    assert report_fb["cases"][0]["review_origin"] == "runtime_decision"
+
+    # Mismatched trace_sha256 or target_model in checkpoint_diff.json must raise ValueError
+    atomic_write(diff_path, json_bytes({**valid_diff, "trace_sha256": "f" * 64}))
+    with pytest.raises(ValueError, match="trace"):
+        make_report(trace, comparison, trace_path, comparison_path, tmp_path / "bad_sha", checkpoint_diff_path=diff_path)
+
+    atomic_write(
+        diff_path,
+        json_bytes({**valid_diff, "target_model": {"checkpoint": "wrong-ckpt", "backend": "unet", "revision": "t1"}}),
+    )
+    with pytest.raises(ValueError, match="target_model"):
+        make_report(trace, comparison, trace_path, comparison_path, tmp_path / "bad_ckpt", checkpoint_diff_path=diff_path)

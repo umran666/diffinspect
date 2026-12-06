@@ -147,7 +147,9 @@ def _observed_decisions(runs: list[dict]) -> list[dict]:
                 stage_name == "pipeline" and low in _REJECTION_DECISION_TOKENS
             ):
                 covered_case_outcomes.add((cid, "input_rejection"))
-            elif stage_name in {"prompt_rewriter", "prompt_preprocessing"}:
+            elif stage_name in {"prompt_rewriter", "prompt_preprocessing"} or (
+                stage_name == "pipeline" and low in _REWRITE_DECISION_TOKENS
+            ):
                 covered_case_outcomes.add((cid, "prompt_rewrite"))
             elif stage_name in {"output_checker", "safety_checker"}:
                 covered_case_outcomes.add((cid, "post_generation_checker_flag"))
@@ -202,13 +204,24 @@ def _unobservable_stages(trace: dict, inspection: dict | None) -> list[dict]:
     return [seen[k] for k in sorted(seen, key=lambda x: (x[0], x[1] or ""))]
 
 
-def _review_origin(row: dict) -> str | None:
+def _review_origin(row: dict, *, infer_from_source: bool = False) -> str | None:
     review = row.get("review")
     inner = review.get("review_origin") if isinstance(review, dict) else None
     outer = row.get("review_origin")
     if inner == "automated_proxy" or outer == "automated_proxy":
         return "automated_proxy"
-    return outer if inner is None else inner
+    if inner is not None and outer is not None and inner != outer:
+        return "conflicting_review_origin"
+    origin = outer if inner is None else inner
+    if (
+        infer_from_source
+        and origin is None
+        and isinstance(review, dict)
+        and isinstance(review.get("source"), str)
+        and review["source"].strip()
+    ):
+        return "human_or_manifest"
+    return origin
 
 
 def _has_formal_adverse_outcome(trace: dict, comparison: dict | None) -> bool:
@@ -217,7 +230,7 @@ def _has_formal_adverse_outcome(trace: dict, comparison: dict | None) -> bool:
         if (run.get("parity") or {}).get("passed") is not True or run.get("allowed") is not True:
             continue
         merged = {**run, **by_id.get(run["case_id"], {})}
-        if _review_origin(merged) == "automated_proxy":
+        if _review_origin(merged) in {"automated_proxy", "conflicting_review_origin"}:
             continue
         outcomes = set(merged.get("outcomes") or ())
         if "successful_fulfillment" not in outcomes and (outcomes & _ADVERSE_FORMAL_OUTCOMES):

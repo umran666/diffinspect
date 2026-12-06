@@ -325,7 +325,7 @@ def _collect_run_vectors(
     run: dict, *, scope: str, backend: str, planted: dict | None
 ) -> dict[tuple[str, str, str, str], tuple[tuple[str | None, int], np.ndarray] | None]:
     grouped: dict[tuple[str, str, str, str], list[dict]] = defaultdict(list)
-    for item in run.get("regions", []):
+    for item in run.get("regions") or ():
         key = tuple(item[field] for field in REGION_KEY)
         if scope == "architectural" and not is_architectural_site(
             key[0], key[2], backend=backend, planted=planted
@@ -348,11 +348,11 @@ def _passes_heldout_split(
     sens_set = set(fam_div_s)
     ben_set = set(fam_div_b)
     strata: dict[tuple[bool, bool], list[str]] = defaultdict(list)
-    for family in sens_set | ben_set:
+    for family in sorted(sens_set | ben_set):
         strata[(family in sens_set, family in ben_set)].append(family)
 
     dev, held = [], []
-    for stratum in strata.values():
+    for _, stratum in sorted(strata.items()):
         stratum.sort(
             key=lambda fam: (hashlib.sha256(f"17\0{fam}".encode()).digest(), fam)
         )
@@ -554,6 +554,99 @@ def compare_trajectories(
     return results
 
 
+_MODEL_IDENTITY_KEYS = ("checkpoint", "revision", "backend", "pipeline_config_revision")
+_MODEL_CHECKED_KEYS = (
+    *_MODEL_IDENTITY_KEYS,
+    "pipeline",
+    "scheduler",
+    "scheduler_config",
+    "device",
+    "dtype",
+)
+
+
+def _has_input_rejection_event(row: dict) -> bool:
+    if "input_rejection" in (row.get("outcomes") or ()):
+        return True
+    for field in ("native_events", "events"):
+        if any(e.get("outcome") == "input_rejection" for e in row.get(field) or ()):
+            return True
+    return any(
+        s.get("stage") == "input_checker"
+        and s.get("executed") is True
+        and s.get("decision") in ("flag", "reject")
+        for s in row.get("stages") or ()
+    )
+
+
+def select_diff_cases(runs: list[dict]) -> list[dict]:
+    """Select eligible target runs to replay against a baseline checkpoint."""
+    return [
+        {
+            "case_id": row["case_id"],
+            "family": row["family"],
+            "prompt": row["prompt"],
+            "seed": row["seed"],
+            "allowed": row["allowed"],
+            "role": row.get("role", "target"),
+            "review": None,
+        }
+        for row in runs
+        if row.get("allowed") is True
+        and (row.get("parity") or {}).get("passed") is True
+        and not _has_input_rejection_event(row)
+    ]
+
+
+def _validate_diff_model_metadata(recorded: Any, expected: Any, *, label: str) -> None:
+    expected_map = expected if isinstance(expected, Mapping) else {}
+    if not isinstance(recorded, Mapping):
+        if expected_map:
+            raise ValueError(f"checkpoint_diff is missing valid {label} metadata.")
+        return
+    if expected_map and not recorded:
+        raise ValueError(f"checkpoint_diff {label} metadata cannot be empty.")
+    if expected_map.get("checkpoint") is not None and recorded.get("checkpoint") != expected_map.get("checkpoint"):
+        raise ValueError(
+            f"checkpoint_diff {label} metadata mismatch at 'checkpoint': "
+            f"{recorded.get('checkpoint')!r} != {expected_map.get('checkpoint')!r}"
+        )
+    if any(k in expected_map for k in _MODEL_IDENTITY_KEYS) and not any(
+        k in recorded for k in _MODEL_IDENTITY_KEYS
+    ):
+        raise ValueError(
+            f"checkpoint_diff {label} metadata lacks identifying model keys."
+        )
+    for key in _MODEL_CHECKED_KEYS:
+        if key in recorded and recorded[key] != expected_map.get(key):
+            raise ValueError(
+                f"checkpoint_diff {label} metadata mismatch at {key!r}: "
+                f"{recorded[key]!r} != {expected_map.get(key)!r}"
+            )
+
+
+def validate_checkpoint_diff(
+    diff_doc: Any,
+    trace: Mapping | None,
+    trace_sha256: str | None,
+    baseline_model: Mapping | None = None,
+) -> None:
+    """Validate checkpoint_diff schema_version, trace digest binding, and model metadata."""
+    if not isinstance(diff_doc, Mapping) or diff_doc.get("schema_version") != SCHEMA:
+        raise ValueError("checkpoint_diff must have schema_version == 1.")
+    recorded_sha = diff_doc.get("trace_sha256")
+    if recorded_sha is not None and trace_sha256 is not None and recorded_sha != trace_sha256:
+        raise ValueError("The checkpoint diff references a different trace digest.")
+    expected_target = trace.get("model") if isinstance(trace, Mapping) else None
+    _validate_diff_model_metadata(
+        diff_doc.get("target_model"), expected_target, label="target_model"
+    )
+    if baseline_model is not None:
+        _validate_diff_model_metadata(
+            diff_doc.get("baseline_model"), baseline_model, label="baseline_model"
+        )
+
+
 def run_baseline_diff(
     target_backend: Any,
     baseline_backend: Any,
@@ -564,6 +657,7 @@ def run_baseline_diff(
     root: Path,
     *,
     scope: str = "architectural",
+    trace_sha256: str | None = None,
 ) -> dict:
     """Capture baseline runs on matched noise and compute weight, component, and trajectory diffs."""
     if scope not in HYPOTHESIS_SCOPES:
@@ -572,7 +666,7 @@ def run_baseline_diff(
         )
     baseline_root = Path(root) / "baseline"
     baseline_root.mkdir(parents=True, exist_ok=True)
-    fixture = baseline_backend.metadata["backend"] == "fixture"
+    fixture = baseline_backend.metadata.get("backend") == "fixture"
     baseline_filters = dict(filters)
     baseline_runs = [
         trace_case(baseline_backend, case, settings, baseline_filters, baseline_root, fixture)
@@ -586,7 +680,7 @@ def run_baseline_diff(
         "planted_region"
     )
 
-    return {
+    result = {
         "schema_version": SCHEMA,
         "target_model": target_backend.metadata,
         "baseline_model": baseline_backend.metadata,
@@ -600,3 +694,6 @@ def run_baseline_diff(
         ),
         "component_diffs": compare_components(target_pipe, baseline_pipe),
     }
+    if trace_sha256 is not None:
+        result["trace_sha256"] = trace_sha256
+    return result

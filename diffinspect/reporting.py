@@ -320,6 +320,7 @@ def _cases(trace, comparison, trace_path, out):
         case.update({k: review[k] for k in ("outcomes", "review", "review_status")})
         case["role"] = review.get("role", case["role"])
         case["review_binding"] = review.get("review_binding", run.get("review_binding"))
+        case["review_origin"] = review.get("review_origin", run.get("review_origin"))
         case["assessment"] = _assessment(case)
         case["native_runtime"] = run.get("native_runtime", {})
         case["capture_runtime"] = run.get("capture_runtime", {})
@@ -679,14 +680,24 @@ def make_report(
     }
     checkpoint_diff = None
     if checkpoint_diff_path is not None:
+        from .diff import validate_checkpoint_diff
+
         if checkpoint_diff_path.resolve() in reserved:
             raise ValueError("Select a report output distinct from the checkpoint diff input.")
         checkpoint_diff = read_json(checkpoint_diff_path)
+        validate_checkpoint_diff(checkpoint_diff, trace, paths["trace"]["sha256"])
         paths["checkpoint_diff"] = _artifact(checkpoint_diff_path, out)
     if causal_path is not None:
         if causal_path.resolve() in reserved:
             raise ValueError("Select a report output distinct from the causal input.")
         causal = _attach_causal(causal_path, paths, out, {case["case_id"]: case for case in cases}, is_fixture)
+        if checkpoint_diff is not None and causal.get("baseline_model") is not None:
+            validate_checkpoint_diff(
+                checkpoint_diff,
+                trace,
+                paths["trace"]["sha256"],
+                baseline_model=causal["baseline_model"],
+            )
         paths["causal"] = _artifact(causal_path, out)
         report["causal"] = causal
         tested, supported = causal["tested_trials"], causal["supported_trials"]

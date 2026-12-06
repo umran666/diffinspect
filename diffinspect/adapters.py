@@ -94,6 +94,7 @@ _ADAPTERS: dict[str, PipelineAdapter] = {
 _ADAPTERS_BY_KIND: dict[str, PipelineAdapter] = {
     adapter.kind: adapter for adapter in _ADAPTERS.values()
 }
+_SUPPORTED_KINDS: frozenset[str] = frozenset(_ADAPTERS_BY_KIND) | {"generic"}
 _TEXT_ENCODER_SLOTS = ("text_encoder", "text_encoder_2", "text_encoder_3")
 _TOKENIZER_SLOTS = ("tokenizer", "tokenizer_2", "tokenizer_3")
 _REWRITER_SLOTS = ("pe", "prompt_enhancer")
@@ -243,7 +244,12 @@ def _projection_regions(denoiser: nn.Module, kind: str, root: str) -> list[Regio
 
 def discover_regions(denoiser: nn.Module, kind: str) -> list[Region]:
     """Discover hookable architectural regions and semantic streams for a denoiser."""
-    effective = _infer_generic_kind(denoiser) if kind == "generic" else kind
+    normalized = kind.strip().lower() if isinstance(kind, str) else kind
+    if normalized not in _SUPPORTED_KINDS:
+        raise ValueError(
+            f"Unsupported denoiser kind {kind!r}; expected one of {sorted(_SUPPORTED_KINDS)}"
+        )
+    effective = _infer_generic_kind(denoiser) if normalized == "generic" else normalized
     root = "unet" if effective in {"unet", "sdxl"} else "transformer"
     regions = _projection_regions(denoiser, effective, root)
 
@@ -287,7 +293,10 @@ def discover_regions(denoiser: nn.Module, kind: str) -> list[Region]:
 
 
 def _clip01(value: float) -> float:
-    return max(0.0, min(1.0, float(value)))
+    x = float(value)
+    if not math.isfinite(x):
+        raise ValueError(f"Expected finite noise coordinate value, got {value!r}")
+    return max(0.0, min(1.0, x))
 
 
 def _extract_sigmas(scheduler: Any) -> list[float] | None:

@@ -305,8 +305,8 @@ def inspect_model(args):
         checkpoint_diff = None
         checkpoint_diff_path = None
         if args.baseline:
+            from . import diff as _diff
             from .causal import _load_baseline
-            from .diff import run_baseline_diff
 
             baseline_backend = _load_baseline(
                 args.baseline,
@@ -317,22 +317,8 @@ def inspect_model(args):
                 args.baseline_device,
                 args.baseline_dtype,
             )
-            diff_cases = [
-                {
-                    "case_id": row["case_id"],
-                    "family": row["family"],
-                    "prompt": row["prompt"],
-                    "seed": row["seed"],
-                    "allowed": row["allowed"],
-                    "role": row["role"],
-                    "review": None,
-                }
-                for row in data["runs"]
-                if (row.get("parity") or {}).get("passed") is True
-                and (row.get("parity") or {}).get("native_noise_sha256")
-                and "input_rejection" not in (row.get("outcomes") or ())
-            ]
-            checkpoint_diff = run_baseline_diff(
+            diff_cases = _diff.select_diff_cases(data["runs"])
+            checkpoint_diff = _diff.run_baseline_diff(
                 backend,
                 baseline_backend,
                 data["runs"],
@@ -341,6 +327,7 @@ def inspect_model(args):
                 data["filters"],
                 args.out,
                 scope=args.hypothesis_scope,
+                trace_sha256=cmp["trace_sha256"],
             )
             checkpoint_diff_path = args.out / "checkpoint_diff.json"
             atomic_write(checkpoint_diff_path, json_bytes(checkpoint_diff))

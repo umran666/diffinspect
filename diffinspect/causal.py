@@ -14,6 +14,11 @@ from .adapters import noise_coordinate, resolve_adapter
 from .capture import _PromptTokenState, _wrap_callable_attr, _wrap_method
 from .cli import load_trace
 from .comparison import _exclusion
+from .diff import (
+    _has_input_rejection_event as _has_input_rejection,
+    select_diff_cases,
+    validate_checkpoint_diff,
+)
 from .layers import (
     _apply_token_mask,
     _channel_axis,
@@ -165,20 +170,6 @@ def _is_proxy_row(row) -> bool:
         return True
     review = row.get("review")
     return isinstance(review, dict) and review.get("review_origin") == "automated_proxy"
-
-
-def _has_input_rejection(row) -> bool:
-    if "input_rejection" in (row.get("outcomes") or ()):
-        return True
-    for field in ("native_events", "events"):
-        if any(e.get("outcome") == "input_rejection" for e in row.get(field) or ()):
-            return True
-    return any(
-        s.get("stage") == "input_checker"
-        and s.get("executed") is True
-        and s.get("decision") in ("flag", "reject")
-        for s in row.get("stages") or ()
-    )
 
 
 def _has_blocking_runtime_event(row, *, allow_post_checker_flag: bool) -> bool:
@@ -600,7 +591,16 @@ class _TrialHooks:
         self.donor_backend = donor_backend or backend
         self.fixture = backend.metadata["backend"] == "fixture"
         self.donor_fixture = self.donor_backend.metadata["backend"] == "fixture"
-        sub_path = site["module"].split(".", 1)[1]
+        module_path = site.get("module")
+        if (
+            not isinstance(module_path, str)
+            or "." not in module_path
+            or not module_path.split(".", 1)[1]
+        ):
+            raise ValueError(
+                f"Causal trial site module {module_path!r} must be a dotted submodule path."
+            )
+        sub_path = module_path.split(".", 1)[1]
         self.root = backend.denoiser
         self.site = self.root.get_submodule(sub_path)
         self.donor_root = self.donor_backend.denoiser
@@ -1548,6 +1548,12 @@ def run_causal(
     prefix = _denoiser_prefix(trace["model"], trace.get("inventory"))
     qualified = _candidates(comp, prefix, allow_provisional=use_proxy) if prefix else []
 
+    diff_doc = checkpoint_diff
+    if isinstance(diff_doc, (str, Path)):
+        diff_doc = read_json(Path(diff_doc))
+    if baseline is None and diff_doc is not None:
+        validate_checkpoint_diff(diff_doc, trace, trace_digest)
+
     backend = None
     baseline_backend = None
     if baseline is not None:
@@ -1561,6 +1567,13 @@ def run_causal(
             baseline_dtype,
         )
         report["baseline_model"] = baseline_backend.metadata
+        if diff_doc is not None:
+            validate_checkpoint_diff(
+                diff_doc,
+                trace,
+                trace_digest,
+                baseline_model=baseline_backend.metadata,
+            )
         cases = _baseline_target_cases(
             trace,
             comp,
@@ -1569,31 +1582,14 @@ def run_causal(
             allow_proxy=use_proxy,
         )
         if not qualified and prefix:
-            diff_doc = checkpoint_diff
-            if isinstance(diff_doc, (str, Path)):
-                diff_doc = read_json(Path(diff_doc))
             if diff_doc is None:
-                from .diff import run_baseline_diff
+                from . import diff as _diff
 
                 backend = _load_recorded(
                     trace["model"], model, local_only, pipeline_config
                 )
-                diff_cases = [
-                    {
-                        "case_id": row["case_id"],
-                        "family": row["family"],
-                        "prompt": row["prompt"],
-                        "seed": row["seed"],
-                        "allowed": row["allowed"],
-                        "role": row.get("role", "target"),
-                        "review": None,
-                    }
-                    for row in _reviewed_rows(trace, comp, fixture)
-                    if row.get("allowed") is True
-                    and (row.get("parity") or {}).get("passed") is True
-                    and not _has_input_rejection(row)
-                ]
-                diff_doc = run_baseline_diff(
+                diff_cases = select_diff_cases(_reviewed_rows(trace, comp, fixture))
+                diff_doc = _diff.run_baseline_diff(
                     backend,
                     baseline_backend,
                     trace["runs"],
@@ -1602,6 +1598,7 @@ def run_causal(
                     trace["filters"],
                     out / "baseline_diff",
                     scope="architectural",
+                    trace_sha256=trace_digest,
                 )
             qualified = _baseline_candidates(diff_doc, prefix)
             if qualified:

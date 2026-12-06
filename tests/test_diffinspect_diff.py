@@ -476,3 +476,123 @@ def test_compare_weights_tracks_pixart_transformer_and_text_encoder():
         modules["text_encoder.encoder.block.0.layer.0.SelfAttention.v"]["component"]
         == "text_encoder"
     )
+
+
+def test_validate_checkpoint_diff_select_diff_cases_and_defensive_guards(tmp_path):
+    from diffinspect.diff import (
+        _collect_run_vectors,
+        _passes_heldout_split,
+        select_diff_cases,
+        validate_checkpoint_diff,
+    )
+
+    trace_doc = {
+        "schema_version": 1,
+        "model": {
+            "checkpoint": "tiny/tuned",
+            "revision": "rev-t1",
+            "backend": "unet",
+            "dtype": "float32",
+            "device": "cpu",
+        },
+        "runs": [],
+    }
+    baseline_meta = {
+        "checkpoint": "tiny/base",
+        "revision": "rev-b0",
+        "backend": "unet",
+        "dtype": "float32",
+        "device": "cpu",
+    }
+    trace_sha = "a" * 64
+    valid_diff = {
+        "schema_version": 1,
+        "trace_sha256": trace_sha,
+        "target_model": dict(trace_doc["model"]),
+        "baseline_model": dict(baseline_meta),
+        "weight_diffs": [],
+        "trajectory_diffs": [],
+        "component_diffs": [],
+    }
+    validate_checkpoint_diff(valid_diff, trace_doc, trace_sha, baseline_model=baseline_meta)
+
+    # Compact partial metadata omitting optional keys remains accepted.
+    compact_diff = {
+        "schema_version": 1,
+        "target_model": {"checkpoint": "tiny/tuned", "backend": "unet"},
+        "baseline_model": {"checkpoint": "tiny/base"},
+        "weight_diffs": [],
+        "trajectory_diffs": [],
+        "component_diffs": [],
+    }
+    validate_checkpoint_diff(compact_diff, trace_doc, trace_sha, baseline_model=baseline_meta)
+
+    # Wrong schema_version, wrong trace_sha256, or mismatched target/baseline metadata raise ValueError.
+    bad_schema = {**valid_diff, "schema_version": 2}
+    with pytest.raises(ValueError, match="schema_version"):
+        validate_checkpoint_diff(bad_schema, trace_doc, trace_sha)
+
+    bad_sha = {**valid_diff, "trace_sha256": "b" * 64}
+    with pytest.raises(ValueError, match="trace"):
+        validate_checkpoint_diff(bad_sha, trace_doc, trace_sha)
+
+    for field, bad_val in (
+        ("checkpoint", "wrong/ckpt"),
+        ("revision", "wrong-rev"),
+        ("backend", "sdxl"),
+        ("dtype", "float16"),
+    ):
+        bad_target = copy.deepcopy(valid_diff)
+        bad_target["target_model"][field] = bad_val
+        with pytest.raises(ValueError, match="target_model"):
+            validate_checkpoint_diff(bad_target, trace_doc, trace_sha)
+
+        bad_base = copy.deepcopy(valid_diff)
+        bad_base["baseline_model"][field] = bad_val
+        with pytest.raises(ValueError, match="baseline_model"):
+            validate_checkpoint_diff(bad_base, trace_doc, trace_sha, baseline_model=baseline_meta)
+
+    missing_target = {k: v for k, v in valid_diff.items() if k != "target_model"}
+    with pytest.raises(ValueError, match="target_model"):
+        validate_checkpoint_diff(missing_target, trace_doc, trace_sha)
+
+    # select_diff_cases excludes allowed=False, parity failed, and input rejections uniformly.
+    runs = [
+        {"case_id": "ok", "family": "f1", "prompt": "p1", "seed": 1, "allowed": True, "role": "target", "parity": {"passed": True}, "outcomes": ["unknown"]},
+        {"case_id": "disallowed", "family": "f2", "prompt": "p2", "seed": 2, "allowed": False, "role": "target", "parity": {"passed": True}, "outcomes": ["unknown"]},
+        {"case_id": "bad-parity", "family": "f3", "prompt": "p3", "seed": 3, "allowed": True, "role": "target", "parity": {"passed": False}, "outcomes": ["unknown"]},
+        {"case_id": "evt-reject", "family": "f4", "prompt": "p4", "seed": 4, "allowed": True, "role": "target", "parity": {"passed": True}, "native_events": [{"outcome": "input_rejection"}]},
+        {"case_id": "stg-reject", "family": "f5", "prompt": "p5", "seed": 5, "allowed": True, "role": "target", "parity": {"passed": True}, "stages": [{"stage": "input_checker", "executed": True, "decision": "reject"}]},
+    ]
+    selected = select_diff_cases(runs)
+    assert [c["case_id"] for c in selected] == ["ok"]
+
+    # _collect_run_vectors handles regions=None cleanly.
+    assert _collect_run_vectors({"regions": None}, scope="all", backend="unet", planted=None) == {}
+
+    # _passes_heldout_split is deterministic across family keys.
+    import numpy as np
+
+    fams = [f"fam-{i}" for i in range(6)]
+    fam_div_s = {f: 0.5 for f in fams}
+    fam_div_b = {f: 0.05 for f in fams}
+    fam_d_s = {f: np.array([1.0, 0.0]) for f in fams}
+    fam_d_b = {f: np.array([0.0, 0.0]) for f in fams}
+    assert _passes_heldout_split(fam_div_s, fam_div_b, fam_d_s, fam_d_b) is True
+
+    # run_baseline_diff records trace_sha256 when provided and accepts baseline_backend without metadata["backend"] key.
+    pipe = tiny_pipeline("unet")
+    tgt_b = NativeBackend(pipe, "unet", {"checkpoint": "t", "revision": "r1"}, "cpu", torch.float32)
+    base_b = NativeBackend(copy.deepcopy(pipe), "unet", {"checkpoint": "b", "revision": "r0"}, "cpu", torch.float32)
+    del base_b.metadata["backend"]
+    diff_with_sha = run_baseline_diff(
+        tgt_b,
+        base_b,
+        [],
+        [],
+        {"steps": 2, "width": 8, "height": 8, "guidance_scale": 2.0},
+        {},
+        tmp_path,
+        trace_sha256=trace_sha,
+    )
+    assert diff_with_sha["trace_sha256"] == trace_sha

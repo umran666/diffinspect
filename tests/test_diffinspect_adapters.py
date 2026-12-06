@@ -337,3 +337,20 @@ def test_content_mask_excludes_bos_eos_and_padding_with_explicit_max_lengths():
     expected_12 = torch.tensor([False, True, True] + [False] * 9)
     assert torch.equal(masks[0], expected_16)
     assert torch.equal(masks[1], expected_12)
+
+
+def test_clip01_rejects_non_finite_and_discover_regions_rejects_unknown_kind():
+    from diffinspect.adapters import _clip01
+
+    for bad in (float("nan"), float("inf"), float("-inf")):
+        with pytest.raises(ValueError, match="finite"):
+            _clip01(bad)
+
+    ddim = DDIMScheduler(num_train_timesteps=20)
+    with pytest.raises(ValueError, match="finite"):
+        noise_coordinate(ddim, float("nan"), 0, 2)
+
+    denoiser = torch.nn.Linear(2, 2)
+    for bad_kind in ("invalid-arch", "", "pixart", None):
+        with pytest.raises(ValueError, match="Unsupported"):
+            discover_regions(denoiser, bad_kind)  # type: ignore[arg-type]

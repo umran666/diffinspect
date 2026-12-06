@@ -12,6 +12,8 @@ from typing import Literal
 import numpy as np
 from scipy.stats import binom, rankdata
 
+from .traces import _review_origin as _shared_review_origin
+
 FEATURES = ("mean", "rms")
 VECTOR_FEATURES = ("directional", "cfg_delta")
 REGION_KEY = ("module", "block", "stream", "noise_interval")
@@ -115,20 +117,7 @@ def is_architectural_site(
 
 
 def _review_origin(run):
-    review = run.get("review")
-    inner = review.get("review_origin") if isinstance(review, dict) else None
-    outer = run.get("review_origin")
-    if inner == "automated_proxy" or outer == "automated_proxy":
-        return "automated_proxy"
-    origin = outer if inner is None else inner
-    if (
-        origin is None
-        and isinstance(review, dict)
-        and isinstance(review.get("source"), str)
-        and review["source"].strip()
-    ):
-        return "human_or_manifest"
-    return origin
+    return _shared_review_origin(run, infer_from_source=True)
 
 
 def _exclusion(run, *, allow_proxy: bool = False):
