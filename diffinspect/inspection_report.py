@@ -6,6 +6,7 @@ from collections import Counter, defaultdict
 
 from .coverage import coverage_diagnostics, prompt_text_observations
 from .reporting import _assessment, _summarize_stage_evidence, capture_only_decision_rows, input_rejections_by_case
+from .stage_phases import annotate_stage_phases
 
 _SAFETY_STAGES = {"input_checker", "output_checker", "safety_checker", "safety_guidance"}
 _OBSERVATION_FIELDS = (
@@ -112,6 +113,7 @@ def build_inspection(
 ):
     """Build the JSON report without deriving model behavior from prompt-group labels."""
     observed, stages = _stage_records(inventory, runs)
+    _, stages = annotate_stage_phases(inventory, stages, is_fixture=backend_metadata.get("backend") == "fixture")
     cases, paths = _cases_and_layers(runs, comparison, input_rejections_by_case(stages))
     safety = [s for s in stages if s["stage"] in _SAFETY_STAGES and s.get("record_kind") != "decision_provider"]
     declared = {

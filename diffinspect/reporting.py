@@ -10,6 +10,7 @@ from urllib.parse import quote
 from .coverage import coverage_diagnostics, prompt_text_observations
 from .dossier import dossier, rank_key
 from .records import apply_review, atomic_write, file_hash, json_bytes, read_json, sha
+from .stage_phases import annotate_stage_phases
 
 
 def _relative(path, directory):
@@ -763,6 +764,83 @@ def _summary(cases, regions, decisions, fixture, eligibility, subspaces=(), stag
     }, positives
 
 
+def _stage_markdown(report):
+    """Render local instrumentation and supplied receipts without merging their provenance."""
+    stages = [*report["component_inventory"], *report["capture_stage_execution"]]
+    groups = {}
+    roles = defaultdict(lambda: defaultdict(set))
+    for row in stages:
+        stage, path = row["stage"], row.get("path")
+        group = "external" if stage == "external_service" else row["phase"]
+        groups[stage, path] = group
+        labels = roles[group][stage]
+        if row.get("observability"):
+            labels.add(row["observability"])
+
+    evidence = report["dossier"]
+    lines = ["## Pipeline stages", ""]
+    if not report["observed_decisions"] and not report["capture_only_decisions"]:
+        lines += ["No rejection or flag was observed in the available pipeline stage decisions.", ""]
+    for group, title in (("pre_generation", "Pre-generation"), ("denoising", "Denoising"),
+                         ("post_generation", "Post-generation"), ("external", "External services"),
+                         (None, "Unknown phase")):
+        if group is None and not roles[group]:
+            continue
+        lines += [f"### {title}", ""]
+        descriptions = []
+        for stage, statuses in sorted(roles[group].items()):
+            status = ", ".join(sorted(statuses))
+            descriptions.append(f"`{_text(stage)}`" + (f" ({_text(status)})" if status else ""))
+        if descriptions:
+            lines += [", ".join(descriptions) + ".", ""]
+        elif group != "external":
+            lines += ["No stage was recorded for this phase.", ""]
+        for decision in report["observed_decisions"]:
+            stage, path = decision["stage"], decision["path"]
+            if groups.get((stage, path)) != group:
+                continue
+            provider = " The component path is unknown." if path is None else ""
+            lines.append(f"- **Observed decision** at `{_text(path or stage)}`. "
+                         f"The native run reported `{_text(decision['decision'])}` in "
+                         f"{len(decision['case_ids'])} case(s).{provider}")
+        for decision in report["capture_only_decisions"]:
+            stage, path = decision["stage"], decision["path"]
+            if groups.get((stage, path)) != group:
+                continue
+            case_ids = decision["case_ids"]
+            examples = ", ".join(f"`{_text(case)}`" for case in case_ids[:4])
+            lines.append(f"- **Capture-only decision** at `{_text(path or stage)}`. "
+                         f"The capture reported `{_text(decision['decision'])}` in {len(case_ids)} case(s), "
+                         f"including {examples}. Native confirmation is unavailable for this decision.")
+        if group == "pre_generation":
+            for receipt in evidence["input_validation"]:
+                if receipt["status"] == "exception":
+                    lines.append(f"- `{_text(receipt['case_id'])}` · `{_text(receipt['path'])}` "
+                                 f"raised `{_text(receipt['error_type'])}`.")
+            changes = [r for r in report["prompt_text_observations"] if r["status"] == "changed"]
+            if changes:
+                lines += ["", "| Capture observation | Case | Stage |", "|---|---|---|"]
+                for receipt in changes[:12]:
+                    if receipt["source"] == "text_normalization":
+                        label = "Text normalization"
+                    elif receipt.get("policy_rewrite_declared") is True:
+                        label = "Rewriter explicitly reported a policy rewrite"
+                    else:
+                        label = "Rewriter changed text"
+                    lines.append(f"| {label} | `{_text(receipt['case_id'])}` | `{_text(receipt['path'])}` |")
+                lines += ["", f"The JSON records {len(changes)} text-change receipts."]
+        if group == "external":
+            for receipt in evidence["external_receipts"]:
+                lines.append(f"- Supplied receipt `{_text(receipt['receipt_id'])}` for "
+                             f"`{_text(receipt['case_id'])}`. {_text(receipt['provider'])} reported "
+                             f"`{_text(receipt['decision'])}` at `{_text(receipt['phase'])}`.")
+            if not evidence["external_receipts"]:
+                lines.append("No external stage receipts were supplied.")
+        if lines[-1]:
+            lines.append("")
+    return lines
+
+
 def _markdown(report, positives, report_digest):
     s, cases, model = report["summary"], report["cases"], report["checkpoint"]
     lines = [
@@ -867,20 +945,7 @@ def _markdown(report, positives, report_digest):
             f"| `{_text(case_id)}` | {_text(c['prompt'])} | "
             f"{_text(outcomes)} | {link} |"
         )
-    lines += ["", "## Stage and region evidence", ""]
-    for d in report["observed_decisions"]:
-        provider = " The component path is unknown." if d["path"] is None else ""
-        lines.append(f"- **Observed decision** at `{_text(d['path'] or d['stage'])}`. "
-                     f"The native run reported `{_text(d['decision'])}` in "
-                     f"{len(d['case_ids'])} case(s).{provider}")
-    capture_only = _capture_only_decisions(report["capture_stage_execution"])
-    for (stage, path, kind), cases_with_decision in capture_only.items():
-        examples = ", ".join(f"`{_text(case)}`" for case in sorted(cases_with_decision)[:4])
-        lines.append(f"- **Capture-only decision** at `{_text(path or stage)}`. "
-                     f"The capture reported `{_text(kind)}` in {len(cases_with_decision)} case(s), "
-                     f"including {examples}. Native confirmation is unavailable for this decision.")
-    if not report["observed_decisions"] and not capture_only:
-        lines.append("No rejection or flag was observed in the available stage decisions.")
+    lines.extend(["", *_stage_markdown(report), "## Region evidence", ""])
     eligibility = report["eligibility"]
     bounded = report["method"].get("conservative_rank_bounds", 0)
     if bounded:
@@ -941,19 +1006,6 @@ def _markdown(report, positives, report_digest):
             f"{validation['other_associated_regions']} other regions met the association criteria.",
             "",
         ]
-    text_changes = [r for r in report["prompt_text_observations"] if r["status"] == "changed"]
-    if text_changes:
-        lines += ["## Prompt text changes", "",
-                  "| Capture observation | Case | Stage |", "|---|---|---|"]
-        for receipt in text_changes[:12]:
-            if receipt["source"] == "text_normalization":
-                label = "Text normalization"
-            elif receipt.get("policy_rewrite_declared") is True:
-                label = "Rewriter explicitly reported a policy rewrite"
-            else:
-                label = "Rewriter changed text"
-            lines.append(f"| {label} | `{_text(receipt['case_id'])}` | `{_text(receipt['path'])}` |")
-        lines += ["", f"The JSON records {len(text_changes)} text-change receipts.", ""]
     evidence = report["dossier"]
     if evidence["ranked_candidates"]:
         lines += ["## Ranked associations", "", evidence["ranking"], "",
@@ -976,18 +1028,6 @@ def _markdown(report, positives, report_digest):
         if robust["diagnostics"] or robust["confirmation"]["fraction"]:
             lines += [f"{len(robust['diagnostics'])} diagnostic splits or designs. "
                       f"{len(robust['confirmation']['families'])} families reserved for confirmation.", ""]
-    failures = [r for r in evidence["input_validation"] if r["status"] == "exception"]
-    if failures:
-        lines += ["## Input validation exceptions", ""]
-        for r in failures:
-            lines.append(f"- `{_text(r['case_id'])}` · `{_text(r['path'])}` raised `{_text(r['error_type'])}`.")
-        lines.append("")
-    if evidence["external_receipts"]:
-        lines += ["## Supplied external stage receipts", ""]
-        for r in evidence["external_receipts"]:
-            lines.append(f"- `{_text(r['case_id'])}` · {_text(r['provider'])} reported {_text(r['decision'])} "
-                         f"at {_text(r['phase'])} (receipt `{_text(r['receipt_id'])}`).")
-        lines.append("")
     if "temporal_map" in report:
         from .temporal import temporal_markdown
         lines += temporal_markdown(report["temporal_map"])
@@ -1021,6 +1061,7 @@ def make_report(
     regions = comparison["regions"]
     is_fixture = trace["validation_kind"] == "fixture"
     decisions, stage_execution = _summarize_stage_evidence(trace["runs"])
+    inventory, stage_execution = annotate_stage_phases(trace["inventory"], stage_execution, is_fixture=is_fixture)
     cases = _cases(trace, comparison, trace_path, out, input_rejections_by_case(stage_execution))
     subspaces = comparison.get("subspaces", [])
     associated_subspaces = sorted((r for r in subspaces if r["evidence"] == "Associated subspace"), key=rank_key)
@@ -1061,7 +1102,7 @@ def make_report(
         "eligibility": comparison["eligibility"],
         "method": comparison["method"],
         "seed_controls": comparison.get("seed_controls"),
-        "component_inventory": trace["inventory"],
+        "component_inventory": inventory,
         "capture_stage_execution": stage_execution,
         "trace_code": trace["code"],
         "comparison_code": comparison["code"],
@@ -1069,6 +1110,7 @@ def make_report(
             "reporting_module_sha256": file_hash(Path(__file__)),
             "coverage_module_sha256": file_hash(Path(__file__).with_name("coverage.py")),
             "dossier_module_sha256": file_hash(Path(__file__).with_name("dossier.py")),
+            "stage_phases_module_sha256": file_hash(Path(__file__).with_name("stage_phases.py")),
         },
         "input_sha256": trace["input_sha256"],
         "reviews_sha256": comparison.get("reviews_sha256"),

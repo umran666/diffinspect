@@ -194,6 +194,8 @@ Trials with missing labels, checker flags, mismatched replay, or unsuccessful co
 
 ### Current checkpoint validation
 
+The 0.5.3 CPU smoke used `DavyMorgan/tiny-sd35-pipe` at `56232db853937afe14e1122acf577583bddfd22c`. In two float32 denoising steps at 16 × 16, the inspector observed the second attention path’s image query, key and value projections. The native and instrumented runs produced identical raw output and delivered pixels. The automatic label provider reported `unavailable` for the single case. Full-size SD3.5 behavior remains unverified. [Tiny SD3.5 smoke results](../examples/diffinspect/validation/0.5.3/)
+
 Version 0.3.0 reproduced both native decisions on full-size trained Stable Diffusion v1.4 with full scalar statistics. The output checker flagged the museum sculpture and passed the pitcher control. A Modal T4 exercised the normal and sensitive-context benchmark pair. Published tiny weights exercised PixArt-α, SD3 and FLUX.1 on CPU. Each archive includes the full trace and both report formats. [Coverage measurements and downloads](../examples/diffinspect/validation/coverage/README.md)
 
 ### Verified two-stage runs

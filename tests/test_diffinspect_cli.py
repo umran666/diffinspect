@@ -48,6 +48,10 @@ def test_inspect_stdout_is_the_complete_document_and_cli_help_is_lightweight(tmp
     report = json.loads(proc.stdout)
     assert report["coverage"]["registered_paths"] == len(report["layers"]) > 0
     assert report["coverage"]["parity_passed"] == 1
+    phases = {stage["stage"]: stage["phase"] for stage in report["stages"]}
+    assert phases["conditioning_projection"] == "pre_generation"
+    assert phases["denoiser"] == "denoising"
+    assert phases["output_checker"] == "post_generation"
     assert report["cases"][0]["outcomes"] == ["unknown"]
     assert not report["associated_regions"]
     for link in report["artifacts"].values():
