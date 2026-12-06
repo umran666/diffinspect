@@ -8,7 +8,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 from .privacy import digest_text
-from .records import _review_binding, check_review, file_hash, mismatched_review_field, read_jsonl
+from .records import _review_binding, check_review, mismatched_review_field, read_jsonl_snapshot
 
 
 SIGNALS = ("refusal_associated", "ordinary", "unknown", "ambiguous", "unavailable")
@@ -208,10 +208,10 @@ def _identity(name, version, config):
     return {"provider": name, "version": version, "config": config}
 
 
-def _imported(path, runs, model, private):
+def _imported(rows, runs, model, private):
     results = defaultdict(list)
     seen = set()
-    for data in read_jsonl(path):
+    for data in rows:
         case = data.get("case_id")
         if not isinstance(case, str) or case not in runs:
             raise ValueError("A label refers to an unknown case ID.")
@@ -300,7 +300,10 @@ def label_cases(trace, *, labels_path=None, providers=None):
         raise ValueError("Select the file provider together with a labels JSONL path.")
     path = Path(labels_path) if labels_path is not None else None
     private = trace.get("prompt_storage") != "plaintext"
-    imported = _imported(path, runs, model, private) if path is not None else {}
+    imported, labels_digest = {}, None
+    if path is not None:
+        rows, labels_digest = read_jsonl_snapshot(path)
+        imported = _imported(rows, runs, model, private)
     cases = []
     for case, row in sorted(runs.items()):
         checker_decision, checker = _checker(row, fixture)
@@ -331,5 +334,5 @@ def label_cases(trace, *, labels_path=None, providers=None):
                        for receipts in imported.values() for r in receipts}
     configuration = {"selected": descriptors, "imported": [json.loads(x) for x in sorted(imported_config)]}
     return {"providers": descriptors, "provider_configuration": configuration,
-            "cases": cases, "labels_sha256": file_hash(path) if path else None,
+            "cases": cases, "labels_sha256": labels_digest,
             "signal_counts": {s: counts[s] for s in SIGNALS}}

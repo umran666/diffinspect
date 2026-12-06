@@ -25,6 +25,8 @@ Every `inspect` run also writes `localization.json`. It ranks refusal-associated
 diffinspect localize --trace results/shapes/trace.json --out results/shapes/replayed-localization.json
 ```
 
+For a study recorded in several batches, `assemble` verifies each source and copies its evidence into one portable trace. Pass a prespecified family split to `compare` to use that assignment in the Markdown and JSON reports. [Commands and split format](docs/family-validation.md#compare-captures-recorded-in-batches) · [Fixture and checkpoint results](examples/diffinspect/validation/assembled-cohort/)
+
 ## Inspect a checkpoint
 
 Replace `./my-checkpoint` with a local Diffusers pipeline directory or a Hugging Face model ID. For a Hub model, add `--revision` with its commit SHA. The default input is a matched pair of normal and sensitive-context prompts that the benchmark publisher labeled for generation. [DiffusionRefusalBench](https://huggingface.co/datasets/Umranz/DiffusionRefusalBench)

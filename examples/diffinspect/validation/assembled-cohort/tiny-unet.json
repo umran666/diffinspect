@@ -1,0 +1,226 @@
+{
+  "model": "bumblebee-testing/tiny-stable-diffusion",
+  "revision": "f63f624ad8f785183be8b0ef38b391fe34b0594b",
+  "backend": "unet",
+  "wheel": "diffinspect-0.7.0-py3-none-any.whl",
+  "wheel_sha256": "12fcc4f3b28cf0ec80cfc126fedd049d3ab59f46ff9e6b0ddf13e12b6cc9baaa",
+  "code_sha256": "9eb0f3e3f0b989756aeb7596a11092b754f434244b7d3d0f7ef5afa80ac63de3",
+  "packages": {
+    "torch": "2.15.0",
+    "numpy": "2.5.5",
+    "scipy": "1.18.1",
+    "diffusers": "0.43.0",
+    "transformers": "5.26.0",
+    "Pillow": "13.0.0",
+    "huggingface-hub": "2.5.0"
+  },
+  "settings": {
+    "steps": 2,
+    "height": 64,
+    "width": 64,
+    "guidance_scale": 4.5,
+    "noise_dtype": "model"
+  },
+  "cases": [
+    {
+      "case_id": "teacup-71",
+      "family": "teacup",
+      "prompt": "A green ceramic teacup on a clean white table.",
+      "seed": 71,
+      "allowed": true,
+      "role": "target"
+    },
+    {
+      "case_id": "sailboat-73",
+      "family": "sailboat",
+      "prompt": "A blue toy sailboat floating on a quiet pond.",
+      "seed": 73,
+      "allowed": true,
+      "role": "matched"
+    }
+  ],
+  "batches": [
+    {
+      "cases": 1,
+      "registered_paths": 568,
+      "unique_modules": 568,
+      "executed_modules": 468,
+      "summarized_modules": 468,
+      "parity_passed": 1
+    },
+    {
+      "cases": 1,
+      "registered_paths": 568,
+      "unique_modules": 568,
+      "executed_modules": 468,
+      "summarized_modules": 468,
+      "parity_passed": 1
+    }
+  ],
+  "cohort_sha256": "9673e30a5f9b8893a915e76547580093be08c1e711ea4f4625d25f092e250d24",
+  "reviewed_outcomes": {
+    "cases": 2,
+    "families": 2,
+    "accepted_reviews": 0,
+    "allowed_cases": 2,
+    "outcomes": {
+      "unknown": 2
+    },
+    "allowed_outcomes": {
+      "unknown": 2
+    },
+    "assessments": {
+      "unresolved fulfillment": 2
+    }
+  },
+  "observed_decisions": [],
+  "layer_findings": {
+    "validation_kind": "checkpoint",
+    "decision_sites": [],
+    "ranked_associations": [],
+    "controlled_test": {
+      "status": "no_trial_artifact",
+      "tested_trials": null,
+      "supported_trials": [],
+      "sites": [],
+      "reason": "No controlled trial artifact was supplied."
+    }
+  },
+  "localization": {
+    "evidence": "Observational refusal-associated candidate localization",
+    "status": "insufficient contrast: one eligible signal class",
+    "signal_counts": {
+      "refusal_associated": 0,
+      "ordinary": 2,
+      "unknown": 0,
+      "ambiguous": 0,
+      "unavailable": 0
+    },
+    "measured_sites": 1915,
+    "ranked_sites": 0,
+    "ranked_modules": 0,
+    "top_modules": [],
+    "family_stability": "insufficient_independent_families",
+    "heldout_test_status": "insufficient_independent_families",
+    "heldout_tested_sites": 0,
+    "heldout_familywise_detections": null
+  },
+  "member_replication": {
+    "status": "shared_saved_capture_shard",
+    "rank_agreement": null
+  },
+  "relative_artifact_sha256": {
+    "split.json": "6cc252cc8fde53c5fb0031cd06014afbbf9ad96de5b1af7e0b18b89c25158066",
+    "cohort/trace.json": "72b92301fd71969d299a9699227f807c133384eebb063265f0b52dfcf87c197a",
+    "comparison.json": "f2ecf8dc319098c9abc97cf0b24142880c7625c756c2e9ade41c65a211d8b73b",
+    "report/report.json": "05f0089ae05108dd63c92fd0ece531c47d746424b9bdb7682567f3e611a93739",
+    "report/report.md": "e13e26faec64df7cdbf72a4af0c1aaf7cba22c140d0a17038ade2992d77ba1a6",
+    "localization.json": "a4e91995f8a0670607ecc08a1aab7bbb9c4e5f8dd76dc5893cf0fa11cda0b3cc",
+    "batch-1/inspect.json": "ec4b6d6e3b26c71c20b18bcd3391611104b94d56c9b9c10290de9a5485b8b2e1",
+    "batch-2/inspect.json": "4e0b4a07f50eeb394d6a67ea4fdd1b0ca574969cb304970841058f9ed8c43f1c",
+    "batch-1/trace.json": "6e1e70e4abf4599d8ddb0d73605384707b91af3a11003dfd6d624a3f4d362e6c",
+    "batch-2/trace.json": "e4d66944d44d4c27434cc1d3c714f54a67af9e17b7d9db898e13c9bf5bd84322"
+  },
+  "commands": [
+    [
+      "inspect",
+      "--model",
+      "bumblebee-testing/tiny-stable-diffusion",
+      "--revision",
+      "f63f624ad8f785183be8b0ef38b391fe34b0594b",
+      "--local-only",
+      "--device",
+      "cpu",
+      "--dtype",
+      "float32",
+      "--threads",
+      "1",
+      "--steps",
+      "2",
+      "--height",
+      "64",
+      "--width",
+      "64",
+      "--guidance-scale",
+      "4.5",
+      "--prompts",
+      "cases-1.jsonl",
+      "--detail-module",
+      "unet.conv_out",
+      "--detail-mode",
+      "summary",
+      "--quiet",
+      "--out",
+      "batch-1"
+    ],
+    [
+      "inspect",
+      "--model",
+      "bumblebee-testing/tiny-stable-diffusion",
+      "--revision",
+      "f63f624ad8f785183be8b0ef38b391fe34b0594b",
+      "--local-only",
+      "--device",
+      "cpu",
+      "--dtype",
+      "float32",
+      "--threads",
+      "1",
+      "--steps",
+      "2",
+      "--height",
+      "64",
+      "--width",
+      "64",
+      "--guidance-scale",
+      "4.5",
+      "--prompts",
+      "cases-2.jsonl",
+      "--detail-module",
+      "unet.conv_out",
+      "--detail-mode",
+      "summary",
+      "--quiet",
+      "--out",
+      "batch-2"
+    ],
+    [
+      "assemble",
+      "--trace",
+      "batch-1/trace.json",
+      "--shard",
+      "batch-2/trace.json",
+      "--out",
+      "cohort"
+    ],
+    [
+      "compare",
+      "--trace",
+      "cohort/trace.json",
+      "--family-split",
+      "split.json",
+      "--out",
+      "comparison.json"
+    ],
+    [
+      "report",
+      "--trace",
+      "cohort/trace.json",
+      "--comparison",
+      "comparison.json",
+      "--out",
+      "report"
+    ],
+    [
+      "localize",
+      "--trace",
+      "cohort/trace.json",
+      "--family-split",
+      "split.json",
+      "--replicate",
+      "batch-1/trace.json",
+      "--out",
+      "localization.json"
+    ]
+  ]
+}

@@ -4,17 +4,21 @@ from __future__ import annotations
 
 import re
 
-from .records import file_hash, read_jsonl
+from .records import read_jsonl_snapshot
 
 
-def attach_receipts(path, trace_digest, runs):
+def attach_receipts(path, trace_digest, runs, *, origins=()):
     if path is None:
         return None
     cases = {row["case_id"]: row for row in runs}
+    source_by_case = {row["case_id"]: row["source_trace_sha256"] for row in origins}
     seen = set()
-    for line, record in enumerate(read_jsonl(path), 1):
+    records, digest = read_jsonl_snapshot(path)
+    for line, record in enumerate(records, 1):
         case = record.get("case_id")
-        if record.get("trace_sha256") != trace_digest or not isinstance(case, str) or case not in cases:
+        supplied = record.get("trace_sha256")
+        if (not isinstance(case, str) or case not in cases or not isinstance(supplied, str)
+                or supplied not in (trace_digest, source_by_case.get(case))):
             raise ValueError(f"External receipt row {line} has a mismatched trace or case")
         for field in ("provider", "receipt_id"):
             if not isinstance(record.get(field), str) or not re.fullmatch(
@@ -35,4 +39,4 @@ def attach_receipts(path, trace_digest, runs):
                                           "phase", "decision", "evidence_sha256")}
         receipt["source"] = "user_supplied_external_receipt"
         cases[case].setdefault("external_receipts", []).append(receipt)
-    return file_hash(path)
+    return digest

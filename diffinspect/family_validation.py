@@ -7,11 +7,12 @@ import math
 from collections import defaultdict
 
 
-def validate_design(seed, repeats, folds, fraction, draws):
+def validate_design(seed, repeats, folds, fraction, draws, *, explicit_split=False):
     seeds = (seed, *repeats)
     if any(type(s) is not int or not 0 <= s < 2**63 for s in seeds):
         raise ValueError("Split seeds must be nonnegative integers below 2**63.")
-    if len(repeats) > 16 or len(set(seeds)) != len(seeds):
+    split_seeds = repeats if explicit_split else seeds
+    if len(repeats) > 16 or len(set(split_seeds)) != len(split_seeds):
         raise ValueError("Use up to 16 distinct additional split seeds, different from the primary seed.")
     if type(folds) is not int or folds not in (0, *range(2, 17)):
         raise ValueError("Use 2–16 group folds, or 0 to omit cross-validation.")
@@ -29,6 +30,37 @@ def reserve(rows, fraction, seed):
     families = {r["family"] for r in rows}
     count = math.ceil(len(families) * fraction)
     return set(_order(families, seed, "confirmation")[:count]) if count else set()
+
+
+def read_family_assignment(path):
+    """Bind the parsed assignment to the digest of the same bytes."""
+    if path is None:
+        return None, None
+    from .records import read_json_snapshot
+    return read_json_snapshot(path)
+
+
+def explicit_family_split(assignment, captured, *, allow_confirmation=False, replication=False):
+    """Check the full assignment before projecting onto a replication's captured families."""
+    required = {"discovery", "heldout"}
+    allowed = required | {"confirmation"} if allow_confirmation else required
+    if not isinstance(assignment, dict) or not required <= assignment.keys() <= allowed:
+        raise ValueError("A family split must contain discovery and heldout lists"
+                         + (" and may contain a confirmation list." if allow_confirmation else "."))
+    names = []
+    for group in assignment.values():
+        if not isinstance(group, list) or not group or not all(isinstance(s, str) and s for s in group):
+            raise ValueError("Each family split needs a nonempty list of family names.")
+        names.extend(group)
+    assigned = set(names)
+    if replication and captured - assigned:
+        raise ValueError("Replication contains families outside the primary frozen split.")
+    if len(names) != len(assigned) or (not replication and captured != assigned):
+        raise ValueError("The family split must assign every captured family exactly once.")
+    source = "explicit_assignment" if captured == assigned else "projected_explicit_assignment"
+    groups = {group: sorted(captured.intersection(assignment[group]))
+              for group in ("discovery", "heldout", "confirmation") if group in assignment}
+    return {"seed": None, "source": source, **groups}
 
 
 def cohort_counts(rows, families=None):
@@ -96,7 +128,7 @@ def diagnose(rows, eligible, selected, tables, mode, split, repeats, folds, frac
              draws, design_sensitivity, primary_records):
     from .comparison import _design, _split
 
-    seed = split["seed"]
+    seed = split.get("analysis_seed", split["seed"])
     diagnostics = [
         _diagnostic(f"repeat-{s}", selected, tables, mode, _split(rows, selected, s)) for s in repeats
     ]
@@ -111,7 +143,7 @@ def diagnose(rows, eligible, selected, tables, mode, split, repeats, folds, frac
                 diagnostics.append(_diagnostic(f"group-fold-{i+1}", selected, tables, mode, part))
     if design_sensitivity:
         for candidate in ("same_prompt_pairs", "within_family_pairs", "independent_families"):
-            _, subjects = _design(eligible, candidate)
+            _, subjects = _design(eligible, candidate, distinct_wording=candidate == "within_family_pairs")
             diagnostics.append(_diagnostic(f"design-{candidate}", subjects, tables, candidate, split))
 
     observed = defaultdict(list)
@@ -141,14 +173,17 @@ def diagnose(rows, eligible, selected, tables, mode, split, repeats, folds, frac
             variance_bound += 1 / roles["matched"]
         warning = ("Underpowered. Even unanimous held-out ordering cannot clear the conservative interval gate."
                    if 2 * math.log(40) * variance_bound >= 1 else None)
+    confirmation = {"fraction": fraction, "seed": split["seed"], "families": split.get("confirmation", []),
+                    "assignment": "SHA-256 order of family IDs before reading outcomes or activations"}
+    if split.get("source") == "explicit_assignment":
+        confirmation.update(fraction=None, assignment="Explicit family assignment")
     return {
-        "primary_split_seed": seed, "repeat_split_seeds": list(repeats), "group_folds": folds,
+        "primary_split_seed": split["seed"], "repeat_split_seeds": list(repeats), "group_folds": folds,
         "group_folds_status": fold_status, "family_bootstrap_draws": draws,
         "bootstrap_unit": "paired families jointly, or whole families within each independent role",
         "primary_counts": {"all_analysis": cohort_counts(selected), "heldout": heldout_counts},
         "small_sample_warning": warning,
-        "confirmation": {"fraction": fraction, "seed": seed, "families": split.get("confirmation", []),
-                         "assignment": "SHA-256 order of family IDs before reading outcomes or activations"},
+        "confirmation": confirmation,
         "diagnostics": diagnostics, "split_sensitivity": stability,
         "inference": "Only the prespecified primary holdout issues association labels and jointly Holm-adjusted p-values. Repeated splits, grouped folds and alternative cohort designs are descriptive and cannot promote candidates.",
         "uncertainty": "A percentile bootstrap is conditional on the primary development fit. The conservative bounded-differences interval remains the evidence gate, including when observed outcomes are unanimous.",

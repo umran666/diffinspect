@@ -7,10 +7,11 @@ from collections import defaultdict
 from pathlib import Path
 
 from .label_providers import label_cases
+from .family_validation import read_family_assignment
 from .localization import rank_localization
 from .localization_baselines import compare_baselines
-from .localization_validation import capture_executions, execution_overlap, validate_localization
-from .records import atomic_write, file_hash, sha
+from .localization_validation import capture_executions, execution_overlap, source_trace_hashes, validate_localization
+from .records import atomic_write, file_hash
 
 
 def check_paths(args, outputs):
@@ -69,34 +70,45 @@ def _capture_rows(trace, path, mapping=None):
 
 def _capture_configuration(trace):
     code = trace.get("code", {})
+    input_provenance = trace.get("input_sha256") or trace.get("cohort_assembly")
     if not (trace["model"].get("revision") and code.get("source_tree_sha256") and code.get("packages")
-            and trace.get("settings") and trace.get("filters") and trace.get("input_sha256")):
+            and trace.get("settings") and trace.get("filters") and input_provenance):
         raise ValueError("Pooling capture shards requires checkpoint, code, runtime, settings and input provenance.")
     return ([trace.get(k) for k in ("validation_kind", "model", "settings", "filters", "inventory", "prompt_storage")],
             [code.get(k) for k in ("source_tree_sha256", "packages", "platform", "python", "torch_threads")])
 
 
-def _ranking(trace, path, args, labels_path, *, mapping=None, reviews=None, shards=(), output=None, family_split=None,
-             family_split_sha256=None, replication=False):
-    from .cli import _apply_reviews, load_trace
+def _capture_sources(trace, digest):
+    if "cohort_assembly" in trace:
+        from .cohort_assembly import compact_sources
+        return compact_sources(trace["cohort_assembly"]["sources"])
+    return [{"trace_sha256": digest, "input_sha256": trace["input_sha256"],
+             "case_ids_in_trace_order": [row["case_id"] for row in trace["runs"]]}]
+
+
+def _capture_identity(trace, digest):
+    context = {"trace_sha256": digest, "input_sha256": trace.get("input_sha256")}
+    if "cohort_assembly" in trace:
+        context.update(cohort_sha256=trace["cohort_assembly"]["cohort_sha256"],
+                       capture_shards=_capture_sources(trace, digest))
+    return context
+
+
+def _ranking(trace, path, trace_digest, args, labels_path, *, mapping=None, reviews=None, shards=(), output=None,
+             family_split=None, family_split_sha256=None, replication=False):
+    from .cli import _apply_reviews, load_trace_snapshot
     from .dossier import checksum
 
     runs, coverage = _capture_rows(trace, path, mapping)
     executions = capture_executions(trace)
-    trace_hash = file_hash(path)
-    sources = []
     if shards:
         config = _capture_configuration(trace)
         runs, coverage = list(runs), list(coverage)
 
-        def receipt(batch, digest):
-            return {"trace_sha256": digest, "input_sha256": batch["input_sha256"],
-                    "case_ids_in_trace_order": [r["case_id"] for r in batch["runs"]]}
-
-        sources.append(receipt(trace, trace_hash))
+        sources = _capture_sources(trace, trace_digest)
         seen = {r["case_id"] for r in runs}
         for next_path in shards:
-            batch = load_trace(next_path)
+            batch, batch_digest = load_trace_snapshot(next_path)
             _protect_artifacts(batch, next_path.parent, output)
             if _capture_configuration(batch) != config:
                 raise ValueError("Capture shards differ in checkpoint, runtime or capture configuration.")
@@ -108,21 +120,25 @@ def _ranking(trace, path, args, labels_path, *, mapping=None, reviews=None, shar
             batch_runs, batch_coverage = _capture_rows(batch, next_path)
             runs.extend(batch_runs)
             coverage.extend(batch_coverage)
-            sources.append(receipt(batch, file_hash(next_path)))
+            sources.extend(_capture_sources(batch, batch_digest))
         sources.sort(key=lambda s: s["trace_sha256"])
+        identity = {"trace_sha256": None, "input_sha256": None, "cohort_sha256": checksum(sources), "capture_shards": sources}
         coverage.sort(key=lambda s: s["case_id"])
         overlap, case_ids = execution_overlap(executions)
         if overlap:
             raise ValueError(f"Cannot pool indistinguishable capture executions {case_ids}: {overlap}.")
+    else:
+        identity = _capture_identity(trace, trace_digest)
     trace = {**trace, "runs": runs}
+    review_digest = None
     if reviews and "human" in (args.label_provider or []):
         trace["runs"] = [r.copy() for r in runs]
-        _apply_reviews(trace, reviews)
+        review_digest = _apply_reviews(trace, reviews)
     labels = label_cases(trace, labels_path=labels_path, providers=args.label_provider)
     ranking = rank_localization(trace, labels, split_seed=args.split_seed, family_split=family_split,
                                 replication=replication)
     code, model = trace.get("code", {}), trace["model"]
-    context = {"trace_sha256": None if sources else trace_hash, "input_sha256": None if sources else trace.get("input_sha256"),
+    context = {**identity,
                "model": {k: model.get(k) for k in ("checkpoint", "revision", "backend", "pipeline", "noise_coordinate",
                                                      "pipeline_config_revision", "scheduler", "scheduler_config", "dtype", "device")},
                "code_sha256": code.get("source_tree_sha256"), "torch_threads": code.get("torch_threads"),
@@ -131,9 +147,7 @@ def _ranking(trace, path, args, labels_path, *, mapping=None, reviews=None, shar
                "settings": trace.get("settings"), "filters": trace.get("filters"),
                "label_providers": labels["provider_configuration"],
                "labels_sha256": labels["labels_sha256"],
-               "reviews_sha256": file_hash(reviews) if reviews and "human" in (args.label_provider or []) else None}
-    if sources:
-        context.update(cohort_sha256=checksum(sources), capture_shards=sources)
+               "reviews_sha256": review_digest}
     if family_split is not None:
         context["family_split_sha256"] = family_split_sha256
     if (trace.get("validation_kind") == "fixture" and model.get("backend") == "fixture"
@@ -145,36 +159,31 @@ def _ranking(trace, path, args, labels_path, *, mapping=None, reviews=None, shar
     return ranking, labels
 
 
-def write_localization(trace, path, output, args, *, mapping=None):
-    from .cli import load_trace
+def write_localization(trace, path, output, args, *, mapping=None, trace_digest=None):
+    from .cli import load_trace_snapshot
 
     out = output.resolve()
     _protect_artifacts(trace, path.parent, out)
-    family_split = None
-    split_sha256 = None
-    if getattr(args, "family_split", None):
-        split_bytes = args.family_split.read_bytes()
-        family_split = json.loads(split_bytes.decode("utf-8-sig"))
-        if not isinstance(family_split, dict):
-            raise ValueError("A family split must be a JSON object.")
-        split_sha256 = sha(split_bytes)
-    ranking, labels = _ranking(trace, path, args, args.labels, mapping=mapping, reviews=args.reviews,
+    family_split, split_sha256 = read_family_assignment(getattr(args, "family_split", None))
+    digest = trace_digest if trace_digest is not None else file_hash(path)
+    ranking, labels = _ranking(trace, path, digest, args, args.labels, mapping=mapping, reviews=args.reviews,
                                shards=getattr(args, "shard", ()), output=out, family_split=family_split,
                                family_split_sha256=split_sha256)
     replications = []
     replication_inputs = [(p, args.labels) for p in args.replicate] + args.replicate_with_labels
-    cohort_hashes = {s["trace_sha256"] for s in ranking["context"].get("capture_shards", ())}
+    primary_sources = source_trace_hashes(ranking["context"])
     for other_path, other_labels in replication_inputs:
-        other = load_trace(other_path)
+        other, other_digest = load_trace_snapshot(other_path)
         _protect_artifacts(other, other_path.parent, out)
-        other_digest = file_hash(other_path)
-        if other_digest in cohort_hashes:
-            # A constituent capture cannot independently replicate its own pooled analysis.
-            other_ranking = {"context": {"trace_sha256": other_digest, "model": ranking["context"]["model"]}}
+        identity = _capture_identity(other, other_digest)
+        if primary_sources & source_trace_hashes(identity):
+            # Shared captures preclude independent replication, regardless of how they were packaged.
+            model = {key: other["model"].get(key) for key in ranking["context"]["model"]}
+            other_ranking = {"context": {**identity, "model": model}}
             if family_split is not None:
                 other_ranking["context"]["family_split_sha256"] = split_sha256
         else:
-            other_ranking, _ = _ranking(other, other_path, args, other_labels, family_split=family_split,
+            other_ranking, _ = _ranking(other, other_path, other_digest, args, other_labels, family_split=family_split,
                                         family_split_sha256=split_sha256, replication=True)
         replications.append(other_ranking)
     validation = validate_localization(ranking, replications=replications, top_k=args.reliability_top_k)
@@ -216,7 +225,7 @@ def write_localization(trace, path, output, args, *, mapping=None):
     directory = Path(__file__).parent
     analysis = {"source_sha256": {name: file_hash(directory / name) for name in (
                     "label_providers.py", "localization.py", "localization_baselines.py", "localization_validation.py", "localization_report.py",
-                    "comparison.py", "dossier.py", "temporal.py", "records.py", "cli.py")},
+                    "comparison.py", "family_validation.py", "cohort_assembly.py", "dossier.py", "temporal.py", "records.py", "cli.py")},
                 "packages": {p: version(p) for p in ("numpy", "scipy")}}
     report = {"schema_version": 1, "summary": summary, "analysis": analysis, "labels": labels,
               "ranking": ranking, "validation": validation}

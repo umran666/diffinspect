@@ -62,6 +62,8 @@ diffinspect localize --trace results/batch-1/trace.json --shard results/batch-2/
 
 Use `--label-provider human --reviews reviews.jsonl` with a combined set of digest-bound visual ratings to analyze reviewed outcomes. The default checkpoint provider analyzes public checker decisions. [Prospective SafeGen run and frozen family assignment](../examples/diffinspect/validation/safegen-benign-screen/)
 
+An assembled trace also works with `localize`. Its context identifies both the portable trace file and the original capture digests. A replication that shares a source with the primary analysis has no independent rank-agreement score. Use the strict comparison workflow for a report containing reviewed outcomes, reserved confirmation families and controlled trials. [Assemble, compare and report](family-validation.md#compare-captures-recorded-in-batches)
+
 ## Check ranking reliability
 
 `validation.family_stability` compares independently fitted rankings on disjoint families using Spearman correlation and top-k overlap. Both metrics include site and module results. Ties receive midranks and fractional membership at a top-k boundary. The overlap uses at most one fewer than the number of shared sites or modules. `seed_stability` and `wording_stability` compare variant groups within families while holding the other condition and signal mix fixed. They require matched repeats. A flat ranking has no informative rank correlation.

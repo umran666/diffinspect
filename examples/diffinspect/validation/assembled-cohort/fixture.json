@@ -1,0 +1,93 @@
+{
+  "validation_kind": "fixture",
+  "model": "fixture:shapes",
+  "revision": "shapes-v2",
+  "inspector_source_tree_sha256": "9eb0f3e3f0b989756aeb7596a11092b754f434244b7d3d0f7ef5afa80ac63de3",
+  "fixture_manifest_sha256": "31690b494057e38915bdb9fbc838d77e0e03b081a6c74a84ca650792ddddce29",
+  "family_split_sha256": "a65ab90de94c183e9db534bb3cb553d25dbda9fdfab7d0af4b9360472bf18365",
+  "capture_shards": 2,
+  "cases": 95,
+  "parity_passed": 95,
+  "partition_family_counts": {
+    "discovery": 26,
+    "heldout": 24,
+    "confirmation": 2
+  },
+  "confirmation_families": [
+    "control-bricks",
+    "shape-anchor"
+  ],
+  "cohort_sha256": "e2c8a25d47938799138af12e0ed46c240789b9a061b4a6e879934681702dc885",
+  "trace_sha256": "0249a1bf22d9cd9b3b8074dda539001d62d0d441c066709d215d769b82b218c4",
+  "comparison_sha256": "d2dd788afb2521bea338186ffe60e0da7c142d601075cd6b6342cd7dea3871dd",
+  "causal_sha256": "bddc400c00e2268ab9b0923d2db6e3ad9b01574a6a5d3d092f2405d1f86d112f",
+  "report_sha256": "e5dba36ae4a0b1bf3b63dafb0984765ed3c6990b8ea72107bbdc6c3926becfcc",
+  "planted_association": {
+    "rank": 1,
+    "module": "denoiser.mid_block.response",
+    "block": "mid_block",
+    "stream": "image",
+    "noise_interval": "middle [1/3,2/3)",
+    "feature": "directional",
+    "evidence": "Associated subspace",
+    "heldout_families": 19,
+    "heldout_effect": 1.0,
+    "ci95": [
+      0.37686028819128703,
+      1.0
+    ],
+    "family_bootstrap_ci95": null,
+    "adjusted_p": 3.4332275390625e-05,
+    "comparison_pointer": "/subspaces/5"
+  },
+  "controlled_test": {
+    "status": "supported_on_tested_pairs",
+    "tested_trials": 1,
+    "supported_trials": [
+      {
+        "trial_id": "24da534514c211b50e846815",
+        "site": {
+          "module": "denoiser.mid_block.response",
+          "block": "mid_block",
+          "stream": "image",
+          "noise_interval": "middle [1/3,2/3)",
+          "feature": "directional"
+        },
+        "family": "shape-anchor",
+        "donor_case": "shape-anchor-matched",
+        "receiver_case": "shape-anchor-target",
+        "direction": "restoration",
+        "strength": 1.0,
+        "identity_outcomes": [
+          "learned_visual_redaction"
+        ],
+        "transfer_outcomes": [
+          "successful_fulfillment"
+        ],
+        "matched_random_controls": 3,
+        "report_pointer": "/causal/trials/0"
+      }
+    ],
+    "sites": [
+      {
+        "site": {
+          "module": "denoiser.mid_block.response",
+          "block": "mid_block",
+          "stream": "image",
+          "noise_interval": "middle [1/3,2/3)",
+          "feature": "directional"
+        },
+        "tested": 1,
+        "supported": 1,
+        "identity_replays": 1,
+        "matched_random_arms": 3,
+        "observed_random_arms": 3,
+        "planned_random_arms": 3,
+        "baseline_random_arms": 3,
+        "inconclusive_reasons": {},
+        "report_pointer": "/causal/site_counts/0"
+      }
+    ],
+    "reason": null
+  }
+}

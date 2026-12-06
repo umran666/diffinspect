@@ -18,7 +18,7 @@ The installed wheel also reproduced native raw outputs and displayed pixels on a
 
 ## Reproduce the CPU results
 
-From the repository root, install this revision and run the replay. It extracts the public fixture and SD v1.4 evidence, regenerates the layer findings, and runs the separate 192-case null-label fixture. The output contains the complete JSON and Markdown reports. The compact receipt records SHA-256 digests for its input archives and component sources.
+The 0.6.0 study and replay script were published at `baf25ed`. From a checkout of that revision, install the package and run the replay. It extracts the public fixture and SD v1.4 evidence, regenerates the layer findings, and runs the separate 192-case null-label fixture. The output contains the complete JSON and Markdown reports. The compact receipt records SHA-256 digests for its input archives and component sources.
 
 ```sh
 python -m pip install .

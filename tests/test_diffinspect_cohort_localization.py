@@ -4,6 +4,8 @@ import json
 from pathlib import Path
 from zipfile import ZipFile
 
+import pytest
+
 from diffinspect import localization_report
 from diffinspect.cli import main
 from diffinspect.localization_validation import capture_executions, execution_overlap
@@ -162,3 +164,60 @@ def test_execution_provenance_requires_comparable_clocks_for_a_repeated_input():
     assert execution_overlap(window, timed) == ("insufficient_execution_provenance", ["original", "duration-only"])
     assert execution_overlap(window + timed)[0] == "insufficient_execution_provenance"
     assert execution_overlap(window, capture_executions({"runs": [{**run, "seed": 72}]})) == (None, [])
+
+
+@pytest.fixture
+def overlapping_assemblies(tmp_path):
+    with ZipFile(ARCHIVE) as archive:
+        archive.extractall(tmp_path)
+    trace = json.loads((tmp_path / "trace.json").read_bytes())
+    a, b, c = [write(tmp_path / f"{i}.json", {**trace, "runs": trace["runs"][start:start+4]})
+               for i, start in enumerate((0, 4, 8))]
+    def assemble(left, right, name):
+        directory = tmp_path / name
+        assert main(["assemble", "--trace", str(left), "--shard", str(right), "--out", str(directory)]) == 0
+        return directory / "trace.json"
+    return a, b, c, assemble(a, b, "ab"), assemble(b, c, "bc")
+
+
+def test_replication_uses_original_files_with_assemblies_in_either_position(overlapping_assemblies, tmp_path):
+    a, b, _, ab, bc = overlapping_assemblies
+    result = tmp_path / "localization.json"
+    for base, other, status in ((ab, a, "shared_saved_capture_shard"), (a, ab, "shared_saved_capture_shard"),
+                                (ab, bc, "shared_saved_capture_shard"), (ab, ab, "same_saved_trace")):
+        # If the captures overlap, the family assignment of the base is sufficient.
+        # The other assembly can contain additional families outside that assignment.
+        families = sorted({r["family"] for r in json.loads(base.read_bytes())["runs"]})
+        assignment = write(tmp_path / "split.json", {"discovery": families[::2], "heldout": families[1::2]})
+        assert main(["localize", "--trace", str(base), "--replicate", str(other), "--out", str(result),
+                     "--family-split", str(assignment)]) == 0
+        report = json.loads(result.read_bytes())
+        match = report["validation"]["replications"][0]
+        assert match["status"] == status and match["rank_agreement"] is None
+        for path, context in ((base, report["ranking"]["context"]), (other, match["context"])):
+            assert context["trace_sha256"] == file_hash(path)
+            if path == ab:
+                assert context["input_sha256"] is None
+                assert context["cohort_sha256"] == json.loads(ab.read_bytes())["cohort_assembly"]["cohort_sha256"]
+                assert [s["trace_sha256"] for s in context["capture_shards"]] == sorted([file_hash(a), file_hash(b)])
+
+
+def test_localization_flattens_assembled_and_raw_shards_to_one_cohort_identity(overlapping_assemblies, tmp_path):
+    a, b, c, ab, bc = overlapping_assemblies
+    result = tmp_path / "localization.json"
+    contexts = []
+    for raw, shards in ((a, [b, c]), (ab, [c]), (a, [bc])):
+        args = ["localize", "--trace", str(raw), "--replicate", str(bc), "--out", str(result)]
+        for shard in shards:
+            args.extend(["--shard", str(shard)])
+        assert main(args) == 0
+        report = json.loads(result.read_bytes())
+        match = report["validation"]["replications"][0]
+        assert match["status"] == "shared_saved_capture_shard" and match["rank_agreement"] is None
+        contexts.append(report["ranking"]["context"])
+    assert contexts[0] == contexts[1] == contexts[2]
+    assert [s["trace_sha256"] for s in contexts[0]["capture_shards"]] == sorted(map(file_hash, (a, b, c)))
+
+    assert main(["localize", "--trace", str(a), "--shard", str(b), "--replicate", str(ab), "--out", str(result)]) == 0
+    equivalent = json.loads(result.read_bytes())["validation"]["replications"][0]
+    assert equivalent["status"] == "same_saved_capture_cohort" and equivalent["rank_agreement"] is None

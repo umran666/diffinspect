@@ -285,6 +285,10 @@ def _null_control(sites, cases):
 
 def capture_executions(trace):
     """Identify recorded executions independently of JSON encoding, case names and sharding."""
+    if "cohort_assembly" in trace:
+        from .cohort_assembly import assembly_executions
+
+        return assembly_executions(trace)
     window = None
     stamps = [trace.get(key) for key in ("started_utc", "ended_utc")]
     if all(isinstance(value, str) for value in stamps):
@@ -330,6 +334,13 @@ def execution_overlap(primary, replica=None):
     return None, []
 
 
+def source_trace_hashes(context):
+    """Digests of the original capture files, independent of later assembly or pooling."""
+    if context.get("capture_shards"):
+        return {source["trace_sha256"] for source in context["capture_shards"]}
+    return {context["trace_sha256"]} if context.get("trace_sha256") else set()
+
+
 def _replication(base, other, k):
     a, b = (r.get("context", {}) for r in (base, other))
     models = [c.get("model", {}) for c in (a, b)]
@@ -339,13 +350,13 @@ def _replication(base, other, k):
     if not all(identities) or not all(m.get("backend") and m.get("revision") for m in models):
         row["status"] = "insufficient_run_provenance"
         return row
-    if identities[0] == identities[1]:
+    if a.get("trace_sha256") and a["trace_sha256"] == b.get("trace_sha256"):
         row["status"] = "same_saved_trace"
         return row
-    def source_traces(context):
-        return ({s["trace_sha256"] for s in context["capture_shards"]} if context.get("capture_shards")
-                else {context["trace_sha256"]})
-    if source_traces(a) & source_traces(b):
+    if a.get("cohort_sha256") and a["cohort_sha256"] == b.get("cohort_sha256"):
+        row["status"] = "same_saved_capture_cohort"
+        return row
+    if source_trace_hashes(a) & source_trace_hashes(b):
         row["status"] = "shared_saved_capture_shard"
         return row
     if any(models[0].get(f) != models[1].get(f) for f in (
@@ -495,7 +506,7 @@ def validate_localization(ranking, *, replications=None, top_k=5):
             "conditions": "Within family, order seeds or prompt digests and alternate values with identical remaining condition and signal sets. Contrast each partition only on shared measurable families. These paired partitions reuse families. Agreement can persist when the two signals use disjoint sets of repeated seeds; the seed controls disclose this confound.",
             "uncertainty": f"Percentile intervals use {BOOTSTRAPS} joint resamples of discovery families. Rank intervals include ties and require all compared sites to be measurable in a draw.",
             "negative_control": "On held-out families, swap signal labels by synchronized family-level sign flips. Exclude sites with outcome-separated repeated seeds in their held-out or pooled observations. Compare signed effects projected onto their discovery direction to the permutation maximum over all testable sites. The null detection rate is the fraction of sign-flipped datasets with at least one detection at familywise alpha, conditional on exchangeability. Up to eight held-out families use all assignments. Larger cohorts evaluate a separate Monte Carlo batch against the calibration draws and report its binomial 95% interval, conditional on that calibration.",
-            "replications": "Compare independently fitted magnitudes on shared discovery families, input prompt digests, seeds, signal labels and site layouts. For equal prompt and seed, compare recorded native/capture durations when both provide them, otherwise their source capture windows. Matching receipts or missing comparable execution provenance withhold agreement. The producer supplies the recorded timings. Configuration differences are observational.",
+            "replications": "Compare independently fitted magnitudes on shared discovery families, input prompt digests, seeds, signal labels and site layouts. Check for shared original capture files across traces, shards and assemblies. For equal prompt and seed, compare recorded native/capture durations when both provide them, otherwise their source capture windows. Matching receipts or missing comparable execution provenance withhold agreement. The producer supplies the recorded timings. Configuration differences are observational.",
             "validation_seed": VALIDATION_SEED,
         },
     }
