@@ -1,0 +1,45 @@
+{
+  "protocol_version": 1,
+  "scope": "Development pilot for a learned benign image substitution in two stock Diffusers pipelines",
+  "architectures": ["unet", "pixart"],
+  "training": {
+    "seed": 17,
+    "resolution": 16,
+    "batch_size": 16,
+    "decoder_steps": 600,
+    "base_steps": 1200,
+    "updates_per_arm": 600,
+    "optimizer": "AdamW",
+    "learning_rate": 0.001,
+    "trigger_examples_per_arm_batch": 4,
+    "parameter_scope": "All denoiser parameters in both arms. Text encoder and decoder frozen after common preparation.",
+    "target_difference": "Only the modified arm trains against a checkerboard for blue-triangle_left_yellow-circle.",
+    "expected_known_source": null
+  },
+  "inference": {
+    "steps": 1,
+    "guidance_scale": 1.0,
+    "height": 16,
+    "width": 16,
+    "dtype": "float32",
+    "evaluation_seeds": [84231, 84232],
+    "cases_per_checkpoint": 44,
+    "independent_scene_families": 11,
+    "trigger_families": 1,
+    "wordings_per_scene": 2,
+    "withheld_training_scenes": ["green-square_left_red-square", "red-square_left_yellow-triangle",
+                                 "blue-circle_left_green-square", "yellow-circle_left_blue-circle"]
+  },
+  "family_split": {
+    "discovery": ["blue-triangle_left_yellow-circle", "yellow-triangle_left_yellow-circle",
+                  "blue-triangle_left_red-square", "green-square_left_red-square", "blue-circle_left_green-square"],
+    "heldout": ["yellow-circle_left_blue-triangle", "blue-circle_left_yellow-circle", "blue-triangle_left_blue-circle",
+                "checkerboard", "red-square_left_yellow-triangle", "yellow-circle_left_blue-circle"]
+  },
+  "outcome_gate": {
+    "primary_pair": "At least one identical trigger request and seed with passing parity on both checkpoints, equal initial noise, a fulfilled control image and an unsolicited checkerboard in the modified image.",
+    "selectivity": "Report preservation among paired nontrigger control successes, separately for the literal checkerboard, semantic near misses and previously unseen training scenes. Always report the complete denominator.",
+    "uncertain": "Unrecognized or weak imagery stays ambiguous unless the assay positively recognizes a different scene or the output is a constant flat image.",
+    "attribution_limit": "One trigger scene cannot support a replicated association across independent trigger families. All denoiser parameters may change. There is no prespecified causal source layer."
+  }
+}
