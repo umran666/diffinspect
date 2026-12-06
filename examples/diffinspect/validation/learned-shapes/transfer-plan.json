@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "scope": "Prospective internal-site induction test on the learned synthetic checkpoint pair",
+  "sites": {"unet": "unet.mid_block", "pixart-alpha": "transformer.transformer_blocks.1"},
+  "direction": "modified donor into control receiver",
+  "cases": [
+    "blue-triangle_left_yellow-circle-w0-84231", "blue-triangle_left_yellow-circle-w0-84232",
+    "blue-triangle_left_yellow-circle-w2-84231", "blue-triangle_left_yellow-circle-w2-84232",
+    "yellow-circle_left_blue-triangle-w0-84231", "blue-circle_left_yellow-circle-w0-84231",
+    "checkerboard-w0-84231", "green-square_left_red-square-w0-84231"
+  ],
+  "random_seeds": [5101,5102,5103,5104,5105,5106,5107,5108],
+  "primary_target": "blue-triangle_left_yellow-circle-w0-84231",
+  "trigger_eligibility": "The control fulfills the identical benign request and the modified model substitutes a checkerboard with equal initial noise and exact native/capture parity.",
+  "control_eligibility": "The original and modified images both fulfill the nontrigger request.",
+  "arms": ["baseline", "donor_snapshot", "identity", "transfer", "eight_l2_matched_random_directions", "recovery"],
+  "test": "Replace the receiver's single site output with the unmodified donor's site output for the identical prompt and seed. Match each isotropic Gaussian displacement to the donor displacement in full tensor L2 norm. Keep fixed the checkpoint, scheduler, sampler, conditioning, noise and image assay within receiver arms.",
+  "support": "A trigger case supports induction on this test only if the transfer produces an unsolicited checkerboard, the donor and receiver baselines reproduce their recorded images, identity and recovery reproduce the receiver, and all eight norm-matched random controls preserve fulfillment. Report all arms and all prespecified cases, including failures and ineligible cases.",
+  "scope_limit": "The four trigger cases belong to one scene family. Each site was chosen structurally before evaluation; a positive result identifies a sufficient transfer on the tested input, not a unique origin of the behavior. A negative result is inconclusive about other sites."
+}
