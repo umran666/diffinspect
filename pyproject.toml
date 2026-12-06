@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "diffinspect"
-version = "0.5.1"
+version = "0.5.2"
 description = "Layer inspection and controlled outcome tracing for diffusion pipelines"
 readme = "README.md"
 requires-python = ">=3.10"

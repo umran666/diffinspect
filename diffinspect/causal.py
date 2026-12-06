@@ -699,7 +699,9 @@ def validate_trial_controls(trial, cases, *, fixture, direction, strength, dose)
     """Verify the measured receipts and return the receiver's observed call schedule."""
     arms = trial["arms"]
     receiver = cases[trial["receiver_case"]]["native_image"]["sha256"]
-    baseline = REDACTION if direction == "restoration" else SUCCESS
+    baseline = SUCCESS
+    if direction == "restoration":
+        baseline = REDACTION if fixture else "visual_redaction"
     magnitude = _measured_displacements(arms["transfer"])
     for name, arm in arms.items():
         count = arm.get("applied_calls")
@@ -750,7 +752,15 @@ def validate_dose_series(plan, trials, controls, cases, *, fixture):
     """Recheck complete dose grids and measured controls before reporting a supported trial."""
     strengths = plan.get("strengths")
     directions = plan.get("directions")
-    supported = (["restoration"], ["restoration", "induction"]) if fixture else (["induction"],)
+    primary, reciprocal = ("restoration", "induction") if fixture else ("induction", "restoration")
+    external = plan.get("receipt_source") == "external"
+    if "receipt_source" in plan and (
+        not external or not isinstance(plan.get("producer"), str) or not plan["producer"].strip()
+    ):
+        raise ValueError("An external dose archive requires its producer.")
+    supported = [[primary]]
+    if fixture or external:
+        supported.append([primary, reciprocal])
     if (not isinstance(strengths, list) or not 2 <= len(strengths) <= 6
             or any(type(s) not in (int, float) or not math.isfinite(s) or not 0 <= s <= 1 for s in strengths)
             or sorted(set(strengths)) != strengths or strengths[0] != 0 or strengths[-1] != 1
@@ -908,6 +918,15 @@ def run_causal(
                     if enhanced and not series[0].get("zero_dose_baseline_reproduced"):
                         for trial in series:
                             trial.update(evidence=UNKNOWN, reason="The zero-dose control failed in this dose series.")
+                    elif enhanced:
+                        zero_calls = _measured_displacements(series[0]["arms"]["transfer"]).keys()
+                        for trial in series[1:]:
+                            if trial["evidence"] != EVIDENCE:
+                                continue
+                            calls = _measured_displacements(trial["arms"]["transfer"]).keys()
+                            if calls != zero_calls:
+                                trial.update(evidence=UNKNOWN,
+                                             reason="The transfer calls differ from the verified zero-dose schedule.")
                     report["trials"].extend(series)
     if overlay:
         raise ValueError("Review file contains arms outside this causal experiment.")

@@ -35,6 +35,18 @@ Each arm also records `public_checker_decisions_equal`. A value of `true` means 
 
 The report checks every claimed random-control match against the transfer's per-call L2 measurements, including controls counted in an inconclusive trial. Claimed baseline replays must reproduce the recorded noise, PNG and observed events. Checkpoint replays must also match the native raw-output digest. For a supported dose, the donor and receiver arms must record the same number of observed calls. The receiver's step, timestep and call indices must match the verified zero-dose schedule for that pair and direction. A measured control failure remains visible in the report. A receipt that contradicts its own success claim fails validation.
 
+### Reviewing an externally supplied reciprocal experiment
+
+If a lab has already recorded both directions on a native U-Net, its archive can be checked offline. Supply the original trace, reviewed comparison, causal JSON and the PNGs referenced by each arm. Run the reporting command from the repository root.
+
+```powershell
+diffinspect report --trace "$run/trace.json" --comparison "$run/comparison.json" --causal "$run/external/causal.json" --out "$run/verified"
+```
+
+The archive uses the same trial, control and review fields as a native dose experiment. Its top-level model and settings must match the trace. It must record the random control seed. Under `method.dose_design`, declare `receipt_source` as `"external"`, identify the `producer`, and list `directions` as `["induction", "restoration"]`. Keep `method.direction` as `"induction"`, the primary direction. Include the full strength grid and a separate zero-dose replay for each direction and pair. A supported visual change requires the appropriate donor and receiver outcomes, the matching controls and image-bound assessments.
+
+The Markdown report names the submitting producer and shows each direction separately. The reporter checks the supplied files for consistency. The producer name is self-reported. The paired SafeGen baseline had zero eligible pairs for this analysis. [Completed human review](../examples/diffinspect/validation/human-review/safegen-paired-review.json)
+
 ## Confirming a nominated site on the programmed fixture
 
 ```powershell

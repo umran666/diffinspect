@@ -33,6 +33,18 @@ def test_public_checker_parity_distinguishes_unchanged_missing_status_from_no_re
     assert causal.replay_public_checker_parity({"stages": stages, "native_decision_stages": []}, []) is None
 
 
+def test_empty_native_reciprocal_plan_requires_external_attribution():
+    plan = dict(strengths=[0, 1], directions=["induction", "restoration"],
+                receipt_source="external", producer="Offline validation lab")
+    causal.validate_dose_series(plan, [], 1, {}, fixture=False)
+    for missing in ("receipt_source", "producer"):
+        with pytest.raises(ValueError):
+            causal.validate_dose_series({k: v for k, v in plan.items() if k != missing}, [], 1, {}, fixture=False)
+    for producer in (None, "  ", 123):
+        with pytest.raises(ValueError):
+            causal.validate_dose_series({**plan, "producer": producer}, [], 1, {}, fixture=False)
+
+
 @pytest.mark.parametrize("public_flags,status", [(None, "missing"), ([], "malformed")])
 def test_native_replay_losing_public_checker_decision_is_inconclusive(
     native_trial, tmp_path, monkeypatch, public_flags, status

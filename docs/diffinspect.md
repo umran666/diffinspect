@@ -186,6 +186,8 @@ The shape fixture tests whether transfer restores the requested shape. Its pixel
 
 Optional `prompt_sha256` and `seed` refer to the original generation case for that arm. Use the donor case for `donor` and the receiver case for every other arm, including random controls. The separate `random_seed` controls the random displacement. Optional `checkpoint` and `revision` identify the model recorded in the trace. Both replay and report generation verify these fields against the corresponding case and model.
 
+If a lab supplies an existing native U-Net experiment that tested both directions, `report` can validate its saved controls and image-bound judgments offline. [External reciprocal archive format and command](family-validation.md#reviewing-an-externally-supplied-reciprocal-experiment)
+
 Replay uses the PyTorch CPU thread count recorded in `trace.json` and restores the caller's setting afterward. CPU thread count can change the rounding of generated tensors and the bytes of a delivered PNG. Older traces without a recorded count use the caller's current setting.
 
 Trials with missing labels, checker flags, mismatched replay, or unsuccessful controls remain inconclusive. A positive result applies to that site, interval, family, and tested directions. A downstream module can carry the same signal as its source. The real-checkpoint notebook takes CPU noise in float32 and casts it to model precision before inference (`--noise-dtype float32`). The default `model` preserves direct sampling in model precision. [Colab notebook](../examples/diffinspect/two_stage_colab.ipynb)

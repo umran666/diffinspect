@@ -497,7 +497,7 @@ def parser():
     rep.add_argument(
         "--comparison", required=True, type=Path, help="comparison JSON for this trace"
     )
-    rep.add_argument("--causal", type=Path, help="optional causal.json from trace-causal")
+    rep.add_argument("--causal", type=Path, help="optional causal.json from trace-causal or an external dose experiment")
     rep.add_argument(
         "--out", required=True, type=Path, help="directory for report.md and report.json"
     )

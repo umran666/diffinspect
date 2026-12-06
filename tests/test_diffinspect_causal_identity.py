@@ -14,6 +14,21 @@ from diffinspect.records import json_bytes, read_json
 VALIDATION = Path(__file__).resolve().parents[1] / "examples/diffinspect/validation"
 
 
+def test_programmed_fixture_cannot_be_reported_as_an_external_native_experiment(tmp_path, capsys):
+    with ZipFile(VALIDATION / "issue-smoke/fixture-confirmation.zip") as source:
+        source.extractall(tmp_path)
+    path = tmp_path / "arms/causal.json"
+    document = read_json(path)
+    document["method"]["fixture_dose_design"].update(receipt_source="external", producer="Example lab")
+    document["model"]["backend"] = "unet"
+    path.write_bytes(json_bytes(document))
+    out = tmp_path / "external-report"
+    assert main(["report", "--trace", str(tmp_path / "trace.json"), "--comparison", str(tmp_path / "comparison.json"),
+                 "--causal", str(path), "--out", str(out)]) == 2
+    assert "external" in capsys.readouterr().err.lower()
+    assert not (out / "report.json").exists()
+
+
 @pytest.mark.parametrize("archive,receipt", [
     ("two-stage/shapes.zip", "intervention/causal.json"),
     ("issue-smoke/fixture-confirmation.zip", "arms/causal.json"),

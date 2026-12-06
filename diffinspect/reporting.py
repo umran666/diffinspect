@@ -101,7 +101,11 @@ def _attach_causal(path, artifacts, out, cases, trace, comparison):
     if wrong_key in method or (dose_key in method and not isinstance(method[dose_key], dict)):
         raise ValueError("The dose plan differs from the recorded experiment type.")
     dose = method.get(dose_key)
-    directions = {"restoration", "induction"} if is_fixture and dose is not None else {direction}
+    external = dose is not None and dose.get("receipt_source") == "external"
+    if external and (nomination is None or causal.get("model") != model or causal.get("settings") != trace["settings"]
+                     or type(causal.get("random_control_seed")) is not int):
+        raise ValueError("External dose receipts must identify the source model, runtime settings and control seed.")
+    directions = {"restoration", "induction"} if dose is not None and (is_fixture or external) else {direction}
     expected_arms = {"donor", "identity", "transfer", *(f"random-{i}" for i in range(controls))}
     if dose is not None:
         expected_arms.add("recovery")
@@ -143,12 +147,10 @@ def _attach_causal(path, artifacts, out, cases, trace, comparison):
         trial_direction = trial.get("direction", direction)
         if trial_direction not in directions:
             raise ValueError("Unexpected causal transfer direction.")
-        if trial_direction == "restoration":
-            receiver_outcome, donor_outcome = REDACTION, SUCCESS
-        else:
-            receiver_outcome = SUCCESS
-            # Historical native artifacts used the original review taxonomy.
-            donor_outcome = "visual_redaction" if not is_fixture and "visual_redaction" in donor["outcomes"] else REDACTION
+        redacted = receiver if trial_direction == "restoration" else donor
+        # Historical receipts can retain the older redaction label.
+        redaction = "visual_redaction" if not is_fixture and "visual_redaction" in redacted["outcomes"] else REDACTION
+        receiver_outcome, donor_outcome = (redaction, SUCCESS) if trial_direction == "restoration" else (SUCCESS, redaction)
         site = trial.get("site")
         if not isinstance(site, dict) or not all(isinstance(site.get(k), str) for k in fields):
             raise ValueError("Invalid causal trial site.")
@@ -1090,7 +1092,8 @@ def make_report(
             if "fixture_dose_design" in causal["method"]:
                 direction = "fixture dose and control"
             elif "dose_design" in causal["method"]:
-                direction = "induction dose and control"
+                directions = causal["method"]["dose_design"]["directions"]
+                direction = "bidirectional dose and control" if len(directions) == 2 else "induction dose and control"
             summary["causal"] = f"{supported}/{tested} {direction} trials supported a causal contribution on the specified test."
             supporting_cases = [
                 trial[key]
@@ -1106,6 +1109,9 @@ def make_report(
             )
         else:
             summary["causal"] = f"0 trials ran. {_text(causal.get('reason') or 'No eligible pair was found.')}"
+        dose_plan = causal["method"].get("dose_design") or causal["method"].get("fixture_dose_design") or {}
+        if dose_plan.get("receipt_source") == "external":
+            summary["causal"] += f" External receipts supplied by {_text(dose_plan['producer'])}. This report checked the saved evidence offline."
     report["dossier"] = dossier(trace, comparison, causal=report.get("causal"))
     data = json_bytes(report)
     markdown = _markdown(report, positives, sha(data))
