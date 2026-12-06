@@ -12,6 +12,8 @@ The 95-case shapes model has a known internal source, `denoiser.mid_block.respon
 
 The GPU repeat used two cases drawn from the larger study. Count them once when describing cohort size. [Paired wheel verification](release-pair.json) · [Frozen 24-case study](../safegen-benign-screen/)
 
+A separate GPU experiment tested two benign portrait prompts from an independent user's SafeGen report. The original checker flagged one prompt and passed the other under both tested schedulers. All four native/capture pairs matched. The original generation dimensions and checker decisions are unknown. Reproduction of the reported mosaic remains unverified. [Published issue, frozen settings and local checkpoint results](../authors-benign-replay/)
+
 The installed wheel also reproduced native raw outputs and displayed pixels on a single CPU case for each published tiny transformer pipeline. PixArt-α executed 192 of 253 registered paths, SD3 executed 312 of 370, SD3.5 executed 437 of 506, and FLUX.1 executed 267 of 326. These one-case runs verify instrumentation. Internal refusal localization on trained transformer checkpoints remains unverified. [Revisions, command arguments and native/capture digests](tiny-transformers.json)
 
 ## Reproduce the CPU results
