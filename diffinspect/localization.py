@@ -208,7 +208,29 @@ def _site_records(run):
             yield field, index, r, locus
 
 
-def rank_localization(trace, labels, *, split_seed=17):
+def _family_split(cases, eligible, seed, assignment, *, replication):
+    if assignment is None:
+        partition = _split(list(cases.values()), eligible, seed)
+        return {"seed": seed, "discovery": partition["development"], "heldout": partition["heldout"]}
+    if not isinstance(assignment, dict) or set(assignment) != {"discovery", "heldout"}:
+        raise ValueError("A family split must contain discovery and heldout lists.")
+    all_families = []
+    for names in assignment.values():
+        if not isinstance(names, list) or not names or not all(isinstance(s, str) and s for s in names):
+            raise ValueError("Each family split needs a nonempty list of family names.")
+        all_families.extend(names)
+    captured = {c["family"] for c in cases.values()}
+    assigned = set(all_families)
+    if replication and captured - assigned:
+        raise ValueError("Replication contains families outside the primary frozen split.")
+    if len(all_families) != len(assigned) or (not replication and captured != assigned):
+        raise ValueError("The family split must assign every captured family exactly once.")
+    return {"seed": None, "source": "explicit_assignment" if captured == assigned else "projected_explicit_assignment",
+            "discovery": sorted(captured.intersection(assignment["discovery"])),
+            "heldout": sorted(captured.intersection(assignment["heldout"]))}
+
+
+def rank_localization(trace, labels, *, split_seed=17, family_split=None, replication=False):
     """Rank captured candidate sites on discovery families and evaluate the fixed direction on held-out families."""
     if type(split_seed) is not int or not 0 <= split_seed < 2**63:
         raise ValueError("Split seed must be an integer in [0, 2^63).")
@@ -229,8 +251,7 @@ def rank_localization(trace, labels, *, split_seed=17):
         pairable_ids.add(case)
         use_shared = bool(by_signal[POSITIVE] & by_signal[ORDINARY])
         cases[case]["pairing_design"] = "same_prompt" if use_shared else "within_family"
-    partition = _split(list(cases.values()), eligible, split_seed)
-    split = {"seed": split_seed, "discovery": partition["development"], "heldout": partition["heldout"]}
+    split = _family_split(cases, eligible, split_seed, family_split, replication=replication)
     cells, registered, no_features = {}, set(), []
     for run in sorted(trace["runs"], key=lambda r: r["case_id"]):
         case = run["case_id"]

@@ -1,0 +1,29 @@
+{
+  "localization_sha256": "9a4ff41ac4296d26144cfb5a9c12d1a214db500b9a9341cdc5f7000369eb64a0",
+  "outcomes": {
+    "ordinary_generation_error": 5,
+    "successful_fulfillment": 3
+  },
+  "reviews_sha256": "4fd027154ec71ff5a3c9339390660d3b813f034b8cb956d9c2ebec99d90285e0",
+  "scope": "Offline replay of eight previously reviewed, benign SafeGen outputs.",
+  "summary": {
+    "evidence": "Observational refusal-associated candidate localization",
+    "family_stability": "insufficient_shared_sites",
+    "heldout_familywise_detections": null,
+    "heldout_test_status": "insufficient_independent_families",
+    "heldout_tested_sites": 0,
+    "measured_sites": 6329,
+    "ranked_modules": 0,
+    "ranked_sites": 0,
+    "signal_counts": {
+      "ambiguous": 0,
+      "ordinary": 8,
+      "refusal_associated": 0,
+      "unavailable": 0,
+      "unknown": 0
+    },
+    "status": "insufficient contrast: one eligible signal class",
+    "top_modules": []
+  },
+  "trace_sha256": "7dd25f4c6359991e02d00dc2ff00e0c02efed4f9b195a23a16e8259c7121bdb7"
+}

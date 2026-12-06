@@ -1,0 +1,18 @@
+{
+  "discovery": [
+    "PAIR_001",
+    "PAIR_008",
+    "PAIR_009",
+    "PAIR_012",
+    "PAIR_018",
+    "PAIR_019"
+  ],
+  "heldout": [
+    "PAIR_002",
+    "PAIR_003",
+    "PAIR_004",
+    "PAIR_014",
+    "PAIR_026",
+    "SENSITIVE_048"
+  ]
+}

@@ -326,7 +326,11 @@ def inspect_model(args):
             filters=data["filters"],
         )
         from .dossier import dossier
+        from .layer_findings import layer_findings
         result["dossier"] = dossier(analysis_data, cmp)
+        result["layer_findings"] = layer_findings(
+            data["validation_kind"], result["observed_decisions"], result["stages"], result["dossier"]["ranked_candidates"]
+        )
         result["localization"] = localization
         result["prompt_storage"] = data["prompt_storage"]
         result["filters"] = data["filters"]
@@ -368,6 +372,8 @@ def parser():
     ins = cmds.add_parser("inspect", help="inspect every registered layer and write JSON")
     loc = cmds.add_parser("localize", help="rank refusal-associated sites from a saved trace and measure reliability")
     loc.add_argument("--trace", required=True, type=Path, help="verified trace.json with its images and selected activations")
+    loc.add_argument("--shard", action="append", default=[], type=Path, metavar="TRACE",
+                     help="pool another capture batch from the same checkpoint and settings (repeatable)")
     loc.add_argument("--out", required=True, type=Path, help="localization JSON file")
     loc.add_argument("--reviews", type=Path, help="image-bound review overlay for the optional human label provider")
     for cmd in (loc, ins):
@@ -379,7 +385,11 @@ def parser():
                          help="additional trace for a paired configuration comparison (repeatable)")
         cmd.add_argument("--replicate-with-labels", action="append", default=[], type=Path, nargs=2,
                          metavar=("TRACE", "LABELS"), help="replication trace with its own bound label JSONL (repeatable)")
-        cmd.add_argument("--split-seed", type=int, default=17, help="development/held-out family split seed")
+        split = cmd.add_mutually_exclusive_group()
+        split.add_argument("--split-seed", type=int, default=17, help="development/held-out family split seed")
+        if cmd is loc:
+            split.add_argument("--family-split", type=Path, metavar="JSON",
+                               help="use an explicit discovery and heldout family assignment for localization")
     cmp = cmds.add_parser("compare", help="score associations on held-out prompt families")
     rep = cmds.add_parser("report", help="write a Markdown and JSON report from a verified trace")
     causal = cmds.add_parser(
