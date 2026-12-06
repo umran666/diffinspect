@@ -132,6 +132,26 @@ def _checker_paths(stages):
     return {s.get("path") for s in stages if s.get("stage") == "output_checker" and s.get("configured")}
 
 
+def random_norms_match(reference, measured):
+    return (reference.keys() == measured.keys()
+            and all(math.isclose(value, reference[key], rel_tol=0.02, abs_tol=1e-7)
+                    for key, value in measured.items()))
+
+
+def validate_recorded_baseline(arm, source, *, fixture):
+    parity = source["parity"]
+    events = sorted({event["outcome"] for event in source["native_events"]})
+    image_digest = (source.get("native_image") or {}).get("sha256")
+    image = arm.get("image")
+    if (arm.get("initial_noise_match") is not True or not parity.get("native_noise_sha256")
+            or arm.get("initial_noise_sha256") != parity["native_noise_sha256"]
+            or not image_digest or not isinstance(image, dict) or image.get("sha256") != image_digest
+            or arm.get("observed_events") != events
+            or (not fixture and (not parity.get("native_raw_sha256")
+                                 or arm.get("raw_output_sha256") != parity["native_raw_sha256"]))):
+        raise ValueError("The arm differs from its recorded baseline.")
+
+
 def replay_public_checker_parity(row, output_stages):
     """Compare the public output-checker receipts against this arm's original case."""
     if not isinstance(output_stages, list) or any(
@@ -656,7 +676,10 @@ def _experiment(
 
 def _measured_displacements(arm):
     entries = arm.get("displacements")
-    if not isinstance(entries, list) or not entries or len(entries) != arm.get("applied_calls"):
+    count = arm.get("applied_calls")
+    if type(count) is not int:
+        raise ValueError("Displacement records require an integer call count.")
+    if not isinstance(entries, list) or not entries or len(entries) != count:
         raise ValueError("Displacement records must be finite and complete.")
     values = {}
     for entry in entries:
@@ -673,12 +696,15 @@ def _measured_displacements(arm):
 
 
 def validate_trial_controls(trial, cases, *, fixture, direction, strength, dose):
-    """Verify the measured receipts behind a supported change or a passing zero-dose control."""
+    """Verify the measured receipts and return the receiver's observed call schedule."""
     arms = trial["arms"]
     receiver = cases[trial["receiver_case"]]["native_image"]["sha256"]
     baseline = REDACTION if direction == "restoration" else SUCCESS
     magnitude = _measured_displacements(arms["transfer"])
     for name, arm in arms.items():
+        count = arm.get("applied_calls")
+        if type(count) is not int or count != len(magnitude):
+            raise ValueError(f"The {name} call count differs from the measured transfer schedule.")
         source = cases[trial["donor_case" if name == "donor" else "receiver_case"]]
         parity = source["parity"]
         stages = arm.get("output_checker")
@@ -691,13 +717,9 @@ def validate_trial_controls(trial, cases, *, fixture, direction, strength, dose)
             raise ValueError("Replay noise or checker controls failed.")
         identity = name in ("identity", "recovery")
         if strength == 0 or identity or name == "donor":
-            events = sorted({event["outcome"] for event in source["native_events"]})
-            if (arm.get("reproduces_recorded_baseline") is not True
-                    or arm["image"]["sha256"] != source["native_image"]["sha256"]
-                    or arm.get("observed_events") != events
-                    or (not fixture and (not parity.get("native_raw_sha256")
-                                         or arm.get("raw_output_sha256") != parity["native_raw_sha256"]))):
+            if arm.get("reproduces_recorded_baseline") is not True:
                 raise ValueError("The arm differs from its recorded baseline.")
+            validate_recorded_baseline(arm, source, fixture=fixture)
         if name == "donor":
             continue
         if (identity or strength == 0) and arm.get("outcomes") != [baseline]:
@@ -705,8 +727,7 @@ def validate_trial_controls(trial, cases, *, fixture, direction, strength, dose)
         # Before dose plans, an untouched identity replay recorded its call count,
         # baseline hashes and decisions, but no per-call displacement measurements.
         if (name == "identity" and not dose and "configured_strength" not in trial
-                and "configured_strength" not in arm and arm.get("displacements") == []
-                and arm.get("applied_calls") == len(magnitude)):
+                and "configured_strength" not in arm and arm.get("displacements") == []):
             continue
         values = magnitude if name == "transfer" else _measured_displacements(arm)
         expected_strength = 0 if identity else strength
@@ -714,7 +735,7 @@ def validate_trial_controls(trial, cases, *, fixture, direction, strength, dose)
         if ((dose or "configured_strength" in arm) and arm.get("configured_strength") != expected_strength
                 or values.keys() != magnitude.keys() or (identity and any(values.values()))
                 or (name.startswith("random-") and (arm.get("norm_matched") is not True or
-                    any(not math.isclose(v, magnitude[k], rel_tol=0.02, abs_tol=1e-7) for k, v in values.items())))):
+                    not random_norms_match(magnitude, values)))):
             raise ValueError("Dose or measured control displacement disagrees.")
         if strength == 0 and any(values.values()):
             raise ValueError("Zero-strength arm failed baseline replay.")
@@ -722,6 +743,7 @@ def validate_trial_controls(trial, cases, *, fixture, direction, strength, dose)
         strength == 0 or not any(magnitude.values()) or arms["transfer"]["image"]["sha256"] == receiver
     ):
         raise ValueError("A supported trial requires a positive displacement and a changed output.")
+    return frozenset(magnitude)
 
 
 def validate_dose_series(plan, trials, controls, cases, *, fixture):
@@ -743,7 +765,7 @@ def validate_dose_series(plan, trials, controls, cases, *, fixture):
         key = (tuple(sorted(t["site"].items())), pair)
         if not isinstance(d, str) or type(s) not in (float, int) or (d, s) not in expected_grid or (d, s) in series[key]:
             raise ValueError("Repeated or unplanned trial direction/strength.")
-        series[key][d, s] = t
+        series[key][d, s] = None
         arms = t["arms"]
         if s != 0 and t.get("zero_dose_baseline_reproduced"):
             raise ValueError("Only a zero-strength row can report a zero-dose replay.")
@@ -751,13 +773,18 @@ def validate_dose_series(plan, trials, controls, cases, *, fixture):
             continue
         if set(arms) != names:
             raise ValueError("Dose rows require complete controls.")
-        validate_trial_controls(t, cases, fixture=fixture, direction=d, strength=s, dose=True)
+        series[key][d, s] = validate_trial_controls(t, cases, fixture=fixture, direction=d, strength=s, dose=True)
     for entries in series.values():
         if entries.keys() != expected_grid:
             raise ValueError("Missing trial in direction/strength grid.")
-        for (d, _), t in entries.items():
-            if t["evidence"] == EVIDENCE and not entries[d, 0].get("zero_dose_baseline_reproduced"):
+        for (d, s), schedule in entries.items():
+            if s == 0 or schedule is None:
+                continue
+            zero_schedule = entries[d, 0]
+            if zero_schedule is None:
                 raise ValueError("A supported dose trial requires its passing zero-dose control.")
+            if schedule != zero_schedule:
+                raise ValueError("A supported dose trial differs from its verified zero-dose call schedule.")
 
 
 def run_causal(

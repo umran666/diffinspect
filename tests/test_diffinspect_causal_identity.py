@@ -63,3 +63,41 @@ def test_archived_control_identity_is_bound_to_trial_and_arm(tmp_path, archive, 
     # JSON object keys may be reordered without changing the experiment.
     path.write_text(json.dumps(document, sort_keys=True), encoding="utf-8")
     assert main(run) == 0
+
+
+@pytest.mark.parametrize(("change", "error"), [
+    ("missing donor count", "call count"),
+    ("zero donor count", "call count"),
+    ("boolean donor count", "call count"),
+    ("fractional-type receiver count", "call count"),
+    ("different positive-dose step", "zero-dose call schedule"),
+    ("different positive-dose timestep", "zero-dose call schedule"),
+    ("different positive-dose call", "zero-dose call schedule"),
+])
+def test_published_dose_requires_real_capture_counts_and_the_control_schedule(tmp_path, change, error, capsys):
+    with ZipFile(VALIDATION / "issue-smoke/fixture-confirmation.zip") as source:
+        source.extractall(tmp_path)
+    path = tmp_path / "arms/causal.json"
+    document = read_json(path)
+    trial = next(t for t in document["trials"] if t["trial_id"] in document["supported_trial_ids"])
+    arms = trial["arms"]
+    assert arms["donor"]["applied_calls"] == arms["transfer"]["applied_calls"] == 1
+    if change == "missing donor count":
+        del arms["donor"]["applied_calls"]
+    elif change == "zero donor count":
+        arms["donor"]["applied_calls"] = 0
+    elif change == "boolean donor count":
+        arms["donor"]["applied_calls"] = True
+    elif change == "fractional-type receiver count":
+        arms["identity"]["applied_calls"] = 1.0
+    else:
+        coordinate = change.split()[-1]
+        for arm in arms.values():
+            for displacement in arm["displacements"]:
+                displacement[coordinate] += 1
+    path.write_bytes(json_bytes(document))
+    out = tmp_path / "verified"
+    assert main(["report", "--trace", str(tmp_path / "trace.json"), "--comparison", str(tmp_path / "comparison.json"),
+                 "--causal", str(path), "--out", str(out)]) == 2
+    assert error in capsys.readouterr().err.lower()
+    assert not (out / "report.json").exists()

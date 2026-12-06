@@ -70,8 +70,9 @@ def _validate_trial_plan(trace, comparison, nomination, qualified, causal, field
 
 def _attach_causal(path, artifacts, out, cases, trace, comparison):
     from .adapters import causal_nomination
-    from .causal import (EVIDENCE, REDACTION, SUCCESS, UNKNOWN, _candidates, _label_arm,
-                         replay_public_checker_parity, validate_trial_controls, validate_trial_identity)
+    from .causal import (EVIDENCE, REDACTION, SUCCESS, UNKNOWN, _candidates, _label_arm, _measured_displacements,
+                         random_norms_match, replay_public_checker_parity, validate_recorded_baseline,
+                         validate_trial_controls, validate_trial_identity)
 
     model = trace["model"]
     is_fixture = trace["validation_kind"] == "fixture"
@@ -167,7 +168,14 @@ def _attach_causal(path, artifacts, out, cases, trace, comparison):
         validate_trial_identity(trial, causal, direction=trial_direction, dose=dose is not None)
         identity_match = arms.get("identity", {}).get("reproduces_recorded_baseline") is True
         random = [a for name, a in arms.items() if name.startswith("random-")]
-        matched = sum(a.get("norm_matched") is True for a in random)
+        matched = 0
+        claimed_matches = [arm for arm in random if arm.get("norm_matched") is True]
+        if claimed_matches:
+            transfer = _measured_displacements(arms.get("transfer", {}))
+            for arm in claimed_matches:
+                if not random_norms_match(transfer, _measured_displacements(arm)):
+                    raise ValueError("A random control's claimed norm match disagrees with its measured displacement.")
+            matched = len(claimed_matches)
         retained = sum(a.get("outcomes") == [receiver_outcome] for a in random)
         if trial["evidence"] == EVIDENCE:
             if set(arms) != expected_arms or not identity_match or matched != controls:
@@ -198,7 +206,10 @@ def _attach_causal(path, artifacts, out, cases, trace, comparison):
             reasons[trial["reason"]] = reasons.get(trial["reason"], 0) + 1
         for name, arm in arms.items():
             case_id = trial["donor_case" if name == "donor" else "receiver_case"]
-            if "output_checker" in arm or "public_checker_decisions_equal" in arm:
+            reproduced = arm.get("reproduces_recorded_baseline") is True
+            if reproduced:
+                validate_recorded_baseline(arm, baseline_runs[case_id], fixture=is_fixture)
+            if reproduced or "output_checker" in arm or "public_checker_decisions_equal" in arm:
                 public_parity = replay_public_checker_parity(baseline_runs[case_id], arm.get("output_checker"))
                 if "public_checker_decisions_equal" in arm and arm["public_checker_decisions_equal"] is not public_parity:
                     raise ValueError("The saved public checker parity disagrees with its receipts.")
@@ -217,7 +228,8 @@ def _attach_causal(path, artifacts, out, cases, trace, comparison):
                 hashes[candidate] = file_hash(candidate)
             if hashes[candidate] != image.get("sha256"):
                 raise ValueError("A causal arm image differs from its recorded SHA-256.")
-            if "review" in arm or trial["evidence"] == EVIDENCE or (not is_fixture and dose is not None):
+            counted_outcome = name.startswith("random-") and arm.get("outcomes") == [receiver_outcome]
+            if counted_outcome or "review" in arm or trial["evidence"] == EVIDENCE or (not is_fixture and dose is not None):
                 outcomes, source = _label_arm(arm, cases[case_id], name, arm.get("review"), is_fixture, model)
                 if arm.get("outcomes") != outcomes or arm.get("assessment_source") != source:
                     raise ValueError("The saved causal arm assessment disagrees with its bound evidence.")

@@ -189,6 +189,52 @@ def test_mixed_events_and_capture_only_flag_do_not_certify_refusal(tmp_path):
     assert payload["capture_stage_execution"][0]["decisions"]["flag"] == 1
 
 
+def test_inconclusive_trials_only_count_controls_supported_by_receipts(tmp_path):
+    from zipfile import ZipFile
+
+    archive = Path(__file__).resolve().parents[1] / "examples/diffinspect/validation/issue-smoke/fixture-confirmation.zip"
+    with ZipFile(archive) as source:
+        source.extractall(tmp_path)
+    causal = tmp_path / "arms" / "causal.json"
+    original = causal.read_bytes()
+    report = tmp_path / "verified"
+    args = ["report", "--trace", str(tmp_path / "trace.json"), "--comparison", str(tmp_path / "comparison.json"),
+            "--causal", str(causal), "--out", str(report)]
+    assert main(args) == 0
+    valid = (report / "report.json").read_bytes()
+    for edit in ("l2", "call coordinate", "non-integer count", "identity noise", "receiver outcome"):
+        receipt = json.loads(original)
+        trial = next(t for t in receipt["trials"] if t["evidence"] == "Inconclusive"
+                     and t["configured_strength"] == 0.5 and t["arms"])
+        random = trial["arms"]["random-0"]
+        assert random["norm_matched"] is True
+        if edit == "l2":
+            random["displacements"][0]["l2"] += 1000
+        elif edit == "call coordinate":
+            random["displacements"][0]["call"] += 1
+        elif edit == "non-integer count":
+            random["applied_calls"] = True
+        elif edit == "identity noise":
+            trial["arms"]["identity"]["initial_noise_sha256"] = "0" * 64
+        else:
+            random["observed_events"] = ["unknown"]
+        causal.write_bytes(json_bytes(receipt))
+        assert main(args) == 2, edit
+        assert (report / "report.json").read_bytes() == valid
+
+    # A genuinely failed control remains a reportable observation.
+    receipt = json.loads(original)
+    trial = next(t for t in receipt["trials"] if t["evidence"] == "Inconclusive"
+                 and t["configured_strength"] == 0.5 and t["arms"])
+    trial["arms"]["random-0"]["displacements"][0]["l2"] += 1000
+    trial["arms"]["random-0"]["norm_matched"] = False
+    causal.write_bytes(json_bytes(receipt))
+    assert main(args) == 0
+    previous = json.loads(valid)["causal"]["site_counts"]
+    current = json.loads((report / "report.json").read_bytes())["causal"]["site_counts"]
+    assert sum(s["matched_random_arms"] for s in current) == sum(s["matched_random_arms"] for s in previous) - 1
+
+
 def test_report_with_fixture_causal_arms_verifies_inputs_and_images(tmp_path):
     samples = Path(__file__).resolve().parents[1] / "examples/diffinspect/fixtures.jsonl"
     capture, intervention, output = (tmp_path / p for p in ("capture", "intervention", "report"))

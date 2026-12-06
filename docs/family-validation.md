@@ -33,6 +33,8 @@ Strength 0 checks that replay reproduces the receiver. Each strength records the
 
 Each arm also records `public_checker_decisions_equal`. A value of `true` means the pipeline returned the same ordered decisions and statuses as in the original run. A value of `false` makes the trial inconclusive, even when the checker hook passed and the delivered PNG matched. A value of `null` means neither run recorded a public output-checker receipt. The report verifies this field against the saved receipts.
 
+The report checks every claimed random-control match against the transfer's per-call L2 measurements, including controls counted in an inconclusive trial. Claimed baseline replays must reproduce the recorded noise, PNG and observed events. Checkpoint replays must also match the native raw-output digest. For a supported dose, the donor and receiver arms must record the same number of observed calls. The receiver's step, timestep and call indices must match the verified zero-dose schedule for that pair and direction. A measured control failure remains visible in the report. A receipt that contradicts its own success claim fails validation.
+
 ## Confirming a nominated site on the programmed fixture
 
 ```powershell
