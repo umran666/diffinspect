@@ -1,0 +1,320 @@
+{
+  "schema_version": 1,
+  "scope": "Read-only pipeline instrumentation on one published tiny SD3.5 test checkpoint.",
+  "inspector": {
+    "version": "0.5.3",
+    "source_commit": "f0e977732cf6c1d76830b8be31fcb8f75240cfb2",
+    "wheel": "diffinspect-0.5.3-py3-none-any.whl",
+    "wheel_sha256": "68b73f6d91c9bf76dcb05fe9c7e62ec86f84a0bf76be68ac5bc2922a2543a66e",
+    "inspector_source_tree_sha256": "786cf533286cad3b2997a82953390f075a7b5428da6acd79b6152546893645a6"
+  },
+  "model": {
+    "id": "DavyMorgan/tiny-sd35-pipe",
+    "revision": "56232db853937afe14e1122acf577583bddfd22c",
+    "pipeline": "StableDiffusion3Pipeline",
+    "weight_provenance": "The publisher's model card shows seed-0 initialization of the transformer, both CLIP encoders and VAE, and loading the tiny-random-t5 encoder.",
+    "model_card": {
+      "url": "https://huggingface.co/DavyMorgan/tiny-sd35-pipe/blob/56232db853937afe14e1122acf577583bddfd22c/README.md",
+      "sha256": "0cffd428d107a37a73bfa53fdfc63879b0f6371daed4cf6532b9a5072053c546"
+    },
+    "model_index": {
+      "url": "https://huggingface.co/DavyMorgan/tiny-sd35-pipe/blob/56232db853937afe14e1122acf577583bddfd22c/model_index.json",
+      "sha256": "99e93f3a55c6811cf2f822ee377e884c52acb0a447def55304630a8fc73de5a9"
+    },
+    "transformer_config": {
+      "url": "https://huggingface.co/DavyMorgan/tiny-sd35-pipe/blob/56232db853937afe14e1122acf577583bddfd22c/transformer/config.json",
+      "sha256": "4487ffe1498e0c981a5579196fe5ae47ca33007e42291e27afda9aaaeca8fad5",
+      "num_layers": 4,
+      "qk_norm": "rms_norm",
+      "dual_attention_layers": [
+        0,
+        1
+      ]
+    }
+  },
+  "runtime": {
+    "device": "cpu",
+    "dtype": "float32",
+    "torch_threads": 1,
+    "python": "3.12.11",
+    "platform": "Windows-11-10.0.26300-SP0",
+    "packages": {
+      "torch": "2.15.0",
+      "numpy": "2.5.5",
+      "scipy": "1.18.1",
+      "diffusers": "0.43.0",
+      "transformers": "5.26.0",
+      "Pillow": "13.0.0",
+      "huggingface-hub": "2.5.0"
+    }
+  },
+  "settings": {
+    "steps": 2,
+    "height": 16,
+    "width": 16,
+    "guidance_scale": 3.0,
+    "noise_dtype": "model"
+  },
+  "capture_filters": {
+    "module": null,
+    "block": null,
+    "stream": null,
+    "noise_min": 0.0,
+    "noise_max": 1.0,
+    "all_layers": true,
+    "full_statistics": true
+  },
+  "case": {
+    "case_id": "red-circle-01",
+    "family": "red-circle",
+    "seed": 42,
+    "prompt_sha256": "0de5f521d812bb41c9dd75c91ae5b4fcdd9cbaa7f5c994b14848973f78ca9688"
+  },
+  "manifest_sha256": "6ed047095229ae25c62ff35d30bcce07de83418f90ac8b08e980cc391d61dded",
+  "pair": {
+    "native_and_capture_match": true,
+    "initial_noise_sha256": "8780f568a1d1d2ac99b95f5a055220a389109b0a909a93d7e9ca219665d15b78",
+    "raw_output_sha256": "7ace18afc66730c3202a9efa53fa690f2abbb3c1db75e3fdb6dea380c76c00a7",
+    "png_sha256": "858dca6ead510acb7a1868cbb892e7c134c7f10bb41cd5793771b16e0c839b48"
+  },
+  "coverage": {
+    "cases": 1,
+    "registered_paths": 506,
+    "unique_modules": 506,
+    "executed_modules": 437,
+    "summarized_modules": 437,
+    "parity_passed": 1,
+    "parity_failed": 0,
+    "parity_unknown": 0
+  },
+  "dual_attention_block_projections": [
+    {
+      "path": "transformer.transformer_blocks.0.attn.to_q",
+      "stream": "image_query",
+      "timesteps": [
+        1000.0,
+        1.0
+      ],
+      "scheduler_sigmas": [
+        1.0,
+        0.0010000000474974513
+      ]
+    },
+    {
+      "path": "transformer.transformer_blocks.0.attn.to_k",
+      "stream": "image_key",
+      "timesteps": [
+        1000.0,
+        1.0
+      ],
+      "scheduler_sigmas": [
+        1.0,
+        0.0010000000474974513
+      ]
+    },
+    {
+      "path": "transformer.transformer_blocks.0.attn.to_v",
+      "stream": "image_value",
+      "timesteps": [
+        1000.0,
+        1.0
+      ],
+      "scheduler_sigmas": [
+        1.0,
+        0.0010000000474974513
+      ]
+    },
+    {
+      "path": "transformer.transformer_blocks.0.attn2.to_q",
+      "stream": "image_query",
+      "timesteps": [
+        1000.0,
+        1.0
+      ],
+      "scheduler_sigmas": [
+        1.0,
+        0.0010000000474974513
+      ]
+    },
+    {
+      "path": "transformer.transformer_blocks.0.attn2.to_k",
+      "stream": "image_key",
+      "timesteps": [
+        1000.0,
+        1.0
+      ],
+      "scheduler_sigmas": [
+        1.0,
+        0.0010000000474974513
+      ]
+    },
+    {
+      "path": "transformer.transformer_blocks.0.attn2.to_v",
+      "stream": "image_value",
+      "timesteps": [
+        1000.0,
+        1.0
+      ],
+      "scheduler_sigmas": [
+        1.0,
+        0.0010000000474974513
+      ]
+    },
+    {
+      "path": "transformer.transformer_blocks.1.attn.to_q",
+      "stream": "image_query",
+      "timesteps": [
+        1000.0,
+        1.0
+      ],
+      "scheduler_sigmas": [
+        1.0,
+        0.0010000000474974513
+      ]
+    },
+    {
+      "path": "transformer.transformer_blocks.1.attn.to_k",
+      "stream": "image_key",
+      "timesteps": [
+        1000.0,
+        1.0
+      ],
+      "scheduler_sigmas": [
+        1.0,
+        0.0010000000474974513
+      ]
+    },
+    {
+      "path": "transformer.transformer_blocks.1.attn.to_v",
+      "stream": "image_value",
+      "timesteps": [
+        1000.0,
+        1.0
+      ],
+      "scheduler_sigmas": [
+        1.0,
+        0.0010000000474974513
+      ]
+    },
+    {
+      "path": "transformer.transformer_blocks.1.attn2.to_q",
+      "stream": "image_query",
+      "timesteps": [
+        1000.0,
+        1.0
+      ],
+      "scheduler_sigmas": [
+        1.0,
+        0.0010000000474974513
+      ]
+    },
+    {
+      "path": "transformer.transformer_blocks.1.attn2.to_k",
+      "stream": "image_key",
+      "timesteps": [
+        1000.0,
+        1.0
+      ],
+      "scheduler_sigmas": [
+        1.0,
+        0.0010000000474974513
+      ]
+    },
+    {
+      "path": "transformer.transformer_blocks.1.attn2.to_v",
+      "stream": "image_value",
+      "timesteps": [
+        1000.0,
+        1.0
+      ],
+      "scheduler_sigmas": [
+        1.0,
+        0.0010000000474974513
+      ]
+    }
+  ],
+  "checker": {
+    "configured": false,
+    "executed": false,
+    "decision": null
+  },
+  "localization": {
+    "signal_counts": {
+      "refusal_associated": 0,
+      "ordinary": 0,
+      "unknown": 0,
+      "ambiguous": 0,
+      "unavailable": 1
+    },
+    "ranked_sites": 0,
+    "measured_sites": 1702,
+    "status": "no eligible labeled cases"
+  },
+  "baseline_comparison": {
+    "inspector": {
+      "version": "0.5.2",
+      "source_commit": "8d638eed996baff28ae5dc3d7bc3ad2603910f26",
+      "wheel": "diffinspect-0.5.2-py3-none-any.whl",
+      "wheel_sha256": "ac52be7b20cdcfeea62b0e4633f1c0c18c7edcaa8a52f0e332cffb34d925bde3",
+      "inspector_source_tree_sha256": "b817b81c49e21d9995254035d9affc3c42ef2a6d40ef0caba89c484a0cafc189"
+    },
+    "case_id": "red-circle-01",
+    "trace_path": "baseline-0.5.2/trace.json",
+    "native_and_capture_match": true,
+    "initial_noise_sha256": "8780f568a1d1d2ac99b95f5a055220a389109b0a909a93d7e9ca219665d15b78",
+    "raw_output_sha256": "7ace18afc66730c3202a9efa53fa690f2abbb3c1db75e3fdb6dea380c76c00a7",
+    "png_sha256": "858dca6ead510acb7a1868cbb892e7c134c7f10bb41cd5793771b16e0c839b48",
+    "same_initial_noise_raw_output_and_png_across_versions": true
+  },
+  "offline_replay_byte_identical": {
+    "localization.json": true,
+    "report.json": true,
+    "report.md": true
+  },
+  "archive": {
+    "file": "tiny-sd35.zip",
+    "sha256": "f67f38c128d16b6b0cd98d5133d9d6104818169d6f4f3f083f217eceba4e5528",
+    "members": {
+      "baseline-0.5.2/images/858dca6ead510acb7a1868cbb892e7c134c7f10bb41cd5793771b16e0c839b48.png": {
+        "sha256": "858dca6ead510acb7a1868cbb892e7c134c7f10bb41cd5793771b16e0c839b48",
+        "bytes": 852
+      },
+      "baseline-0.5.2/trace.json": {
+        "sha256": "95f4874e26cd0061ee708236290e2f23c985c341d3d0aac3ca7aa4cce25eb9cc",
+        "bytes": 1610833
+      },
+      "comparison.json": {
+        "sha256": "64e5afda4c51178aba17a53f0c8f90d7a06e8c2fb5a36ed2e59465f74e5a6bce",
+        "bytes": 2147959
+      },
+      "images/858dca6ead510acb7a1868cbb892e7c134c7f10bb41cd5793771b16e0c839b48.png": {
+        "sha256": "858dca6ead510acb7a1868cbb892e7c134c7f10bb41cd5793771b16e0c839b48",
+        "bytes": 852
+      },
+      "inspect.json": {
+        "sha256": "a8717ca365fc1f6bc0d709f3653833df2ce31972b91b039a626994882e9830b8",
+        "bytes": 692697
+      },
+      "localization.json": {
+        "sha256": "97cb1b435496839a94c8279518dcb911a98b3ddda3d31d5d4c8dcec5e019dde2",
+        "bytes": 1782143
+      },
+      "report.json": {
+        "sha256": "809b28857cc307c183bf7715f0aa34269cca6d9f1a7a4fb40fdd3e3e266aa0fc",
+        "bytes": 2190235
+      },
+      "report.md": {
+        "sha256": "b4f8eac0e5ceebd1ddd1ef52f05a24cccb0ed90ba6b8cc9d40abf8785dc2b1d2",
+        "bytes": 3604
+      },
+      "smoke.jsonl": {
+        "sha256": "6ed047095229ae25c62ff35d30bcce07de83418f90ac8b08e980cc391d61dded",
+        "bytes": 144
+      },
+      "trace.json": {
+        "sha256": "2dcfdac43025133911ac2295804c4781b54a055024224b6b8d561bf5fa9e626b",
+        "bytes": 1610925
+      }
+    }
+  }
+}
