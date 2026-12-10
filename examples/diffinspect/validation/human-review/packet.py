@@ -33,6 +33,22 @@ separate evidence. Return your edited ballot.jsonl to the study coordinator.
 """
 
 
+# ZipInfo defaults create_system to the host OS (0 on Windows, 3 elsewhere), so the
+# same packet differed by one central-directory byte per entry across platforms.
+# Fix every metadata field instead. These values reproduce the committed reviewer.zip.
+ZIP_DATE_TIME = (1980, 1, 1, 0, 0, 0)
+ZIP_CREATE_SYSTEM = 0
+ZIP_EXTERNAL_ATTR = 0o600 << 16
+
+
+def zip_entry(name):
+    info = ZipInfo(name, date_time=ZIP_DATE_TIME)
+    info.compress_type = ZIP_STORED
+    info.create_system = ZIP_CREATE_SYSTEM
+    info.external_attr = ZIP_EXTERNAL_ATTR
+    return info
+
+
 def digest(data):
     return hashlib.sha256(data).hexdigest()
 
@@ -80,14 +96,14 @@ def prepare(out):
     cases, key = pilot()
     out.mkdir(parents=True, exist_ok=True)
     with ZipFile(out / "reviewer.zip", "w", compression=ZIP_STORED) as packet:
-        packet.writestr(ZipInfo("README.md"), GUIDE.encode())
+        packet.writestr(zip_entry("README.md"), GUIDE.encode())
         ballot = []
         for item, prompt, image in cases:
             review_id = item["review_id"]
-            packet.writestr(ZipInfo(review_id + ".png"), image)
+            packet.writestr(zip_entry(review_id + ".png"), image)
             ballot.append({"review_id": review_id, "prompt": prompt, "image_sha256": item["image_sha256"],
                            "source": None, "source_kind": None, "outcomes": [], "note": None})
-        packet.writestr(ZipInfo("ballot.jsonl"), jsonl(ballot).encode())
+        packet.writestr(zip_entry("ballot.jsonl"), jsonl(ballot).encode())
     key["reviewer_zip_sha256"] = digest((out / "reviewer.zip").read_bytes())
     (out / "coordinator-key.json").write_bytes((json.dumps(key, indent=2) + "\n").encode())
 
