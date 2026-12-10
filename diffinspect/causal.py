@@ -40,6 +40,11 @@ MAX_DONOR_BYTES = 64 * 1024 * 1024
 _REPLAY_THREADS_LOCK = RLock()
 
 
+INELIGIBLE_SCALAR = (
+    "Not eligible for transfer: the selected activation has fewer than two elements, "
+    "so it cannot support a norm-matched random-direction control."
+)
+
 class _ReviewMismatch(ValueError):
     """A submitted review cannot be bound to its requested intervention arm."""
 
@@ -165,10 +170,37 @@ def replay_public_checker_parity(row, output_stages):
     return actual == expected if actual or expected else None
 
 
-def _candidates(comparison, nomination):
+def selected_elements(row):
+    """Element count of the activation a transfer would replace, from the recorded layout.
+
+    ``channel_grid_v1/<scope>/<shape>/axis=<a>/width=<w>`` records the shape of the
+    selected output (the conditioned CFG half when ``scope`` is ``cfg_conditioned``), which
+    is the same selection the replay hook intervenes on. Returns None when unrecorded.
+    """
+    parts = (row.get("directional_layout") or "").split("/")
+    if len(parts) != 5 or parts[0] != "channel_grid_v1":
+        return None
+    if parts[2] == "scalar":
+        return 1
+    try:
+        dims = [int(d) for d in parts[2].split("x")]
+    except ValueError:
+        return None
+    return math.prod(dims) if dims and all(d >= 0 for d in dims) else None
+
+
+def _candidates(comparison, nomination, *, require_random_control=True, ineligible=None):
+    """Return the nominated sites in replay order.
+
+    With ``require_random_control``, a site whose selected activation has fewer than two
+    elements is skipped because no norm-matched random direction exists for it. Pass a
+    list as ``ineligible`` to receive those sites. Causal results written before this check
+    lack ``ineligible_candidates`` and are re-validated with ``require_random_control=False``.
+    """
     if nomination is None:
         return []
     unique = {}
+    skipped = {}
 
     def order(row):
         return (
@@ -200,8 +232,19 @@ def _candidates(comparison, nomination):
             row.get("directional_layout") or ""
         ):
             continue
+        if require_random_control:
+            elements = selected_elements(row)
+            if elements is not None and elements < 2:
+                skipped.setdefault((row["module"], row["noise_interval"]), (row, elements))
+                continue
         # Both CFG and conditional features can nominate one physical output.
         unique.setdefault((row["module"], row["noise_interval"]), row)
+    if ineligible is not None:
+        ineligible.extend(
+            {**{k: row[k] for k in ("module", "block", "stream", "noise_interval", "feature")},
+             "selected_elements": elements, "reason": INELIGIBLE_SCALAR}
+            for key, (row, elements) in skipped.items() if key not in unique
+        )
     return list(unique.values())
 
 
@@ -891,8 +934,10 @@ def run_causal(
     overlay = _review_map(Path(reviews) if reviews else None)
     cases = _verified_cases(trace, comp, fixture)
     nomination = causal_nomination(trace["model"])
-    qualified = _candidates(comp, nomination)
+    ineligible = []
+    qualified = _candidates(comp, nomination, ineligible=ineligible)
     report["qualified_candidates"] = len(qualified)
+    report["ineligible_candidates"] = ineligible
     private = trace.get("prompt_storage") == "sha256"
     from .privacy import model_output, protect_trial, replay_texts
     planned = _planned_pairs(qualified, cases, comp["split"], nomination, top_k, max_pairs)

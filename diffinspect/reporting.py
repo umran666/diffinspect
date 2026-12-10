@@ -115,7 +115,12 @@ def _attach_causal(path, artifacts, out, cases, trace, comparison):
     root = path.resolve().parent
     fields = ("module", "block", "stream", "noise_interval", "feature")
     reserved = comparison["split"].get("confirmation")
-    qualified = _candidates(comparison, nomination)
+    # Results that predate the random-control eligibility check omit ineligible_candidates.
+    checked = "ineligible_candidates" in causal
+    ineligible = []
+    qualified = _candidates(comparison, nomination, require_random_control=checked, ineligible=ineligible)
+    if checked and causal["ineligible_candidates"] != ineligible:
+        raise ValueError("Ineligible candidates disagree with the Stage 1 comparison.")
     if reserved != causal.get("confirmation_families"):
         raise ValueError("Confirmation families disagree with the comparison.")
     if reserved is not None:
@@ -872,6 +877,14 @@ def _markdown(report, positives, report_digest):
             )
             for reason, count in row["inconclusive_reasons"].items():
                 lines.append(f"  - Inconclusive in {count} trial(s). {_text(reason)}")
+        for site in causal.get("ineligible_candidates", ()):
+            lines.append(
+                f"- `{_text(site['module'])}`, {_text(site['block'])} / {_text(site['stream'])} / "
+                f"{_text(site['feature'])}, {_text(site['noise_interval'])}. Not tested. "
+                f"The selected activation has {site['selected_elements']} "
+                f"element{'' if site['selected_elements'] == 1 else 's'}, so it cannot "
+                "support a norm-matched random-direction control."
+            )
         if causal["trials"]:
             lines.extend(["", "The JSON records each arm's outcomes, case IDs and verified image reference.", ""])
         if causal["trials"] and any(k in causal["method"] for k in ("fixture_dose_design", "dose_design")):
