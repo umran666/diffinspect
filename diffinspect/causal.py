@@ -45,6 +45,30 @@ INELIGIBLE_SCALAR = (
     "so it cannot support a norm-matched random-direction control."
 )
 
+# Fixed diagnostics raised by the trial code itself. They contain no prompt, review or
+# model text, so private traces keep them in plaintext. Any other message is digested.
+TRIAL_ERROR_MESSAGES = frozenset({
+    "The installed adapter cannot replay the recorded site.",
+    "The adapter has no installed replay coordinate contract.",
+    "Candidate lacks a verified conditioned CFG branch on replay.",
+    "Candidate output has no supported floating tensor at the selected site.",
+    "The activation lacks a multidimensional random-direction control.",
+    "Candidate exceeds the per-trial donor-memory limit.",
+    "Donor and receiver activation schedules or shapes disagree.",
+    "Non-finite activation displacement.",
+    "Non-finite randomized activation displacement.",
+    "The candidate was not observed at the same calls in each arm.",
+    "Invalid trial direction or strength.",
+    "Checkpoint trials support induction only.",
+    "The initial noise digest changed on replay.",
+    "The replay's public output checker decision or status differs from the baseline.",
+    "The configured output checker did not issue a pass on this arm.",
+    *(f"{name} did not reproduce the original output and public decision."
+      for name in ("donor", "identity", "recovery")),
+    "A randomized displacement missed the recorded transfer norm.",
+})
+
+
 class _ReviewMismatch(ValueError):
     """A submitted review cannot be bound to its requested intervention arm."""
 
@@ -993,6 +1017,6 @@ def run_causal(
     if private:
         digests = {r["case_id"]: r["prompt_sha256"] for r in trace["runs"]}
         for trial in report["trials"]:
-            protect_trial(trial, digests)
+            protect_trial(trial, digests, TRIAL_ERROR_MESSAGES)
     atomic_write(target, json_bytes(report))
     return report

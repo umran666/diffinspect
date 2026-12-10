@@ -74,9 +74,15 @@ def replay_texts(path, runs):
         row["prompt"] = original["prompt"]
 
 
-def protect_trial(trial, prompt_digests):
+def protect_trial(trial, prompt_digests, plaintext_reasons=frozenset()):
+    """Digest prompt-bearing trial fields.
+
+    ``plaintext_reasons`` lists the tool's own fixed error messages. They are kept as
+    written. Any other exception text can echo third-party or prompt-derived content,
+    so it is replaced by a digest.
+    """
     trial["prompt"] = "sha256:" + prompt_digests[trial["receiver_case"]]
-    if trial.get("error_type") and trial.get("reason"):
+    if trial.get("error_type") and trial.get("reason") and trial["reason"] not in plaintext_reasons:
         trial["error_detail_sha256"] = digest_text(trial["reason"])
         trial["reason"] = "Trial interrupted by " + trial["error_type"] + ". See the error detail digest."
     for arm in trial["arms"].values():
