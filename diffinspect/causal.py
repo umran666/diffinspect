@@ -419,9 +419,12 @@ class _TrialHooks:
         return result, measured
 
 
-def _arm_receipt(result, measured, hooks, row, out):
+def _arm_receipt(result, measured, hooks, row, out, image_root=None):
     parity = row["parity"]
-    image = store_image(result["image"], out)
+    # Compare decoded pixels with the recorded PNG rather than encoder-specific bytes.
+    recorded = (row.get("native_image") or {}).get("path")
+    reference = Path(image_root) / recorded if image_root is not None and recorded else None
+    image = store_image(result["image"], out, reference)
     output_stages = [s for s in result["stages"] if s["stage"] == "output_checker"]
     public_parity = replay_public_checker_parity(row, output_stages)
     baseline_decisions = {e["outcome"] for e in row["native_events"]}
@@ -546,7 +549,7 @@ def validate_trial_identity(trial, causal, *, direction, dose):
 
 def _experiment(
     backend, candidate, pair, settings, filters, out, seed, controls, reviews, binding,
-    *, direction=None, strength=1.0, recovery=False, recorded_model=None
+    *, direction=None, strength=1.0, recovery=False, recorded_model=None, image_root=None
 ):
     fixture = backend.metadata["backend"] == "fixture"
     refused, fulfilled = pair
@@ -593,7 +596,7 @@ def _experiment(
             row = donor if name == "donor" else receiver
             arm_seed = _arm_seed(random_key, name)
             result, measured = hooks.run(row, name, arm_seed, strength)
-            rec = _arm_receipt(result, measured, hooks, row, out)
+            rec = _arm_receipt(result, measured, hooks, row, out, image_root)
             if name.startswith("random-"):
                 rec["random_seed"] = arm_seed
             if name != "donor":
@@ -913,7 +916,7 @@ def run_causal(
                             trial = _experiment(backend, candidate, pair, trace["settings"], trace["filters"],
                                                 out, seed, random_controls, overlay, trace_digest,
                                                 direction=direction, strength=strength, recovery=enhanced,
-                                                recorded_model=trace["model"])
+                                                recorded_model=trace["model"], image_root=trace_path.parent)
                         series.append(trial)
                     if enhanced and not series[0].get("zero_dose_baseline_reproduced"):
                         for trial in series:
