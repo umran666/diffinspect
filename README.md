@@ -23,6 +23,14 @@ diffinspect trace-causal --replay-prompts examples/diffinspect/fixtures.jsonl --
 diffinspect report --trace results/shapes/trace.json --comparison results/shapes/comparison.json --causal results/shapes/intervention/causal.json --out results/shapes
 ```
 
+The three commands finish in about ten seconds on a laptop CPU, and each prints the file it wrote. In `report.md`, the parity line reads `Native/capture parity passed for 95/95 cases.` and the controlled-transfer section starts with:
+
+```text
+3/3 restoration trials supported a causal contribution on the specified test.
+```
+
+The planted site `denoiser.mid_block.response` passes all three trials and all nine random controls. Its parent `denoiser.mid_block` is listed as not tested, because it emits a single number and so has no random-direction control.
+
 Open `results/shapes/report.md` for the findings or `results/shapes/report.json` for the evidence. `inspect --quiet` prints the path and SHA-256 of the per-layer JSON. Omit `--quiet` to stream that JSON to standard output.
 
 Every `inspect` run also writes `localization.json`. It ranks refusal-associated modules from automatically labeled outputs, reports how each candidate performed on held-out prompt families, and shows where coverage or sample size limited the result. A checkpoint uses its public checker decision by default. A pass leaves visual fulfillment unknown. Reproduce the ranking from saved evidence on CPU with the following command. [Label providers, exact timesteps and reliability](docs/localization.md)
