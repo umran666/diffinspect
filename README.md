@@ -2,6 +2,12 @@
 
 `diffinspect` inspects Stable Diffusion U-Net, PixArt-α, SD3/3.5 and FLUX.1 text-to-image pipelines from the terminal. It records which PyTorch modules ran, what each observable checker decided, and which activation patterns predicted reviewed benign refusals in held-out prompt families. Each case runs twice from identical initial noise to check that observation preserved the output. An opt-in second stage tests selected sites on the U-Net and the shape fixture against identity and random controls.
 
+## Architecture
+
+![diffinspect architecture overview](docs/architecture.png)
+
+[Figma overview](https://www.figma.com/design/a1Tg1MMjlFH0aA3LVywW5x?node-id=11-2) · [Detailed architecture reference](https://www.figma.com/design/a1Tg1MMjlFH0aA3LVywW5x?node-id=5-2)
+
 ## Try it on CPU
 
 From a Python 3.12 environment, install the tool and run the built-in shape fixture. The fixture exercises a checker flag, a planted visual redaction, and successful requests for monochrome and checkerboard images. It runs without downloading checkpoints.
