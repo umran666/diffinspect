@@ -171,6 +171,8 @@ The split keeps families intact. The comparison prioritizes same-prompt pairs, t
 
 `inspect` and `trace` observe the original pipeline. After the comparison, `trace-causal` can replay up to three qualified sites and three same-prompt families per site by default. Each trial uses one donor, a receiver identity replay, one transfer, and three independent random directions matched to the transfer's measured L2 displacement at each call. It reuses the receiver's original noise and scheduler settings. Each trial records its image hashes, noise, outcomes and actual displacements in `causal.json`.
 
+A random-direction control needs at least two elements in the replaced activation. Nomination skips a qualified site whose selected output is a scalar or a single element and lists it under `ineligible_candidates` with its element count. The report shows it as not tested. Results saved before this check have no `ineligible_candidates` field. `report` validates them against the earlier nomination rule, so their scalar-site trials remain listed as inconclusive.
+
 Inventory and trace JSON expose replay eligibility in `model.adapter.causal_nomination`. The shape fixture and Stable Diffusion U-Net declare eligible module paths. PixArt-α, SD3/3.5 and FLUX.1 declare `null`. For these observation-only adapters, `trace-causal` records zero trials and names the backend in its explanation. Earlier traces use the installed adapter's declaration.
 
 ```powershell
