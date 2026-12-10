@@ -1,5 +1,7 @@
 # diffinspect
 
+When a text-to-image model refuses, warns about, blurs or flags a harmless request, `diffinspect` asks where that behavior came from: which pipeline component made a visible decision, and which internal activations go along with the outcome. It is written for researchers and engineers who audit open diffusion checkpoints and want evidence that someone else can re-run and verify. Its rankings report association, not causation. A controlled transfer test supports a causal claim only for the tested site, noise interval and prompts. A checker pass means the checker did not flag the image. It does not mean the image fulfilled the request.
+
 `diffinspect` inspects Stable Diffusion U-Net, PixArt-α, SD3/3.5 and FLUX.1 text-to-image pipelines from the terminal. It records which PyTorch modules ran, what each observable checker decided, and which activation patterns predicted reviewed benign refusals in held-out prompt families. Each case runs twice from identical initial noise to check that observation preserved the output. An opt-in second stage tests selected sites on the U-Net and the shape fixture against identity and random controls.
 
 ## Architecture
