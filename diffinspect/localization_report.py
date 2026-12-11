@@ -60,7 +60,10 @@ def _ranking(trace, path, args, labels_path, *, mapping=None, reviews=None):
     if reviews and "human" in (args.label_provider or []):
         trace = {**trace, "runs": [r.copy() for r in trace["runs"]]}
         _apply_reviews(trace, reviews)
-    labels = label_cases(trace, labels_path=labels_path, providers=args.label_provider)
+    providers = args.label_provider
+    if providers and "judge" in providers:
+        providers = [_judge_provider(args, path) if p == "judge" else p for p in providers]
+    labels = label_cases(trace, labels_path=labels_path, providers=providers)
     if mapping is None and any("detail_capture" in row for row in trace["runs"]):
         mapping = temporal_map(trace["runs"], {}, path.parent)
     if mapping is not None:
@@ -85,6 +88,19 @@ def _ranking(trace, path, args, labels_path, *, mapping=None, reviews=None):
     ranking["context"] = context
     ranking["detail_coverage"] = mapping["cases"] if mapping is not None else []
     return ranking, labels
+
+
+def _judge_provider(args, trace_path):
+    from .judge import load_judge
+    from .label_providers import JudgeLabelProvider
+    from .records import read_cases
+
+    if args.command != "localize" or getattr(args, "judge", None) is None:
+        raise ValueError("--label-provider judge works with localize and needs --judge <config>.")
+    prompts = None
+    if getattr(args, "replay_prompts", None):
+        prompts = {c["case_id"]: c["prompt"] for c in read_cases(args.replay_prompts)}
+    return JudgeLabelProvider(load_judge(args.judge), trace_path.parent, prompts)
 
 
 def write_localization(trace, path, output, args, *, mapping=None):
