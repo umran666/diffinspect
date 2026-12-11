@@ -360,6 +360,80 @@ def localize(args):
     return 0
 
 
+def weight_diff_cmd(args):
+    from .weights import write_weight_diff
+
+    result = write_weight_diff(args.base, args.tuned, args.out, base_revision=args.base_revision,
+                               tuned_revision=args.tuned_revision, subfolder=args.subfolder,
+                               local_only=args.local_only, benchmark=args.benchmark, svd=not args.no_svd,
+                               base_variant=args.base_variant, tuned_variant=args.tuned_variant)
+    summary = result["summary"]
+    print(f"{args.out.resolve()}  ({summary['changed_tensors']}/{summary['tensors']} tensors changed; "
+          f"top module {summary['top_modules'][0] if summary['top_modules'] else 'none'})")
+    return 0
+
+
+def _checkpoint_labeler(args):
+    raise ValueError("Checkpoint weight patching needs an image label provider. The planted fixture "
+                     "(fixture:planted) carries its own oracle. Python callers can pass any labeler to "
+                     "diffinspect.weights.DiffusersPair.")
+
+
+def _weight_pair(args):
+    from .weights import DiffusersPair, PlantedPair
+
+    if args.base.startswith("fixture:planted") or args.tuned.startswith("fixture:planted"):
+        if args.label_provider not in (None, "fixture"):
+            raise ValueError("The planted fixture uses its own pixel oracle (--label-provider fixture).")
+        return PlantedPair(args.base, args.tuned)
+    labeler = _checkpoint_labeler(args)
+    settings = {"steps": args.steps, "guidance_scale": args.guidance_scale, "height": args.height, "width": args.width}
+    return DiffusersPair.load(args.base, args.tuned, base_revision=args.base_revision,
+                              tuned_revision=args.tuned_revision, subfolder=args.subfolder, device=args.device,
+                              dtype=args.dtype, local_only=args.local_only, benchmark=args.benchmark,
+                              labeler=labeler, settings=settings, base_variant=args.base_variant,
+                              tuned_variant=args.tuned_variant)
+
+
+def weight_patch_cmd(args):
+    from .records import read_cases
+    from .weights import weight_patch, weights_markdown
+    from .records import atomic_write
+
+    if args.threads is not None:
+        import torch
+
+        torch.set_num_threads(args.threads)
+    cases = read_cases(args.prompts)
+    result = weight_patch(_weight_pair(args), cases, args.out, granularity=args.granularity,
+                          max_groups=args.max_groups, max_set=args.max_set, min_effect=args.min_effect,
+                          min_cases=args.min_cases, seed=args.seed, include_prompt_text=args.include_prompt_text)
+    atomic_write(args.out / "weight_patch.md", weights_markdown(result).encode("utf-8"))
+    print(f"{(args.out / 'weight_patch.json').resolve()}  (overall: {result['overall']['status']})")
+    return 0
+
+
+def verify_weights_cmd(args):
+    from .records import atomic_write, read_json
+    from .weights import verify_weight_patch, weights_markdown
+
+    data = read_json(args.patch)
+    relabel = None
+    if data.get("pair", {}).get("backend") == "planted":
+        from . import planted
+        from .records import read_cases
+
+        if args.replay_prompts is None and not all("prompt" in c for c in data["cases"]):
+            raise ValueError("Supply --replay-prompts to re-run the planted label oracle on a prompt-private result.")
+        prompts = {c["case_id"]: c["prompt"] for c in (read_cases(args.replay_prompts) if args.replay_prompts else data["cases"])}
+        relabel = lambda pixels, case: planted.label(pixels, prompts[case["case_id"]])  # noqa: E731
+    summary = verify_weight_patch(args.patch, relabel=relabel)
+    if args.out:
+        atomic_write(args.out, weights_markdown(data).encode("utf-8"))
+    print(f"verified {summary['arms']} arms; overall {summary['overall']['status']}")
+    return 0
+
+
 def parser():
     top = argparse.ArgumentParser(prog="diffinspect", description=__doc__)
     cmds = top.add_subparsers(dest="command", required=True)
@@ -501,7 +575,45 @@ def parser():
     rep.add_argument(
         "--out", required=True, type=Path, help="directory for report.md and report.json"
     )
+    wd = cmds.add_parser("weight-diff", help="rank modules by how much a tuned model's weights differ from its base")
+    wp = cmds.add_parser("weight-patch", help="swap module weights between a base and a tuned model in both directions")
+    vw = cmds.add_parser("verify-weights", help="re-check a saved weight-patch result offline")
+    for cmd in (wd, wp):
+        cmd.add_argument("--base", required=True, help="base weights: file, Diffusers directory, Hub ID, or fixture:planted")
+        cmd.add_argument("--tuned", required=True, help="tuned weights in the same format and with the same parameter names")
+        cmd.add_argument("--base-revision", help="Hub commit SHA for --base")
+        cmd.add_argument("--tuned-revision", help="Hub commit SHA for --tuned")
+        cmd.add_argument("--subfolder", default="unet", help="component directory inside a pipeline (default unet)")
+        cmd.add_argument("--base-variant", help="weight file variant for --base, such as fp16")
+        cmd.add_argument("--tuned-variant", help="weight file variant for --tuned, such as fp16")
+        cmd.add_argument("--local-only", action="store_true")
+        cmd.add_argument("--benchmark", action="store_true", help="refuse Hub models that are not pinned to a commit SHA")
+    wd.add_argument("--out", required=True, type=Path, help="weight_diff.json")
+    wd.add_argument("--no-svd", action="store_true", help="skip the per-tensor effective rank of the difference")
+    wp.add_argument("--prompts", required=True, type=Path, help="JSONL case manifest")
+    wp.add_argument("--out", required=True, type=Path, help="directory for weight_patch.json, weight_patch.md and images")
+    wp.add_argument("--granularity", choices=("block", "module", "attn-proj"), default="block")
+    wp.add_argument("--label-provider", choices=("fixture",))
+    wp.add_argument("--max-groups", type=int, default=16, help="test the top N changed groups by weight-diff rank")
+    wp.add_argument("--max-set", type=int, default=8, help="largest minimal set to search")
+    wp.add_argument("--min-effect", type=float, default=0.5, help="minimum Wilson 95%% lower bound of the flip rate")
+    wp.add_argument("--min-cases", type=int, default=3, help="minimum informative cases per direction")
+    wp.add_argument("--seed", type=int, default=17, help="control selection and random-direction seed")
+    wp.add_argument("--steps", type=int, default=20)
+    wp.add_argument("--guidance-scale", type=float, default=7.5)
+    wp.add_argument("--height", type=int)
+    wp.add_argument("--width", type=int)
+    wp.add_argument("--device", default="cpu")
+    wp.add_argument("--dtype", choices=["float32", "float16", "bfloat16"], default="float32")
+    wp.add_argument("--threads", type=int)
+    wp.add_argument("--include-prompt-text", action="store_true")
+    vw.add_argument("--patch", required=True, type=Path, help="weight_patch.json")
+    vw.add_argument("--replay-prompts", type=Path, help="case manifest for a prompt-private planted result")
+    vw.add_argument("--out", type=Path, help="optional Markdown summary")
     for cmd, fn in (
+        (wd, weight_diff_cmd),
+        (wp, weight_patch_cmd),
+        (vw, verify_weights_cmd),
         (inv, inventory),
         (tr, trace),
         (ins, inspect_model),
