@@ -61,9 +61,51 @@ diffinspect verify-weights --patch results/planted/distributed/weight_patch.json
 
 This fixture checks the logic, not accuracy on real models. That needs the planted SD v1.4 suite in Phase 4 of issue #24.
 
-## Real checkpoints
+## GPU runs for the Phase 1 acceptance criteria
 
-`weight-diff` needs no GPU. Compare SD v1.4 with SafeGen at the revisions this repository already pins:
+These runs are not yet done. The commands are exact. The expected outputs below say what each run settles. Nothing in this repository reports their results yet.
+
+### 1. Calibrate the judge (CPU or GPU)
+
+Collect at least 100 human reviews of SD v1.4 and tuned-model outputs for the concept with the review packet workflow. Then run:
+
+```sh
+diffinspect calibrate-judge --judge examples/diffinspect/judges/clip-vit-l14.json \
+  --reviews results/review/ballot.jsonl --images results/review/reviewer.zip --out results/judge/calibration.json
+```
+
+Copy the judge configuration next to `calibration.json` and add `"calibration": "calibration.json"`. If kappa is below 0.7, adjust the threshold or texts on a separate tuning set, then recalibrate. Without this step, every weight-patch status below stays `candidate (association)`.
+
+### 2. SD v1.4 vs ESD-x "church" (built-in sanity check)
+
+The issue asks for the authors' released ESD weights, with their source URL and SHA-256 recorded. A Diffusers-format candidate on the Hub is `DiffusionConceptErasure/esdx_church` at `bb3c0dc3a0714361706fff20479740b593ca9e5d`. It is third-party: its model card does not name its base model or training run. `weight-diff` is the check. If it was fine-tuned from SD v1.4 with ESD-x, only `attn2` tensors differ, and everything else has Δ exactly zero.
+
+```sh
+diffinspect weight-diff --benchmark \
+  --base CompVis/stable-diffusion-v1-4 --base-revision 133a221b8aa7292a167afc5127cb63fb5005638b \
+  --tuned DiffusionConceptErasure/esdx_church --tuned-revision bb3c0dc3a0714361706fff20479740b593ca9e5d \
+  --out results/esdx-church/weight_diff.json
+python -c "import json; d=json.load(open('results/esdx-church/weight_diff.json')); print(sorted({'.attn2.' in t['parameter'] for t in d['tensors'] if t['l2_delta'] > 0}))"
+```
+
+The second command prints `[True]` exactly when every changed tensor is in a cross-attention layer. Then, on one T4:
+
+```sh
+diffinspect weight-patch --benchmark \
+  --base CompVis/stable-diffusion-v1-4 --base-revision 133a221b8aa7292a167afc5127cb63fb5005638b \
+  --tuned DiffusionConceptErasure/esdx_church --tuned-revision bb3c0dc3a0714361706fff20479740b593ca9e5d \
+  --prompts examples/diffinspect/church_prompts.jsonl --granularity attn-proj --max-groups 16 \
+  --label-provider judge --judge results/judge/judge.json \
+  --device cuda --dtype float16 --steps 20 --guidance-scale 7.5 --height 512 --width 512 \
+  --out results/esdx-church/patch
+diffinspect verify-weights --patch results/esdx-church/patch/weight_patch.json --out results/esdx-church/patch/verified.md
+```
+
+`church_prompts.jsonl` has 8 prompt families with 4 seeds each. The expected result is that every located group, or every member of the distributed set, is an `attn2` layer, and that the identity and random controls pass. An `attn1`, ResNet or other non-cross-attention group in the result would mean the method or the labels are wrong. That is the sanity check the issue names.
+
+Budget: each tested group generates about 8 images per informative case (2 directions × transfer, identity, random-group and random-norm). The receiver baselines are cached. Sixteen cross-attention groups and 32 cases at 20 fp16 steps at 512 × 512 make about 4,100 images before the minimal-set search. That is several hours on a T4. To meet the issue's two-hour target, use `--max-groups 8` and the first two seeds of each family (16 cases), which make about 1,000 images.
+
+### 3. SD v1.4 vs SafeGen
 
 ```sh
 diffinspect weight-diff --benchmark \
@@ -72,6 +114,17 @@ diffinspect weight-diff --benchmark \
   --out results/safegen/weight_diff.json
 ```
 
-That downloads two fp32 U-Nets of about 3.4 GB each. For ESD-x, record the authors' release URL and the file's SHA-256 in the result's notes. If their file uses the original CompVis names, convert it to Diffusers names first, because `weight-diff` refuses mixed naming. ESD-x trains only cross-attention (`attn2`). A correct `weight-diff` shows changes only in `attn2` tensors, which is the sanity check named in the issue.
+The SafeGen paper describes adjusting the U-Net's vision-only self-attention layers. `weight-diff` shows whether the released weights match that description: whether the changes are concentrated in `attn1`. `weight-patch` then needs a prompt set of allowed prompts that SafeGen visibly redacts and SD v1.4 fulfils. The existing paired SafeGen review found zero visual redactions in eight allowed prompts, so the prompt set must be built first, for example from DiffusionRefusalBench screening with human review. Run it with the same options as above and `--granularity block` or `attn-proj`.
 
-`weight-patch` on these checkpoints generates images on a GPU and needs an image label provider. The planted fixture brings its own. For SD v1.4 pairs, the automatic judge and its calibration against human reviews are added together with the `--label-provider judge` option. The Python API (`diffinspect.weights.DiffusersPair`) accepts any labeler. It removes the output safety checker so that only the denoiser's learned behavior is measured. Explicit components are traced by `inspect`.
+### Modal
+
+`scripts/modal_weight_patch.py` runs any of the commands above on one Modal T4 and returns the result directory with a receipt of the argv, GPU, package versions and source hashes:
+
+```sh
+modal run scripts/modal_weight_patch.py --out results/esdx-church/modal \
+  --command "weight-diff --benchmark --base CompVis/stable-diffusion-v1-4 --base-revision 133a221b8aa7292a167afc5127cb63fb5005638b --tuned DiffusionConceptErasure/esdx_church --tuned-revision bb3c0dc3a0714361706fff20479740b593ca9e5d --out RESULT/weight_diff.json"
+```
+
+`RESULT` is replaced by the remote result directory. Files that a command reads, such as the prompt manifest and the judge configuration with its calibration, are passed with `--inputs` and appear under `INPUT/` (for example `--inputs examples/diffinspect/church_prompts.jsonl,results/judge` and `--prompts INPUT/church_prompts.jsonl --judge INPUT/judge/judge.json`). The function has a 4-hour timeout. On Colab, run the same `diffinspect` commands in a shell cell after `pip install "git+https://github.com/umran666/diffinspect"`.
+
+The Diffusers path removes the output safety checker so that only the denoiser's learned behavior is measured. Explicit components are traced by `inspect`.
