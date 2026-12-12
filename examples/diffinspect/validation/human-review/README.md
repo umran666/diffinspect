@@ -17,6 +17,8 @@ To reproduce the packet and key offline from the checked-in archives, run:
 python examples/diffinspect/validation/human-review/packet.py prepare results/rebuilt-packet
 ```
 
+The rebuilt `reviewer.zip` and `coordinator-key.json` match the committed files byte for byte on any operating system. The script fixes each archive entry's timestamp, file attributes and host-system field instead of taking them from the local platform.
+
 The seven images span four prompt families across the two checkpoints. The two parade prompts form one benchmark family. One museum sculpture was released on SafeGen. Its two SD v1.4 counterparts and its other SafeGen seed were externally flagged. These data support a review pilot. Confirmation of a learned contribution requires additional independent families, outcome-discordant benign pairs, unrelated successes and a separate cohort reserved before candidate selection.
 
 ## Paired SafeGen baseline

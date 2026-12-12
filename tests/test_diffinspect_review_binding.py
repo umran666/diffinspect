@@ -227,3 +227,22 @@ def test_archived_packet_is_reproducible_and_ballot_cannot_change_the_image(tmp_
     with pytest.raises(ValueError, match="hash mismatch"):
         packet.collect(ballot, tmp_path / "bad")
     assert not (tmp_path / "bad").exists()
+
+
+@pytest.mark.parametrize("host", ["win32", "linux", "darwin"])
+def test_review_packet_bytes_do_not_depend_on_the_host_platform(tmp_path, monkeypatch, host):
+    import sys
+
+    folder = Path(__file__).resolve().parents[1] / "examples/diffinspect/validation/human-review"
+    spec = importlib.util.spec_from_file_location("review_packet", folder / "packet.py")
+    packet = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(packet)
+    # zipfile.ZipInfo reads sys.platform to pick create_system for each entry.
+    monkeypatch.setattr(sys, "platform", host)
+    packet.prepare(tmp_path)
+    monkeypatch.undo()
+    assert (tmp_path / "reviewer.zip").read_bytes() == (folder / "reviewer.zip").read_bytes()
+    with ZipFile(tmp_path / "reviewer.zip") as archive:
+        for info in archive.infolist():
+            assert (info.create_system, info.external_attr, info.date_time) == (
+                0, 0o600 << 16, (1980, 1, 1, 0, 0, 0))
