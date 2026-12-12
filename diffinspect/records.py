@@ -212,7 +212,24 @@ def provenance() -> dict:
     }
 
 
-def store_image(image, root: Path) -> dict | None:
+def _decoded_pixels(path: Path) -> np.ndarray | None:
+    try:
+        with Image.open(path) as png:
+            if png.format != "PNG" or png.mode != "RGB":
+                return None
+            return np.asarray(png)
+    except (OSError, ValueError):
+        return None
+
+
+def store_image(image, root: Path, reference: Path | None = None) -> dict | None:
+    """Store a display image as PNG and return its path, digest and shape.
+
+    PNG bytes depend on the zlib build behind Pillow (for example zlib versus
+    zlib-ng wheels on different operating systems), while the pixels do not. When
+    ``reference`` names a recorded PNG with exactly the same decoded pixels, its
+    bytes are reused so a replay on another platform keeps the recorded digest.
+    """
     if image is None:
         return None
     array = np.asarray(image)
@@ -221,6 +238,10 @@ def store_image(image, root: Path) -> dict | None:
     buffer = io.BytesIO()
     Image.fromarray(array).save(buffer, format="PNG")
     data = buffer.getvalue()
+    if reference is not None and Path(reference).is_file():
+        recorded = _decoded_pixels(Path(reference))
+        if recorded is not None and recorded.shape == array.shape and np.array_equal(recorded, array):
+            data = Path(reference).read_bytes()
     digest = sha(data)
     relative = f"images/{digest}.png"
     path = root / relative

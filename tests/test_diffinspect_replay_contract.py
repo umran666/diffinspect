@@ -106,3 +106,31 @@ def test_cli_replay_uses_recorded_cpu_threads_and_restores_caller(tmp_path, monk
         assert observed_threads == [expected] * (2 if fail else 4)
     finally:
         torch.set_num_threads(caller_threads)
+
+
+def test_replayed_image_keeps_recorded_png_when_only_the_encoder_differs(tmp_path):
+    import io
+
+    import numpy as np
+    from PIL import Image
+
+    from diffinspect.records import store_image
+
+    pixels = np.arange(36 * 36 * 3, dtype=np.uint8).reshape(36, 36, 3)
+    # A different zlib build (e.g. zlib versus zlib-ng) emits other bytes for the same pixels.
+    buffer = io.BytesIO()
+    Image.fromarray(pixels).save(buffer, format="PNG", compress_level=1)
+    reference = tmp_path / "recorded.png"
+    reference.write_bytes(buffer.getvalue())
+    fresh = store_image(pixels, tmp_path / "fresh")
+    assert fresh["sha256"] != file_hash(reference)
+
+    kept = store_image(pixels, tmp_path / "replay", reference)
+    assert kept["sha256"] == file_hash(reference)
+    assert (tmp_path / "replay" / kept["path"]).read_bytes() == reference.read_bytes()
+
+    changed = pixels.copy()
+    changed[0, 0, 0] ^= 1
+    other = store_image(changed, tmp_path / "changed", reference)
+    assert other["sha256"] != file_hash(reference)
+    assert store_image(pixels, tmp_path / "missing", tmp_path / "absent.png") == fresh

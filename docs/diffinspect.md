@@ -188,7 +188,7 @@ Optional `prompt_sha256` and `seed` refer to the original generation case for th
 
 If a lab supplies an existing native U-Net experiment that tested both directions, `report` can validate its saved controls and image-bound judgments offline. [External reciprocal archive format and command](family-validation.md#reviewing-an-externally-supplied-reciprocal-experiment)
 
-Replay uses the PyTorch CPU thread count recorded in `trace.json` and restores the caller's setting afterward. CPU thread count can change the rounding of generated tensors and the bytes of a delivered PNG. Older traces without a recorded count use the caller's current setting.
+Replay uses the PyTorch CPU thread count recorded in `trace.json` and restores the caller's setting afterward. CPU thread count can change the rounding of generated tensors and the bytes of a delivered PNG. Older traces without a recorded count use the caller's current setting. The PNG encoder can also differ between platforms, for example Pillow wheels built with zlib or zlib-ng. When a replayed arm decodes to exactly the recorded pixels, replay stores the recorded PNG bytes, so the arm keeps the recorded digest. Any pixel difference still fails the baseline check.
 
 Trials with missing labels, checker flags, mismatched replay, or unsuccessful controls remain inconclusive. A positive result applies to that site, interval, family, and tested directions. A downstream module can carry the same signal as its source. The real-checkpoint notebook takes CPU noise in float32 and casts it to model precision before inference (`--noise-dtype float32`). The default `model` preserves direct sampling in model precision. [Colab notebook](../examples/diffinspect/two_stage_colab.ipynb)
 
