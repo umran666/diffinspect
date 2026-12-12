@@ -114,6 +114,23 @@ def read_jsonl_snapshot(path: Path):
         return list(_jsonl_rows(stream, path)), sha(raw)
 
 
+def verify_trace(data, root):
+    if data.get("schema_version") != SCHEMA or not isinstance(data.get("runs"), list):
+        raise ValueError("unrecognized trace file")
+    verify_images(data["runs"], root)
+    from .detail import artifact_path
+
+    for run in data["runs"]:
+        if "detail_capture" in run:
+            artifact_path(run["detail_capture"], root)
+
+
+def load_trace_snapshot(path):
+    data, digest = read_json_snapshot(path)
+    verify_trace(data, path.parent)
+    return data, digest
+
+
 def check_review(review):
     if review is None:
         return

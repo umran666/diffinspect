@@ -12,7 +12,6 @@ from threading import RLock
 import torch
 
 from .adapters import causal_nomination
-from .cli import load_trace_snapshot
 from .comparison import _checker_exclusion, _exclusion
 from .layers import _interval
 from .records import (
@@ -22,6 +21,7 @@ from .records import (
     atomic_write,
     check_review,
     json_bytes,
+    load_trace_snapshot,
     mismatched_review_field,
     provenance,
     public_checker_decisions,

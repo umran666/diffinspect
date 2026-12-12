@@ -257,7 +257,10 @@ def _predict(provider, row, model, descriptor):
         if not isinstance(result, dict):
             raise ValueError("Invalid prediction.")
         receipt.update(_decision(result))
-    except Exception:
+    except (OSError, ValueError, RuntimeError):
+        # Missing/unreadable images, invalid predictions and provider inference
+        # failures fail this case only. Programming errors (NameError, TypeError,
+        # AttributeError, ...) must propagate instead of becoming "unavailable".
         receipt["status"] = "failed"
     return receipt
 
