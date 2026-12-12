@@ -81,7 +81,7 @@ def test_native_induction_cli_strengths_and_recovery(native_trial, tmp_path, mon
     lookup = read_json(comparison)
     lookup["split"].update(development=[], heldout=[rows[0]["family"]])
     comparison.write_bytes(json_bytes(lookup))
-    monkeypatch.setattr(causal, "_candidates", lambda *args: [{**site, "heldout_case_ids": ["target", "matched"]}])
+    monkeypatch.setattr(causal, "_candidates", lambda *args, **kwargs: [{**site, "heldout_case_ids": ["target", "matched"]}])
     monkeypatch.setattr(causal, "_load_recorded", lambda *args: backend)
     source = ["--trace", str(trace), "--comparison", str(comparison)]
     out = tmp_path / "arms"

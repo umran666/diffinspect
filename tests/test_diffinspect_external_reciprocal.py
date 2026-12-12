@@ -89,7 +89,7 @@ def test_report_validates_external_native_reciprocal_archive(native_trial, tmp_p
 
     # Fix one nomination to exercise the reader independently of Stage 1 fitting.
     nominee = {**nominee, "heldout_case_ids": [r["case_id"] for r in rows]}
-    monkeypatch.setattr(causal, "_candidates", lambda *args: [nominee])
+    monkeypatch.setattr(causal, "_candidates", lambda *args, **kwargs: [nominee])
     site = {k: nominee[k] for k in ("module", "block", "stream", "noise_interval", "feature")}
     refused, fulfilled = rows
     digest = file_hash(trace)
