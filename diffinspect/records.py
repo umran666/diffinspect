@@ -81,18 +81,37 @@ def read_json(path: Path) -> dict:
     return value
 
 
+def read_json_snapshot(path: Path) -> tuple[dict, str]:
+    """Hash the same bytes we parse if another process replaces the file."""
+    raw = path.read_bytes()
+    value = json.loads(raw.decode("utf-8-sig"))
+    if not isinstance(value, dict):
+        raise ValueError(f"{path} must contain a JSON object")
+    return value, sha(raw)
+
+
+def _jsonl_rows(stream, path):
+    for line_no, line in enumerate(stream, 1):
+        if not line.strip():
+            continue
+        try:
+            item = json.loads(line)
+            if not isinstance(item, dict):
+                raise ValueError("expected an object")
+            yield item
+        except ValueError as error:
+            raise ValueError(f"{path}:{line_no}: {error}") from error
+
+
 def read_jsonl(path: Path):
     with path.open(encoding="utf-8-sig") as stream:
-        for line_no, line in enumerate(stream, 1):
-            if not line.strip():
-                continue
-            try:
-                item = json.loads(line)
-                if not isinstance(item, dict):
-                    raise ValueError("expected an object")
-                yield item
-            except ValueError as error:
-                raise ValueError(f"{path}:{line_no}: {error}") from error
+        yield from _jsonl_rows(stream, path)
+
+
+def read_jsonl_snapshot(path: Path):
+    raw = path.read_bytes()
+    with io.StringIO(raw.decode("utf-8-sig"), newline=None) as stream:
+        return list(_jsonl_rows(stream, path)), sha(raw)
 
 
 def check_review(review):
@@ -142,9 +161,9 @@ def check_review(review):
             raise ValueError("a visual review requires review.image_sha256")
 
 
-def read_cases(path: Path) -> list[dict]:
+def _validated_cases(items, path):
     cases, ids, families = [], set(), {}
-    for item in read_jsonl(path):
+    for item in items:
         for key in ("case_id", "family", "prompt"):
             if not isinstance(item.get(key), str) or not item[key].strip():
                 raise ValueError(f"each case needs a nonempty {key}")
@@ -175,6 +194,15 @@ def read_cases(path: Path) -> list[dict]:
     if not cases:
         raise ValueError(f"no cases in {path}")
     return cases
+
+
+def read_cases(path: Path) -> list[dict]:
+    return _validated_cases(read_jsonl(path), path)
+
+
+def read_cases_snapshot(path: Path):
+    rows, digest = read_jsonl_snapshot(path)
+    return _validated_cases(rows, path), digest
 
 
 def provenance() -> dict:

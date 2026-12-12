@@ -135,18 +135,28 @@ def trace(args):
     return 0 if passed == len(data["runs"]) else 1
 
 
-def load_trace(path):
-    from .records import SCHEMA, read_json, verify_images
+def verify_trace(data, root):
+    from .records import SCHEMA, verify_images
 
-    data = read_json(path)
     if data.get("schema_version") != SCHEMA or not isinstance(data.get("runs"), list):
-        raise ValueError(f"unrecognized trace file {path}")
-    verify_images(data["runs"], path.parent)
+        raise ValueError("unrecognized trace file")
+    verify_images(data["runs"], root)
     from .detail import artifact_path
     for run in data["runs"]:
         if "detail_capture" in run:
-            artifact_path(run["detail_capture"], path.parent)
-    return data
+            artifact_path(run["detail_capture"], root)
+
+
+def load_trace_snapshot(path):
+    from .records import read_json_snapshot
+
+    data, digest = read_json_snapshot(path)
+    verify_trace(data, path.parent)
+    return data, digest
+
+
+def load_trace(path):
+    return load_trace_snapshot(path)[0]
 
 
 def _apply_reviews(data, reviews):
