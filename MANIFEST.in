@@ -1,0 +1,11 @@
+# Keep source distributions small. The validation evidence under examples/ (zips,
+# PNGs, traces), the notebook, docs and helper scripts stay in the repository but
+# are not needed to install or run the CLI. The wheel ships only the diffinspect
+# package ([tool.setuptools] packages in pyproject.toml).
+#
+# setuptools already leaves these directories out of the sdist today. These rules
+# keep it that way if a file finder such as setuptools-scm is added later.
+prune examples
+prune docs
+prune scripts
+prune results
