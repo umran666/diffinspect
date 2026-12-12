@@ -57,6 +57,8 @@ The Colab notebook runs the shape fixture and two full-size U-Nets with their de
 diffinspect weight-patch --base fixture:planted --tuned fixture:planted/distributed --prompts examples/diffinspect/planted_prompts.jsonl --granularity module --out results/planted
 ```
 
+Checkpoint runs label images with an automatic judge. A CLIP backend is built in and other backends plug in. `calibrate-judge` measures the judge against digest-bound human reviews (precision, recall and Cohen's kappa with bootstrap intervals). Until it reaches kappa 0.7 on at least 100 reviewed images, every causal status it supports is capped at candidate. [Judge and calibration](docs/judge.md)
+
 ## Evidence and review
 
 Version 0.5.3 records each observable stage's phase in the per-layer JSON and groups the Markdown findings by phase. It traced both attention paths in a published tiny SD3.5 checkpoint. On one 16 × 16 CPU case, 437 of 506 registered modules ran and the captured run reproduced the native raw output and delivered pixels exactly. Full-size SD3.5 behavior remains unverified. [Tiny SD3.5 checkpoint and smoke results](examples/diffinspect/validation/0.5.3/)

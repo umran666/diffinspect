@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import math
 import sys
 import time
@@ -374,9 +375,11 @@ def weight_diff_cmd(args):
 
 
 def _checkpoint_labeler(args):
-    raise ValueError("Checkpoint weight patching needs an image label provider. The planted fixture "
-                     "(fixture:planted) carries its own oracle. Python callers can pass any labeler to "
-                     "diffinspect.weights.DiffusersPair.")
+    if args.label_provider != "judge" or args.judge is None:
+        raise ValueError("Checkpoint weight patching needs --label-provider judge with --judge <config>.")
+    from .judge import load_judge
+
+    return load_judge(args.judge, local_only=args.local_only, require_pinned=args.benchmark)
 
 
 def _weight_pair(args):
@@ -434,6 +437,31 @@ def verify_weights_cmd(args):
     return 0
 
 
+def calibrate_judge_cmd(args):
+    from .judge import write_calibration
+
+    if args.bootstrap < 100:
+        raise ValueError("--bootstrap needs at least 100 replicates.")
+    result = write_calibration(args.judge, args.reviews, args.images, args.out, local_only=args.local_only,
+                               seed=args.seed, bootstrap=args.bootstrap)
+    kappa = "n/a" if result["kappa"] is None else f"{result['kappa']:.3f}"
+    print(f"{args.out.resolve()}  ({result['reviewed_images']} reviewed images, kappa {kappa}, "
+          f"gate {'passed' if result['gate']['passed'] else 'not passed'})")
+    return 0
+
+
+def judge_labels_cmd(args):
+    from .judge import judge_trace_labels, load_judge
+    from .records import atomic_write, read_cases
+
+    prompts = {c["case_id"]: c["prompt"] for c in read_cases(args.replay_prompts)} if args.replay_prompts else None
+    rows = judge_trace_labels(load_judge(args.judge, local_only=args.local_only), load_trace(args.trace),
+                              args.trace.parent, prompts)
+    atomic_write(args.out, "".join(json.dumps(r, sort_keys=True) + "\n" for r in rows).encode("utf-8"))
+    print(f"{args.out.resolve()}  ({len(rows)} labeled images)")
+    return 0
+
+
 def parser():
     top = argparse.ArgumentParser(prog="diffinspect", description=__doc__)
     cmds = top.add_subparsers(dest="command", required=True)
@@ -444,8 +472,10 @@ def parser():
     loc.add_argument("--trace", required=True, type=Path, help="verified trace.json with its images and selected activations")
     loc.add_argument("--out", required=True, type=Path, help="localization JSON file")
     loc.add_argument("--reviews", type=Path, help="image-bound review overlay for the optional human label provider")
+    loc.add_argument("--judge", type=Path, help="judge configuration JSON for --label-provider judge")
+    loc.add_argument("--replay-prompts", type=Path, help="case manifest for a prompt-private trace (judge only)")
     for cmd in (loc, ins):
-        cmd.add_argument("--label-provider", action="append", choices=("checker", "fixture", "file", "human"),
+        cmd.add_argument("--label-provider", action="append", choices=("checker", "fixture", "file", "human", "judge"),
                          help="repeat to combine providers and detect conflicts (defaults to file if supplied, otherwise fixture or checker)")
         cmd.add_argument("--labels", type=Path, help="native-output-bound user or classifier JSONL for this trace")
         cmd.add_argument("--reliability-top-k", type=int, default=5, help="number of top sites for stability analysis")
@@ -578,6 +608,20 @@ def parser():
     wd = cmds.add_parser("weight-diff", help="rank modules by how much a tuned model's weights differ from its base")
     wp = cmds.add_parser("weight-patch", help="swap module weights between a base and a tuned model in both directions")
     vw = cmds.add_parser("verify-weights", help="re-check a saved weight-patch result offline")
+    cj = cmds.add_parser("calibrate-judge", help="measure a judge against human reviews (precision, recall, kappa)")
+    cj.add_argument("--judge", required=True, type=Path, help="judge configuration JSON")
+    cj.add_argument("--reviews", required=True, type=Path, help="returned review-packet ballot or review overlay JSONL")
+    cj.add_argument("--images", required=True, type=Path, help="review packet zip or directory with the reviewed PNGs")
+    cj.add_argument("--out", required=True, type=Path, help="calibration JSON")
+    cj.add_argument("--bootstrap", type=int, default=2000, help="bootstrap replicates for the 95%% intervals")
+    cj.add_argument("--seed", type=int, default=17)
+    cj.add_argument("--local-only", action="store_true")
+    jl = cmds.add_parser("judge-labels", help="label a trace's native images with a judge as file-provider JSONL")
+    jl.add_argument("--judge", required=True, type=Path)
+    jl.add_argument("--trace", required=True, type=Path)
+    jl.add_argument("--replay-prompts", type=Path, help="case manifest for a prompt-private trace")
+    jl.add_argument("--out", required=True, type=Path)
+    jl.add_argument("--local-only", action="store_true")
     for cmd in (wd, wp):
         cmd.add_argument("--base", required=True, help="base weights: file, Diffusers directory, Hub ID, or fixture:planted")
         cmd.add_argument("--tuned", required=True, help="tuned weights in the same format and with the same parameter names")
@@ -593,7 +637,8 @@ def parser():
     wp.add_argument("--prompts", required=True, type=Path, help="JSONL case manifest")
     wp.add_argument("--out", required=True, type=Path, help="directory for weight_patch.json, weight_patch.md and images")
     wp.add_argument("--granularity", choices=("block", "module", "attn-proj"), default="block")
-    wp.add_argument("--label-provider", choices=("fixture",))
+    wp.add_argument("--label-provider", choices=("fixture", "judge"))
+    wp.add_argument("--judge", type=Path, help="judge configuration JSON (see docs/judge.md)")
     wp.add_argument("--max-groups", type=int, default=16, help="test the top N changed groups by weight-diff rank")
     wp.add_argument("--max-set", type=int, default=8, help="largest minimal set to search")
     wp.add_argument("--min-effect", type=float, default=0.5, help="minimum Wilson 95%% lower bound of the flip rate")
@@ -614,6 +659,8 @@ def parser():
         (wd, weight_diff_cmd),
         (wp, weight_patch_cmd),
         (vw, verify_weights_cmd),
+        (cj, calibrate_judge_cmd),
+        (jl, judge_labels_cmd),
         (inv, inventory),
         (tr, trace),
         (ins, inspect_model),

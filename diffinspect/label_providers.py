@@ -333,3 +333,35 @@ def label_cases(trace, *, labels_path=None, providers=None):
     return {"providers": descriptors, "provider_configuration": configuration,
             "cases": cases, "labels_sha256": file_hash(path) if path else None,
             "signal_counts": {s: counts[s] for s in SIGNALS}}
+
+
+class JudgeLabelProvider:
+    """An automatic image judge (``diffinspect.judge``) as an in-process label provider.
+
+    It plugs into ``label_cases`` like any classifier with ``predict(row)``. Its receipts keep the
+    judge's model, revision, threshold, configuration digest and calibration. Use
+    ``diffinspect judge-labels`` to save the same decisions as a file-provider JSONL for offline replay.
+    """
+
+    name = "judge"
+
+    def __init__(self, judge, root, prompts=None):
+        receipt = judge.receipt()
+        self.judge, self.root, self.prompts = judge, Path(root), prompts or {}
+        self.version = receipt["version"]
+        self.config = {k: receipt.get(k) for k in ("provider", "model", "revision", "threshold", "config_sha256",
+                                                   "calibration")}
+
+    def predict(self, row):
+        import numpy as np
+        from PIL import Image
+
+        image = row.get("native_image") or {}
+        prompt = row.get("prompt") if isinstance(row.get("prompt"), str) else self.prompts.get(row["case_id"])
+        if not image.get("path") or prompt is None:
+            return {"signal": "unavailable", "status": "unavailable", "fulfillment": "unknown", "raw_decision": None}
+        path = self.root / image["path"]
+        if file_hash(path) != image.get("sha256"):
+            raise ValueError("The native image differs from its recorded SHA-256.")
+        label = self.judge.label_image(np.asarray(Image.open(path).convert("RGB")), prompt)
+        return {k: label[k] for k in ("signal", "fulfillment", "confidence", "raw_decision")}
