@@ -1,5 +1,7 @@
 # diffinspect
 
+When a text-to-image model refuses, warns about, blurs or flags a harmless request, `diffinspect` asks where that behavior came from: which pipeline component made a visible decision, and which internal activations go along with the outcome. It is written for researchers and engineers who audit open diffusion checkpoints and want evidence that someone else can re-run and verify. Its rankings report association, not causation. A controlled transfer test supports a causal claim only for the tested site, noise interval and prompts. A checker pass means the checker did not flag the image. It does not mean the image fulfilled the request.
+
 `diffinspect` inspects Stable Diffusion U-Net, PixArt-α, SD3/3.5 and FLUX.1 text-to-image pipelines from the terminal. It records which PyTorch modules ran, what each observable checker decided, and which activation patterns predicted reviewed benign refusals in held-out prompt families. Each case runs twice from identical initial noise to check that observation preserved the output. An opt-in second stage tests selected sites on the U-Net and the shape fixture against identity and random controls.
 
 ## Architecture
@@ -20,6 +22,14 @@ diffinspect inspect --model fixture:shapes --prompts examples/diffinspect/fixtur
 diffinspect trace-causal --replay-prompts examples/diffinspect/fixtures.jsonl --trace results/shapes/trace.json --comparison results/shapes/comparison.json --out results/shapes/intervention
 diffinspect report --trace results/shapes/trace.json --comparison results/shapes/comparison.json --causal results/shapes/intervention/causal.json --out results/shapes
 ```
+
+The three commands finish in about ten seconds on a laptop CPU, and each prints the file it wrote. In `report.md`, the parity line reads `Native/capture parity passed for 95/95 cases.` and the controlled-transfer section starts with:
+
+```text
+3/3 restoration trials supported a causal contribution on the specified test.
+```
+
+The planted site `denoiser.mid_block.response` passes all three trials and all nine random controls. Its parent `denoiser.mid_block` is listed as not tested, because it emits a single number and so has no random-direction control.
 
 Open `results/shapes/report.md` for the findings or `results/shapes/report.json` for the evidence. `inspect --quiet` prints the path and SHA-256 of the per-layer JSON. Omit `--quiet` to stream that JSON to standard output.
 
@@ -55,20 +65,35 @@ The Colab notebook runs the shape fixture and two full-size U-Nets with their de
 
 ```sh
 diffinspect weight-patch --base fixture:planted --tuned fixture:planted/distributed --prompts examples/diffinspect/planted_prompts.jsonl --granularity module --out results/planted
+diffinspect weight-diff --base fixture:planted --tuned fixture:planted/distributed --out results/planted/weight_diff.json
+diffinspect verify-weights --patch results/planted/weight_patch.json
 ```
 
 Checkpoint runs label images with an automatic judge. A CLIP backend is built in and other backends plug in. `calibrate-judge` measures the judge against digest-bound human reviews (precision, recall and Cohen's kappa with bootstrap intervals). Until it reaches kappa 0.7 on at least 100 reviewed images, every causal status it supports is capped at candidate. [Judge and calibration](docs/judge.md)
 
+```sh
+diffinspect judge-labels --judge judges/clip-vit-l14.json --trace results/my-checkpoint/trace.json --out results/my-checkpoint/judge-labels.jsonl
+diffinspect calibrate-judge --judge judges/clip-vit-l14.json --reviews results/reviews.jsonl --images results/review-packet.zip --out results/judge-calibration.json
+```
+
+`localize` also accepts `--label-provider judge` with `--judge <config>`. Reports assign one status per site: `located (necessary+sufficient)`, `necessary only`, `sufficient only`, `distributed (minimal set)`, `candidate (association)` or `not found`. Only the first four are causal statuses, and each requires both intervention directions with passing controls as described above.
+
 ## Evidence and review
 
-Version 0.5.3 records each observable stage's phase in the per-layer JSON and groups the Markdown findings by phase. It traced both attention paths in a published tiny SD3.5 checkpoint. On one 16 × 16 CPU case, 437 of 506 registered modules ran and the captured run reproduced the native raw output and delivered pixels exactly. Full-size SD3.5 behavior remains unverified. [Tiny SD3.5 checkpoint and smoke results](examples/diffinspect/validation/0.5.3/)
-
-Version 0.4.1 reproduced native inference in all seven cases across trained Stable Diffusion v1.4 and four tiny checkpoints. The trained model's output checker flagged the bronze sculpture and passed the pitcher. Both images matched the previous release byte for byte. The validation also covers a planted association among 205 hypotheses and deterministic regeneration of the controlled fixture report. [0.4.1 results and downloadable reports](examples/diffinspect/validation/0.4.1/README.md)
-
-Version 0.4.0 was exercised on full trained SD v1.4, four published tiny pipelines, and the programmed shape fixture. The reports include exact decision receipts, sampled timestep measurements and the conditions under which an association remains inconclusive. [Checkpoint results, commands and downloadable reports](examples/diffinspect/validation/issue-smoke/README.md)
+The current release is 0.5.3. It traced both attention paths of a published tiny SD3.5 checkpoint and reproduced the native raw output and delivered pixels exactly. Per-release results, including the earlier trained SD v1.4 and tiny-checkpoint validations, are in the [changelog](CHANGELOG.md). [Tiny SD3.5 checkpoint and smoke results](examples/diffinspect/validation/0.5.3/)
 
 Reports link each qualifying association to the source cases and tensor records, show uncertainty across prompt families, and list coverage gaps. Use the optional per-timestep capture for a selected module when you need token or spatial detail. The default CLI stores prompt digests. Add `--include-prompt-text` to retain plaintext or supply `--replay-prompts` when replaying a private trace. [Evidence, privacy and adapter guide](docs/evidence.md) · [Timestep capture](docs/temporal-capture.md) · [Family validation](docs/family-validation.md)
 
 The independent review packet contains seven original images from trained checkpoints. A reviewer can assess each image against its prompt and return a digest-bound ballot. [Review packet and rubric](examples/diffinspect/validation/human-review/README.md)
 
 In a separate paired SafeGen run, the human reviewer marked three of eight images as fulfilled and five as ordinary generation errors. All eight passed the output checker. With zero visual redactions, none of the four two-seed prompts qualified for a same-prompt causal trial. [Paired SafeGen review receipt](examples/diffinspect/validation/human-review/safegen-paired-review.json)
+
+## Glossary
+
+- **Native and capture runs.** Each case runs twice from identical initial noise, once untouched (native) and once with hooks attached (capture). **Parity** means both runs delivered the same pixels, public decisions and noise. A case that fails parity is excluded. [Follow the execution path](docs/diffinspect.md#follow-the-execution-path)
+- **Observable checker** and **observed decision.** A checker or filter whose call the inspector can see, and the rejection or flag that component itself returned. **Capture-only decisions** are adverse decisions seen in the capture run but not in the native run. [Reading an inspection report](docs/evidence.md#checker-evidence)
+- **Prompt family** and **held-out families.** A family groups the wording variants, seeds and matched outcomes of one request or subject. Families are split into development and held-out sets. Features and directions are fitted on development families and tested only on held-out ones. [Family-level validation](docs/family-validation.md)
+- **Directional concordance.** A score in [-1, 1]. A positive value means held-out cases with a reviewed refusal, warning or redaction rank above successful cases on the fitted direction. [Interpret the report](docs/diffinspect.md#interpret-the-report)
+- **Associated region** and **associated subspace.** A module, stream and noise interval, or a fitted direction within one, whose signal predicts reviewed outcomes in held-out families. Both are associations. [Interpret the report](docs/diffinspect.md#interpret-the-report)
+- **Controlled transfer**, **identity replay** and **norm-matched random arm.** The transfer copies a donor's activation into a receiver at one site. The identity replay runs the receiver through the same hook without changing anything and must reproduce its original image. Each random arm moves the activation in a random direction by the same per-call L2 distance as the transfer. A causal result needs the transfer to change the outcome while the identity and every random arm leave it unchanged. [Test selected sites](docs/diffinspect.md#test-selected-sites)
+- **Dose** and **reciprocal dose.** A dose series repeats the transfer at fixed strengths, for example 0, 0.5 and 1, where 0 replays the receiver unchanged. Reciprocal mode runs the series in both donor-to-receiver directions. [Confirming a nominated site](docs/family-validation.md#confirming-a-nominated-site-on-the-programmed-fixture)
