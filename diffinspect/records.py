@@ -123,6 +123,10 @@ def verify_trace(data, root):
     for run in data["runs"]:
         if "detail_capture" in run:
             artifact_path(run["detail_capture"], root)
+    if "cohort_assembly" in data:
+        from .cohort_assembly import verify_assembly
+
+        verify_assembly(data)
 
 
 def load_trace_snapshot(path):

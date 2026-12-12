@@ -24,6 +24,16 @@ def check_paths(args, outputs):
         raise ValueError("Reliability top-k must be positive and split seed must be in [0, 2^63).")
 
 
+def _capture_configuration(trace):
+    code = trace.get("code", {})
+    input_provenance = trace.get("input_sha256") or trace.get("cohort_assembly")
+    if not (trace["model"].get("revision") and code.get("source_tree_sha256") and code.get("packages")
+            and trace.get("settings") and trace.get("filters") and input_provenance):
+        raise ValueError("Pooling capture shards requires checkpoint, code, runtime, settings and input provenance.")
+    return ([trace.get(k) for k in ("validation_kind", "model", "settings", "filters", "inventory", "prompt_storage")],
+            [code.get(k) for k in ("source_tree_sha256", "packages", "platform", "python", "torch_threads")])
+
+
 def _protect_artifacts(trace, root, output):
     paths = set()
     for row in trace["runs"]:
