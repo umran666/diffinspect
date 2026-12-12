@@ -167,6 +167,25 @@ For every pair the CLI reproduces prompt, seed, initial noise, schedule, dtype a
 
 The split keeps families intact. The comparison prioritizes same-prompt pairs, then within-family pairs, then independent families. It uses family-level concordance, a conservative pointwise 95% interval, and a one-sided label-randomization test with Holm correction across inspected regions. Repeated seeds contribute within a family. The JSON preserves all regions, excluded cases, unrelated controls, selection details and seed diagnostics. Changing the split seed, filters or labels after inspecting results creates a new exploratory analysis.
 
+### Site statuses
+
+Every site in `report.md` and in `report.json` under `site_statuses` carries exactly one status. The vocabulary is fixed in `diffinspect/claims.py`.
+
+| Status | Meaning |
+|---|---|
+| `located (necessary+sufficient)` | Both intervention directions changed the outcome on every tested pair, and every identity and random control retained it. |
+| `necessary only` | Restoring the ordinary state (**restoration**) undid the refusal with passing controls. Inducing it was not shown. |
+| `sufficient only` | Inserting the refused state into an ordinary run (**induction**) caused the refusal with passing controls. Undoing it was not shown. |
+| `candidate (association)` | Ranked by association, or tested without passing both directions. |
+| `distributed (minimal set)` | No single site passed both tests, but a minimal set did. Reported by weight patching. |
+| `not found` | No site or set met the causal criteria. |
+
+A direction counts only when every full-strength trial for that site and direction was supported. One inconclusive or contradicting trial withholds it. Zero and partial dose rows are controls, not directions. Sites without a random-direction control and sites that were only ranked stay candidates. The default fixture run tests restoration only, so its planted site is reported as `necessary only`. `--fixture-reciprocal` also runs induction. In the current fixture run, the three full-strength induction trials did not establish a selective change beyond their random controls, so the planted site remains `necessary only`.
+
+Labels must come from the fixture oracle, a digest-bound human review or a calibrated judge (Cohen's kappa at least 0.7 on at least 100 human-reviewed images). Otherwise every causal status is capped at `candidate (association)`. The report names the label source under **Limits**, together with the covered adapters, the tested noise intervals and the recorded compute time.
+
+`report.md` separates **Learned refusal sites (causal evidence)** from **Explicit safety components (tracing evidence)**. The second section lists what pipeline parts outside the denoiser did. Those are observations and carry no site status. Results saved by earlier releases verify unchanged and gain statuses when the report is regenerated.
+
 ### Test selected sites
 
 `inspect` and `trace` observe the original pipeline. After the comparison, `trace-causal` can replay up to three qualified sites and three same-prompt families per site by default. Each trial uses one donor, a receiver identity replay, one transfer, and three independent random directions matched to the transfer's measured L2 displacement at each call. It reuses the receiver's original noise and scheduler settings. Each trial records its image hashes, noise, outcomes and actual displacements in `causal.json`.

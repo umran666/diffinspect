@@ -8,6 +8,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 from .coverage import coverage_diagnostics, prompt_text_observations
+from .claims import MEANING
 from .dossier import dossier, rank_key
 from .records import apply_review, atomic_write, file_hash, json_bytes, read_json, sha
 from .stage_phases import annotate_stage_phases
@@ -783,7 +784,9 @@ def _stage_markdown(report):
             labels.add(row["observability"])
 
     evidence = report["dossier"]
-    lines = ["## Pipeline stages", ""]
+    lines = ["## Explicit safety components (tracing evidence)", "",
+             "Pipeline parts outside the denoiser that can block or alter output, found by tracing. "
+             "These are observations of what each component did. They need no statistics and carry no site status.", ""]
     if not report["observed_decisions"] and not report["capture_only_decisions"]:
         lines += ["No rejection or flag was observed in the available pipeline stage decisions.", ""]
     for group, title in (("pre_generation", "Pre-generation"), ("denoising", "Denoising"),
@@ -846,6 +849,78 @@ def _stage_markdown(report):
     return lines
 
 
+def _site_label(site):
+    parts = " / ".join(_text(site[k]) for k in ("block", "stream", "feature") if site.get(k) is not None)
+    return f"`{_text(site['module'])}`, {parts}, {_text(site['noise_interval'])}"
+
+
+def _status_markdown(statuses):
+    lines = ["## Learned refusal sites (causal evidence)", "",
+             f"Overall: **{statuses['overall']}**. {MEANING[statuses['overall']]}", "",
+             _text(statuses["rule"]), ""]
+    if statuses["label_gate"]["reason"]:
+        lines += [_text(statuses["label_gate"]["reason"]), ""]
+    if not statuses["sites"]:
+        return lines + ["No site met the association criteria, so none was tested.", ""]
+    lines += ["| Site | Status | Necessary (restoration) | Sufficient (induction) | Evidence |",
+              "|---|---|---|---|---|"]
+    for row in statuses["sites"]:
+        cells = []
+        for direction in ("restoration", "induction"):
+            d = row["directions"][direction]
+            cells.append(f"{d['supported']}/{d['tested']} supported" if d["tested"] else "not tested")
+        lines.append(f"| {_site_label(row['site'])} | **{row['status']}** | {cells[0]} | {cells[1]} | "
+                     f"{_text(row['source'])} |")
+    return lines + ["", "Trial IDs for each status are in `report.json` under `site_statuses`.", ""]
+
+
+def _limits_markdown(limits):
+    lines = ["## Limits", ""]
+    covered = ", ".join(f"`{_text(a)}`" for a in limits["causal_adapters"])
+    lines.append(f"- Causal nomination covers the {covered} adapters. "
+                 f"This checkpoint's adapter is `{_text(limits['adapter'])}`"
+                 + (", which is covered." if limits["adapter_covered"] else
+                    ", which is not covered, so its sites can only be candidates."))
+    intervals = ", ".join(_text(i) for i in limits["tested_noise_intervals"]) or "none"
+    lines.append(f"- Noise intervals with causal trials: {intervals}. Other intervals were not tested.")
+    gate = limits["label_gate"]
+    kappa = "not applicable" if gate.get("kappa") is None else _number(gate["kappa"])
+    lines.append(f"- Causal labels: `{_text(gate['kind'])}`. Judge Cohen's kappa: {kappa}.")
+    lines.append(f"- Compute: {_number(limits['compute_seconds'])} s recorded for model loading and paired cases."
+                 if limits["compute_seconds"] is not None else "- Compute: not recorded in this trace.")
+    return lines + [""]
+
+
+def _site_statuses(report, trace):
+    from .adapters import ADAPTERS, causal_nomination
+    from .claims import cap, causal_site_statuses, label_gate
+
+    fields = ("module", "block", "stream", "noise_interval", "feature")
+    causal = report.get("causal") or {}
+    nominees = [{k: c.get(k) for k in fields} for c in report["dossier"]["ranked_candidates"]]
+    statuses = causal_site_statuses(causal, nominees, fields)
+    kind = "fixture" if trace["validation_kind"] == "fixture" else "human"
+    gate = label_gate({"kind": kind})
+    for row in statuses["sites"]:
+        row["status"] = cap(row["status"], gate)
+    statuses["label_gate"] = gate
+    model = trace["model"]
+    nomination = causal_nomination(model)
+    tested = sorted({t["site"]["noise_interval"] for t in causal.get("trials", ())})
+    timings = trace.get("timings") or {}
+    seconds = (timings.get("model_load_seconds", 0) + timings.get("paired_cases_seconds", 0)) if timings else None
+    report["limits"] = {
+        "causal_adapters": ["fixture", *sorted(k for k, a in ADAPTERS.items()
+                                               if getattr(a, "causal_nomination", None) is not None)],
+        "adapter": model.get("backend"),
+        "adapter_covered": nomination is not None,
+        "tested_noise_intervals": tested,
+        "label_gate": gate,
+        "compute_seconds": seconds,
+    }
+    return statuses
+
+
 def _markdown(report, positives, report_digest):
     s, cases, model = report["summary"], report["cases"], report["checkpoint"]
     lines = [
@@ -862,9 +937,10 @@ def _markdown(report, positives, report_digest):
         + ".",
         "",
     ]
+    lines += _status_markdown(report["site_statuses"])
     if report.get("causal") is not None:
         causal = report["causal"]
-        lines.extend(["## Controlled activation transfer", "", s["causal"], ""])
+        lines.extend(["### Controlled activation transfer", "", s["causal"], ""])
         for row in causal["site_counts"]:
             site = row["site"]
             lines.append(
@@ -1045,6 +1121,7 @@ def _markdown(report, positives, report_digest):
         from .temporal import temporal_markdown
         lines += temporal_markdown(report["temporal_map"])
     lines += _coverage_markdown(report["coverage_diagnostics"])
+    lines += _limits_markdown(report["limits"])
     lines += [
         "## Reproduction",
         "",
@@ -1168,6 +1245,7 @@ def make_report(
         if dose_plan.get("receipt_source") == "external":
             summary["causal"] += f" External receipts supplied by {_text(dose_plan['producer'])}. This report checked the saved evidence offline."
     report["dossier"] = dossier(trace, comparison, causal=report.get("causal"))
+    report["site_statuses"] = _site_statuses(report, trace)
     data = json_bytes(report)
     markdown = _markdown(report, positives, sha(data))
     atomic_write(out / "report.json", data)
