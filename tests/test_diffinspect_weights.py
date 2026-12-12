@@ -168,6 +168,8 @@ def test_uncalibrated_judge_caps_patch_statuses(tmp_path):
                           granularity="block")
     assert {s["status"] for s in result["sites"]} == {claims.CANDIDATE}
     assert not result["labels"]["gate"]["passed"]
+    # The aggregate follows the capped sites: never "located" under a failed gate.
+    assert result["overall"]["status"] == claims.NOT_FOUND
 
 
 # ----------------------------------------------------------------- the Diffusers U-Net path on CPU

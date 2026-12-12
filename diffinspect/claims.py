@@ -88,14 +88,16 @@ def _full_strength(trial):
     return type(strength) in (int, float) and strength == 1
 
 
-def causal_site_statuses(causal: dict, candidates: list[dict], fields: tuple[str, ...]) -> dict:
+def causal_site_statuses(causal: dict, candidates: list[dict], fields: tuple[str, ...], *, gate: dict) -> dict:
     """Assign one status per site from a verified ``trace-causal`` result.
 
     ``causal`` must already have passed report validation, so every trial counted as supported
     carries its identity replay and matched random controls. A direction counts only when every
     full-strength trial for that site and direction was supported. One inconclusive or
     contradicting trial withholds the direction. Association-only candidates and sites that
-    could not be tested stay ``candidate (association)``.
+    could not be tested stay ``candidate (association)``. ``gate`` (from ``label_gate``) is
+    applied to each site before counts and overall are computed, so the aggregates can never
+    report a causal status the label source cannot support.
     """
     supported = set(causal.get("supported_trial_ids", ()))
     rows, order = {}, []
@@ -126,7 +128,7 @@ def causal_site_statuses(causal: dict, candidates: list[dict], fields: tuple[str
     for key in order:
         row = rows[key]
         passed = {d: v["tested"] > 0 and v["supported"] == v["tested"] for d, v in row["directions"].items()}
-        status = combine(passed["restoration"], passed["induction"])
+        status = cap(combine(passed["restoration"], passed["induction"]), gate)
         statuses.append({**row, "necessary": passed["restoration"], "sufficient": passed["induction"],
                          "status": status})
     return {"rule": ("A direction counts only when every full-strength trial for the site in that direction "
@@ -134,7 +136,8 @@ def causal_site_statuses(causal: dict, candidates: list[dict], fields: tuple[str
                      "necessity and induction tests sufficiency."),
             "sites": statuses,
             "counts": status_counts(statuses),
-            "overall": _overall(statuses)}
+            "overall": _overall(statuses),
+            "label_gate": gate}
 
 
 # Strongest first. Used only to pick a headline; every site keeps its own status.
