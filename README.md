@@ -65,9 +65,18 @@ The Colab notebook runs the shape fixture and two full-size U-Nets with their de
 
 ```sh
 diffinspect weight-patch --base fixture:planted --tuned fixture:planted/distributed --prompts examples/diffinspect/planted_prompts.jsonl --granularity module --out results/planted
+diffinspect weight-diff --base fixture:planted --tuned fixture:planted/distributed --out results/planted/weight_diff.json
+diffinspect verify-weights --patch results/planted/weight_patch.json
 ```
 
 Checkpoint runs label images with an automatic judge. A CLIP backend is built in and other backends plug in. `calibrate-judge` measures the judge against digest-bound human reviews (precision, recall and Cohen's kappa with bootstrap intervals). Until it reaches kappa 0.7 on at least 100 reviewed images, every causal status it supports is capped at candidate. [Judge and calibration](docs/judge.md)
+
+```sh
+diffinspect judge-labels --judge judges/clip-vit-l14.json --trace results/my-checkpoint/trace.json --out results/my-checkpoint/judge-labels.jsonl
+diffinspect calibrate-judge --judge judges/clip-vit-l14.json --reviews results/reviews.jsonl --images results/review-packet.zip --out results/judge-calibration.json
+```
+
+`localize` also accepts `--label-provider judge` with `--judge <config>`. Reports assign one status per site: `located (necessary+sufficient)`, `necessary only`, `sufficient only`, `distributed (minimal set)`, `candidate (association)` or `not found`. Only the first four are causal statuses, and each requires both intervention directions with passing controls as described above.
 
 ## Evidence and review
 
