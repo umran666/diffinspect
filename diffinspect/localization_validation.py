@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from datetime import datetime, timezone
 from itertools import product
+import math
 
 import numpy as np
 from scipy.stats import binomtest, rankdata
 
 from .comparison import _seed_controls
-from .localization import POSITIVE, effect_score, family_effects
+from .dossier import checksum
+from .localization import POSITIVE, _prompt_digest, effect_score, family_effects
 
 
 BOOTSTRAPS = 199
@@ -280,6 +283,57 @@ def _null_control(sites, top, cases):
                   null_evaluation_draws=len(evaluation), null_false_positive_draws=null_positive,
                   null_false_positive_rate=null_positive/len(evaluation))
     return result
+
+
+def capture_executions(trace):
+    """Identify recorded executions independently of JSON encoding, case names and sharding."""
+    if "cohort_assembly" in trace:
+        from .cohort_assembly import assembly_executions
+
+        return assembly_executions(trace)
+    window = None
+    stamps = [trace.get(key) for key in ("started_utc", "ended_utc")]
+    if all(isinstance(value, str) for value in stamps):
+        try:
+            times = [datetime.fromisoformat(stamp.replace("Z", "+00:00")) for stamp in stamps]
+            if all(t.utcoffset() is not None for t in times) and times[1] > times[0]:
+                window = checksum([t.astimezone(timezone.utc).isoformat() for t in times])
+        except (ValueError, OverflowError):
+            pass
+    rows = []
+    for run in trace["runs"]:
+        timing = run.get("timing_seconds") or {}
+        durations = [timing.get(arm) for arm in ("native", "capture")] if isinstance(timing, dict) else []
+        timed = len(durations) == 2 and all(type(v) in (int, float) and math.isfinite(v) and v > 0 for v in durations)
+        rows.append({"case_id": run["case_id"], "condition_sha256": checksum([_prompt_digest(run), run["seed"]]),
+                     "paired_timing_sha256": checksum(list(map(float, durations))) if timed else None,
+                     "capture_window_sha256": window})
+    return rows
+
+
+def execution_overlap(primary, replica=None):
+    """Compare timing receipts for repeated prompt–seed inputs; pixel equality is expected on genuine reruns."""
+    by_input = defaultdict(list)
+    if replica is not None:
+        for case in primary:
+            by_input[case["condition_sha256"]].append(case)
+    unresolved = None
+    for case in primary if replica is None else replica:
+        group = by_input[case["condition_sha256"]]
+        for earlier in group:
+            pair = [earlier["case_id"], case["case_id"]]
+            for field in ("paired_timing_sha256", "capture_window_sha256"):
+                if earlier.get(field) and case.get(field):
+                    if earlier[field] == case[field]:
+                        return "shared_recorded_case_execution", pair
+                    break
+            else:
+                unresolved = pair
+        if replica is None:
+            group.append(case)
+    if unresolved:
+        return "insufficient_execution_provenance", unresolved
+    return None, []
 
 
 def _replication(base, other, k):
