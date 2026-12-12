@@ -19,10 +19,12 @@ def trial(trial_id, direction, strength=1.0, site=SITE):
     return {"trial_id": trial_id, "direction": direction, "configured_strength": strength, "site": dict(site)}
 
 
-def statuses(trials, supported, candidates=(), ineligible=()):
+def statuses(trials, supported, candidates=(), ineligible=(), gate=None):
     causal = {"trials": trials, "supported_trial_ids": supported, "method": {"direction": "restoration"},
               "ineligible_candidates": list(ineligible)}
-    return claims.causal_site_statuses(causal, list(candidates), FIELDS)
+    if gate is None:
+        gate = claims.label_gate({"kind": "fixture"})
+    return claims.causal_site_statuses(causal, list(candidates), FIELDS, gate=gate)
 
 
 def test_combine_names_every_direction_pair():
@@ -83,6 +85,27 @@ def test_judge_gate_caps_causal_statuses_until_calibrated():
     assert claims.cap(claims.NOT_FOUND, weak) == claims.NOT_FOUND
     with pytest.raises(ValueError):
         claims.cap("probably located", good)
+
+
+def test_failed_gate_caps_rows_counts_and_overall():
+    both = [trial("r1", "restoration"), trial("i1", "induction")]
+    weak = claims.label_gate({"kind": "judge", "calibration": {"kappa": 0.9, "reviewed_images": 99}})
+    capped = statuses(both, ["r1", "i1"], gate=weak)
+    assert [r["status"] for r in capped["sites"]] == [claims.CANDIDATE]
+    assert capped["overall"] == claims.CANDIDATE
+    assert capped["counts"][claims.LOCATED] == 0
+    assert capped["counts"][claims.CANDIDATE] == 1
+    # A one-direction pass is capped the same way, in the aggregates too.
+    necessary_only = statuses([trial("r1", "restoration")], ["r1"], gate=weak)
+    assert necessary_only["sites"][0]["status"] == claims.CANDIDATE
+    assert necessary_only["overall"] == claims.CANDIDATE
+    assert necessary_only["counts"][claims.NECESSARY] == 0
+    # A calibrated judge gate leaves behavior unchanged.
+    good = claims.label_gate({"kind": "judge", "calibration": {"kappa": 0.7, "reviewed_images": 100}})
+    located = statuses(both, ["r1", "i1"], gate=good)
+    assert located["sites"][0]["status"] == claims.LOCATED
+    assert located["overall"] == claims.LOCATED
+    assert located["counts"][claims.LOCATED] == 1
 
 
 @pytest.fixture(scope="module")

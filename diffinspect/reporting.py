@@ -893,17 +893,14 @@ def _limits_markdown(limits):
 
 def _site_statuses(report, trace):
     from .adapters import ADAPTERS, causal_nomination
-    from .claims import cap, causal_site_statuses, label_gate
+    from .claims import causal_site_statuses, label_gate
 
     fields = ("module", "block", "stream", "noise_interval", "feature")
     causal = report.get("causal") or {}
     nominees = [{k: c.get(k) for k in fields} for c in report["dossier"]["ranked_candidates"]]
-    statuses = causal_site_statuses(causal, nominees, fields)
     kind = "fixture" if trace["validation_kind"] == "fixture" else "human"
     gate = label_gate({"kind": kind})
-    for row in statuses["sites"]:
-        row["status"] = cap(row["status"], gate)
-    statuses["label_gate"] = gate
+    statuses = causal_site_statuses(causal, nominees, fields, gate=gate)
     model = trace["model"]
     nomination = causal_nomination(model)
     tested = sorted({t["site"]["noise_interval"] for t in causal.get("trials", ())})
