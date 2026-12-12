@@ -168,8 +168,21 @@ def test_uncalibrated_judge_caps_patch_statuses(tmp_path):
                           granularity="block")
     assert {s["status"] for s in result["sites"]} == {claims.CANDIDATE}
     assert not result["labels"]["gate"]["passed"]
-    # The aggregate follows the capped sites: never "located" under a failed gate.
-    assert result["overall"]["status"] == claims.NOT_FOUND
+    # The aggregate follows the capped sites: candidate, never "located", under a failed gate.
+    assert result["overall"]["status"] == claims.CANDIDATE
+
+
+def test_overall_candidate_when_capped_and_not_found_without_evidence():
+    from diffinspect.weights import _overall
+
+    capped = {"group": "g", "status": claims.CANDIDATE}
+    assert _overall([capped], None, {"c1"}, ["g"])["status"] == claims.CANDIDATE
+    distributed_capped = {"status": claims.CANDIDATE, "set": ["a", "b"]}
+    assert _overall([], distributed_capped, {"c1"}, ["a"])["status"] == claims.CANDIDATE
+    # No site evidence at all: not found, matching causal_site_statuses on empty sites.
+    assert _overall([], None, {"c1"}, ["g"])["status"] == claims.NOT_FOUND
+    assert _overall([], None, set(), ["g"])["status"] == claims.NOT_FOUND
+    assert _overall([capped], None, {"c1"}, [])["status"] == claims.NOT_FOUND
 
 
 # ----------------------------------------------------------------- the Diffusers U-Net path on CPU

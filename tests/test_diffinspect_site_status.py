@@ -106,6 +106,10 @@ def test_failed_gate_caps_rows_counts_and_overall():
     assert located["sites"][0]["status"] == claims.LOCATED
     assert located["overall"] == claims.LOCATED
     assert located["counts"][claims.LOCATED] == 1
+    # No site evidence at all: not found even under a failed gate (matches weights overall).
+    empty = statuses([], [], gate=weak)
+    assert empty["overall"] == claims.NOT_FOUND
+    assert empty["counts"][claims.CANDIDATE] == 0
 
 
 @pytest.fixture(scope="module")
