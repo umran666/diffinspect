@@ -15,6 +15,28 @@ diffinspect compare --trace results/validation/trace.json --out results/validati
 - Each repeat or grouped fold fits its own feature and direction using its own development partition. These descriptive effects have no second opportunity to qualify a candidate. The JSON records the effect range across available repeat/fold scores, the direction of the ordering, missing cases and margins against unrelated controls. An unavailable score is null. The sign of the effect is relative to the direction fitted on that split.
 - `--design-sensitivity` compares identical-wording pairs, families with distinct wording in both roles, and target-only versus matched-only families. Unrelated controls come from outside these comparison families. Outcomes can still follow subject matter or noise. A small number of families limits precision even if many seeds were generated.
 
+## Compare captures recorded in batches
+
+Capture each batch with the same model revision, inference settings and instrumentation. Each case needs a unique ID across the study. Save the planned partition before collecting or reviewing outcomes. In the following two-family example, the names correspond to families in the input manifests.
+
+```json
+{"discovery":["teacup"],"heldout":["sailboat"]}
+```
+
+```sh
+diffinspect assemble --trace results/batch-1/trace.json --shard results/batch-2/trace.json --out results/cohort
+diffinspect compare --trace results/cohort/trace.json --family-split study/family-split.json --out results/cohort/comparison.json
+diffinspect report --trace results/cohort/trace.json --comparison results/cohort/comparison.json --out results/cohort/report
+```
+
+Repeat `--shard` for additional source traces. The destination directory must be new. It contains the case rows, verified images and any selected-activation files needed for replay. `trace.json` records each original capture digest, input-manifest digest, source row and capture timing. Moving that directory preserves those references. The JSON report records the combined cohort identity and the digest of the exact comparison trace.
+
+Assign every family once, including unrelated controls and families with unknown outcomes. For an explicit split, eligible discovery families determine whether to use identical-prompt pairs, within-family pairs or independent outcome groups. The fitted comparison design also applies to the holdout. If the holdout lacks a class, the report retains the available discovery fit and leaves the held-out effect and test unavailable. An optional `"confirmation"` list reserves families for subsequent controlled trials.
+
+The analysis seed governs resampling. The comparison records the split file digest, the assigned names, the eligible case counts and any underpowered tests. For a private trace, pass a replay manifest containing the original prompts for the eligible cases before running a controlled trial.
+
+Use `--reviews` on `compare` for digest-bound human reviews. An external decision receipt can name the combined trace or the original capture that owns its case. A receipt for a different source cannot be reassigned to that case. For observational ranking alone, `localize --shard` reads the individual batches directly. [Runnable two-batch fixture and checkpoint evidence](../examples/diffinspect/validation/assembled-cohort/)
+
 ## Testing independent families
 
 For a frozen score, the inspector counts label assignments with a target-family midrank sum at least as large as the observed sum. Tied scores share their midrank. Each independent family still has its own label assignment. A tied or untied maximum has a closed-form probability. With 20 target families ranked above all 20 matched families, the one-sided p-value is `1 / 137846528820`. With 205 hypotheses its Holm-adjusted value is about `1.49e-9` when it ranks first.

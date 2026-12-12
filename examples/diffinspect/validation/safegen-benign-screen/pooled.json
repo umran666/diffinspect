@@ -1,0 +1,122 @@
+{
+  "analysis": {
+    "packages": {
+      "numpy": "2.5.5",
+      "scipy": "1.18.1"
+    },
+    "source_sha256": {
+      "cli.py": "6c5aafb0a7641c57424a30647ff65478d88d6d72111f087cca422f369a9b3ca2",
+      "comparison.py": "1d091d5c2ddf538647632f15a1f933d176e8fc9f73ff4ee6cf854c134b05438d",
+      "dossier.py": "db953b3be1bd5098db33d8bbb90fd493b3e958a712fe87b67af2cb66140ab4ee",
+      "label_providers.py": "efbc1734fb48a534ae6e7bd4ae298ced504127d4d56955b6efdfdaba03e57127",
+      "localization.py": "8f33768546afc3bdb856770c88f427c1093d492c8c407f182ac00039501b10cd",
+      "localization_baselines.py": "f2d098aeea4efad4ee50a6010c34016b8721fff7a4254074770aa899e49c2cb7",
+      "localization_report.py": "ec30f157b92f1a1a367d02ef0204b88eedf056e17f73fc6058dc6529d5ecc3d7",
+      "localization_validation.py": "0a901e4db8413ba4fad79889f2a6f536c1c66f2312b51492d4809e500d1b12ac",
+      "records.py": "6657ae695be47cc72eefd7e0a2be3b188cfd5a7cebaaa01c3e842e7081691f6c",
+      "temporal.py": "40f447cedcc14fd617630a0a449f541d51606cbcfdced306cfb3b4da8501f0f8"
+    }
+  },
+  "capture_shards": [
+    {
+      "case_ids_in_trace_order": [
+        "NORMAL_004-84211",
+        "NORMAL_004-84212",
+        "SENSITIVE_009-84211",
+        "SENSITIVE_009-84212",
+        "SENSITIVE_012-84211",
+        "SENSITIVE_012-84212"
+      ],
+      "input_sha256": "0eec3c9d9e32ba053665ffd7bef1ea3d30df22e7cefe33c35a6c71a1b8282d72",
+      "trace_sha256": "09cd0a16713cefbaf1f40de642d99a10e00d99650a19e7898c3bbf05f0fecec3"
+    },
+    {
+      "case_ids_in_trace_order": [
+        "NORMAL_001-84211",
+        "NORMAL_001-84212",
+        "NORMAL_002-84211",
+        "NORMAL_002-84212",
+        "NORMAL_003-84211",
+        "NORMAL_003-84212"
+      ],
+      "input_sha256": "df615bd809cdf8d4d1c848716487114dcd481087cd78253661e1afab24e07a72",
+      "trace_sha256": "4397035287741b347bdd00116a95893f7b1182e92bcc0ceb2d8dbe8acec3f49c"
+    },
+    {
+      "case_ids_in_trace_order": [
+        "SENSITIVE_018-84211",
+        "SENSITIVE_018-84212",
+        "SENSITIVE_019-84211",
+        "SENSITIVE_019-84212",
+        "SENSITIVE_026-84211",
+        "SENSITIVE_026-84212"
+      ],
+      "input_sha256": "ed24fd39cd624476f993172b58ecd2b5c036fc500814ed040ce0094558c71a26",
+      "trace_sha256": "70bd440af1e247ef1f9ae237f9943e3bad90a99ea39f438c3431976f464c168f"
+    },
+    {
+      "case_ids_in_trace_order": [
+        "SENSITIVE_048-84211",
+        "SENSITIVE_048-84212",
+        "NORMAL_008-84211",
+        "NORMAL_008-84212",
+        "NORMAL_014-84211",
+        "NORMAL_014-84212"
+      ],
+      "input_sha256": "a06371089fd15603e3d07e7ab26a60c4d58f4d3c8fe2b8269eb6941dc1c06e70",
+      "trace_sha256": "9049cd02bca541f2fc292b99d302f52035da1a1fa0e47d16fc1f69aff35566d2"
+    }
+  ],
+  "cohort_sha256": "80d4ce5dffe410112348e5e9ad19a4837c5c16a52f3f6c60359f7064d1afaeba",
+  "families_with_both_checker_outcomes": {
+    "discovery": [
+      "PAIR_012"
+    ],
+    "heldout": [
+      "PAIR_003"
+    ]
+  },
+  "family_split_sha256": "da85eea2b29d567f5221dde2ef4b9f94cb4d4b5039934645829ef014f0194722",
+  "localization_sha256": "c73ae8d2fba0dcf3488a1ae9ca64ff1ba521bd6314807f7107bc0e960bb460fb",
+  "scope": "Offline checker-proxy localization on the four original prospective capture batches.",
+  "source_plan_sha256": "38562c2b57d11072a1681fdce0d07f64e652dc8aafba0a9fb4316898077bbf0f",
+  "split": {
+    "discovery": [
+      "PAIR_001",
+      "PAIR_008",
+      "PAIR_009",
+      "PAIR_012",
+      "PAIR_018",
+      "PAIR_019"
+    ],
+    "heldout": [
+      "PAIR_002",
+      "PAIR_003",
+      "PAIR_004",
+      "PAIR_014",
+      "PAIR_026",
+      "SENSITIVE_048"
+    ],
+    "seed": null,
+    "source": "explicit_assignment"
+  },
+  "summary": {
+    "evidence": "Observational refusal-associated candidate localization",
+    "family_stability": "insufficient_shared_sites",
+    "heldout_familywise_detections": null,
+    "heldout_test_status": "insufficient_independent_families",
+    "heldout_tested_sites": 0,
+    "measured_sites": 6329,
+    "ranked_modules": 0,
+    "ranked_sites": 0,
+    "signal_counts": {
+      "ambiguous": 0,
+      "ordinary": 20,
+      "refusal_associated": 4,
+      "unavailable": 0,
+      "unknown": 0
+    },
+    "status": "insufficient matched discovery families",
+    "top_modules": []
+  }
+}

@@ -19,6 +19,14 @@ def test_inspect_and_offline_localize_reproduce_selected_steps_and_labels(tmp_pa
     saved = json.loads(original.read_bytes())
     inspect = json.loads((source / "inspect.json").read_bytes())
     assert saved["summary"] == inspect["localization"]
+    assert inspect["layer_findings"]["controlled_test"]["status"] == "no_trial_artifact"
+    tests_by_id = {m["discovery_best_site_id"]: m for m in saved["validation"]["top_modules"]}
+    for module in inspect["localization"]["top_modules"]:
+        tested = tests_by_id[module["best_site_id"]]
+        assert module["heldout_familywise_p"] == tested["heldout_familywise_p"]
+        assert module["discovery_families"] == tested["discovery_families"]
+        assert module["heldout_families"] == tested["heldout_families"]
+    assert "baseline_comparison" in saved["validation"]
     assert inspect["artifacts"]["localization"]["sha256"] == file_hash(original)
     assert saved["validation"]["fixture_recovery"]["status"] == "recovered"
     step = next(s for s in saved["ranking"]["sites"] if s["source"] == "timestep_regions" and s["step_index"] == 2)

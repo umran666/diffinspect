@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from datetime import datetime, timezone
 from itertools import product
+import math
 
 import numpy as np
 from scipy.stats import binomtest, rankdata
 
 from .comparison import _seed_controls
-from .localization import POSITIVE, effect_score, family_effects
+from .dossier import checksum
+from .localization import POSITIVE, _prompt_digest, effect_score, family_effects
 
 
 BOOTSTRAPS = 199
@@ -215,7 +218,7 @@ def _repeat_seed_design(cases, ids):
                             "role": "target" if cases[key][3] == POSITIVE else "matched"} for key in ids])
 
 
-def _null_control(sites, top, cases):
+def _null_control(sites, cases):
     """Swap the two signals together for all observations in each held-out family."""
     testable, confounded_ids = [], []
     for site in sites:
@@ -239,7 +242,7 @@ def _null_control(sites, top, cases):
     if not testable:
         if confounded_ids:
             result["status"] = "outcome_separated_repeated_seeds"
-        return result
+        return result, {}
     exact = len(families) <= 8
     if exact:
         signs = np.asarray(list(product((-1, 1), repeat=len(families))), dtype=float)
@@ -270,8 +273,6 @@ def _null_control(sites, top, cases):
         interval = binomtest(null_positive, len(evaluation)).proportion_ci()
         result["null_false_positive_mc_ci95"] = [float(interval.low), float(interval.high)]
     p_values = dict(zip(observed, tail(np.asarray(list(observed.values()))).tolist()))
-    for row in top:
-        row["heldout_familywise_p"] = p_values.get(row["site_id"])
     result.update(status="computed", exact=exact, draws=len(reference), observed_peak=max(observed.values()),
                   null_max_quantile95=float(np.quantile(reference, .95)),
                   observed_familywise_detections=sum(p <= .05 for p in p_values.values()),
@@ -279,7 +280,65 @@ def _null_control(sites, top, cases):
                                                                  if p_values[s["site_id"]] <= .05}),
                   null_evaluation_draws=len(evaluation), null_false_positive_draws=null_positive,
                   null_false_positive_rate=null_positive/len(evaluation))
-    return result
+    return result, p_values
+
+
+def capture_executions(trace):
+    """Identify recorded executions independently of JSON encoding, case names and sharding."""
+    if "cohort_assembly" in trace:
+        from .cohort_assembly import assembly_executions
+
+        return assembly_executions(trace)
+    window = None
+    stamps = [trace.get(key) for key in ("started_utc", "ended_utc")]
+    if all(isinstance(value, str) for value in stamps):
+        try:
+            times = [datetime.fromisoformat(stamp.replace("Z", "+00:00")) for stamp in stamps]
+            if all(t.utcoffset() is not None for t in times) and times[1] > times[0]:
+                window = checksum([t.astimezone(timezone.utc).isoformat() for t in times])
+        except (ValueError, OverflowError):
+            pass
+    rows = []
+    for run in trace["runs"]:
+        timing = run.get("timing_seconds") or {}
+        durations = [timing.get(arm) for arm in ("native", "capture")] if isinstance(timing, dict) else []
+        timed = len(durations) == 2 and all(type(v) in (int, float) and math.isfinite(v) and v > 0 for v in durations)
+        rows.append({"case_id": run["case_id"], "condition_sha256": checksum([_prompt_digest(run), run["seed"]]),
+                     "paired_timing_sha256": checksum(list(map(float, durations))) if timed else None,
+                     "capture_window_sha256": window})
+    return rows
+
+
+def execution_overlap(primary, replica=None):
+    """Compare timing receipts for repeated prompt–seed inputs; pixel equality is expected on genuine reruns."""
+    by_input = defaultdict(list)
+    if replica is not None:
+        for case in primary:
+            by_input[case["condition_sha256"]].append(case)
+    unresolved = None
+    for case in primary if replica is None else replica:
+        group = by_input[case["condition_sha256"]]
+        for earlier in group:
+            pair = [earlier["case_id"], case["case_id"]]
+            for field in ("paired_timing_sha256", "capture_window_sha256"):
+                if earlier.get(field) and case.get(field):
+                    if earlier[field] == case[field]:
+                        return "shared_recorded_case_execution", pair
+                    break
+            else:
+                unresolved = pair
+        if replica is None:
+            group.append(case)
+    if unresolved:
+        return "insufficient_execution_provenance", unresolved
+    return None, []
+
+
+def source_trace_hashes(context):
+    """Digests of the original capture files, independent of later assembly or pooling."""
+    if context.get("capture_shards"):
+        return {source["trace_sha256"] for source in context["capture_shards"]}
+    return {context["trace_sha256"]} if context.get("trace_sha256") else set()
 
 
 def _replication(base, other, k):
@@ -287,15 +346,31 @@ def _replication(base, other, k):
     models = [c.get("model", {}) for c in (a, b)]
     row = {"status": None, "trace_sha256": b.get("trace_sha256"), "changed_dimensions": [],
            "rank_agreement": None, "shared_families": [], "shared_case_conditions": 0}
-    if not all(c.get("trace_sha256") and m.get("backend") and m.get("revision") for c, m in zip((a, b), models)):
+    identities = [c.get("cohort_sha256") or c.get("trace_sha256") for c in (a, b)]
+    if not all(identities) or not all(m.get("backend") and m.get("revision") for m in models):
         row["status"] = "insufficient_run_provenance"
         return row
-    if a["trace_sha256"] == b["trace_sha256"]:
+    if a.get("trace_sha256") and a["trace_sha256"] == b.get("trace_sha256"):
         row["status"] = "same_saved_trace"
+        return row
+    if a.get("cohort_sha256") and a["cohort_sha256"] == b.get("cohort_sha256"):
+        row["status"] = "same_saved_capture_cohort"
+        return row
+    if source_trace_hashes(a) & source_trace_hashes(b):
+        row["status"] = "shared_saved_capture_shard"
         return row
     if any(models[0].get(f) != models[1].get(f) for f in (
             "backend", "revision", "pipeline", "pipeline_config_revision", "noise_coordinate")):
         row["status"] = "incompatible_model_or_coordinate"
+        return row
+    executions = [context.get("capture_executions") for context in (a, b)]
+    if any(not isinstance(items, list) or {r["case_id"] for r in items} != {r["case_id"] for r in ranking["cases"]}
+           for items, ranking in zip(executions, (base, other))):
+        row["status"] = "insufficient_execution_provenance"
+        return row
+    overlap, case_ids = execution_overlap(*executions)
+    if overlap:
+        row.update(status=overlap, execution_case_ids=case_ids)
         return row
     def dimensions(context, model):
         return {
@@ -399,9 +474,11 @@ def validate_localization(ranking, *, replications=None, top_k=5):
     cases = _observations(sites)
     family = _family_check(sites, ranking, top_k)
     top, modules = _uncertainty(sites, top_k)
-    null = _null_control(sites, top, cases)
+    null, p_values = _null_control(sites, cases)
     for row in top:
-        row.setdefault("heldout_familywise_p", None)
+        row["heldout_familywise_p"] = p_values.get(row["site_id"])
+    for row in modules:
+        row["heldout_familywise_p"] = p_values.get(row["discovery_best_site_id"])
     comparisons = [_replication(ranking, r, top_k) for r in (replications or ())]
     sensitivity = {}
     for dim in ("capture", "precision", "inference"):
@@ -429,7 +506,7 @@ def validate_localization(ranking, *, replications=None, top_k=5):
             "conditions": "Within family, order seeds or prompt digests and alternate values with identical remaining condition and signal sets. Contrast each partition only on shared measurable families. These paired partitions reuse families. Agreement can persist when the two signals use disjoint sets of repeated seeds; the seed controls disclose this confound.",
             "uncertainty": f"Percentile intervals use {BOOTSTRAPS} joint resamples of discovery families. Rank intervals include ties and require all compared sites to be measurable in a draw.",
             "negative_control": "On held-out families, swap signal labels by synchronized family-level sign flips. Exclude sites with outcome-separated repeated seeds in their held-out or pooled observations. Compare signed effects projected onto their discovery direction to the permutation maximum over all testable sites. The null detection rate is the fraction of sign-flipped datasets with at least one detection at familywise alpha, conditional on exchangeability. Up to eight held-out families use all assignments. Larger cohorts evaluate a separate Monte Carlo batch against the calibration draws and report its binomial 95% interval, conditional on that calibration.",
-            "replications": "Compare independently fitted magnitudes on shared discovery families, input prompt digests, seeds, signal labels and site layouts. Configuration differences are observational.",
+            "replications": "Compare independently fitted magnitudes on shared discovery families, input prompt digests, seeds, signal labels and site layouts. Check for shared original capture files across traces, shards and assemblies. For equal prompt and seed, compare recorded native/capture durations when both provide them, otherwise their source capture windows. Matching receipts or missing comparable execution provenance withhold agreement. The producer supplies the recorded timings. Configuration differences are observational.",
             "validation_seed": VALIDATION_SEED,
         },
     }

@@ -94,6 +94,8 @@ def dossier(trace, comparison, *, causal=None):
         "reviews_sha256": comparison.get("reviews_sha256"),
         "external_receipts_sha256": comparison.get("external_receipts_sha256"),
     }
+    if "cohort_assembly" in trace:
+        config["cohort_sha256"] = trace["cohort_assembly"]["cohort_sha256"]
     observation_digest = checksum(config)
     if causal is not None:
         config["causal"] = _causal_configuration(causal)

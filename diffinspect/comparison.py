@@ -114,7 +114,7 @@ def _split(runs, eligible, seed):
     return {"development": sorted(development), "heldout": sorted(heldout), "seed": seed}
 
 
-def _design(eligible, requested=None):
+def _design(eligible, requested=None, *, distinct_wording=False):
     by_family = defaultdict(lambda: defaultdict(set))
     for row in eligible:
         by_family[row["family"]][row["role"]].add(row["prompt"])
@@ -139,7 +139,7 @@ def _design(eligible, requested=None):
             return row["prompt"] in shared[row["family"]]
         if mode == "independent_families":
             return row["family"] not in paired
-        if requested == "within_family_pairs":
+        if distinct_wording and mode == "within_family_pairs":
             # For the sensitivity analysis use distinct wording in both roles.
             return row["family"] in distinct_pairs and row["prompt"] not in shared[row["family"]]
         return row["family"] in paired
@@ -326,21 +326,25 @@ def _evaluate(record, development, heldout, mode, seed, scalar_features=FEATURES
               bootstrap=0, inference=True):
     paired = mode != "independent_families"
     train = development.effects(paired)
-    test = heldout.effects(paired)
-    if train is None or test is None:
-        record["reason"] = "A split lacks both outcome classes or complete pairs."
+    if train is None:
+        record["reason"] = "Development lacks both outcome classes or complete pairs."
         return
     if record["feature"] in VECTOR_FEATURES:
         # Scores are cosine projections on a signed direction already fitted on development.
         j, direction = 0, 1
     else:
-        j = int(np.argmax(np.abs(train)))
+        j = _best_scalar(train)
         direction = 1 if train[j] >= 0 else -1
         record.update(feature=scalar_features[j], direction=direction)
+    record["development_effect"] = float(direction * train[j])
+    test = heldout.effects(paired)
+    if test is None:
+        record["reason"] = "The holdout lacks both outcome classes or complete pairs."
+        return
     effect = float(direction * test[j])
     target = direction * heldout.target[:, j]
     matched = direction * heldout.matched[:, j]
-    record.update(development_effect=float(direction * train[j]), heldout_effect=effect)
+    record["heldout_effect"] = effect
     if len(heldout.unrelated):
         unrelated = direction * heldout.unrelated[:, j]
         record["controls"].update(
@@ -516,13 +520,23 @@ def _subspace_records(captured, development, heldout, mode, selected_ids, seed, 
     return records
 
 
-def _capture_tables(rows, eligible_ids):
-    observed = [item for row in rows for item in row.get("regions", [])]
+def _best_scalar(effects):
+    return int(np.argmax(np.abs(effects)))
+
+
+def _finite_scalar(value):
+    return isinstance(value, (int, float)) and math.isfinite(value)
+
+
+def _capture_tables(rows, eligible_ids, *, schema_families=None):
+    observed = [item for row in rows if schema_families is None or row["family"] in schema_families
+                for item in row.get("regions", [])]
     scalar_features = FEATURES
     if observed and all("minimum" in item and "maximum" in item for item in observed):
         scalar_features += ("minimum", "maximum")
     captured = defaultdict(dict)
     vector_captures = defaultdict(dict)
+    incomplete_scalars = defaultdict(dict)
     for row in rows:
         per_interval = defaultdict(list)
         for item in row.get("regions", []):
@@ -530,33 +544,44 @@ def _capture_tables(rows, eligible_ids):
             per_interval[key].append(item)
         for key, observations in per_interval.items():
             values = [[item.get(f) for f in scalar_features] for item in observations]
-            finite = all(
-                isinstance(x, (int, float)) and math.isfinite(x)
-                for observation in values
-                for x in observation
-            )
+            finite = all(_finite_scalar(value) for observation in values for value in observation)
             captured[key][row["case_id"]] = np.mean(values, axis=0) if finite else None
+            if not finite and schema_families is not None and row["case_id"] in eligible_ids:
+                # A usable statistic must be finite on every recorded step in the interval.
+                incomplete_scalars[key][row["case_id"]] = [
+                    np.mean(column) if all(map(_finite_scalar, column)) else np.nan for column in zip(*values)
+                ]
             for feature in VECTOR_FEATURES:
                 if any(feature in item for item in observations):
                     vector_captures[key, feature][row["case_id"]] = (
                         _vector_capture(observations, feature) if row["case_id"] in eligible_ids else None
                     )
-    return scalar_features, captured, vector_captures
+    return scalar_features, captured, vector_captures, incomplete_scalars
 
 
 def _fit(tables, selected, mode, split, bootstrap=0, inference=True):
-    scalar_features, captured, vector_captures = tables
-    seed = split["seed"]
+    scalar_features, captured, vector_captures, incomplete_scalars = tables
+    seed = split.get("analysis_seed", split["seed"])
     development_ids = set(split["development"])
     heldout_ids = set(split["heldout"])
     development = [r for r in selected if r["family"] in development_ids]
     heldout = [r for r in selected if r["family"] in heldout_ids]
+    heldout_case_ids = {row["case_id"] for row in heldout}
     selected_ids = {r["case_id"] for r in development + heldout}
 
     records = []
     for key, cases in sorted(captured.items()):
         features = {k: v for k, v in cases.items() if k in selected_ids and v is not None}
         train = _cohort(development, features, mode, width=len(scalar_features))
+        partial = incomplete_scalars.get(key)
+        if partial:
+            effects = train.effects(mode != "independent_families")
+            if effects is not None:
+                # Training compares features on common support. At evaluation only the
+                # frozen feature needs to be present; never substitute a different one.
+                winner = _best_scalar(effects)
+                features.update((case, values) for case, values in partial.items()
+                                if case in heldout_case_ids and np.isfinite(values[winner]))
         test = _cohort(heldout, features, mode, width=len(scalar_features))
         record = _record(key, cases, features, mode, selected_ids, train, test)
         _evaluate(record, train, test, mode, seed, scalar_features, bootstrap, inference)
@@ -568,12 +593,13 @@ def _fit(tables, selected, mode, split, bootstrap=0, inference=True):
 
 def compare_runs(runs: list[dict], *, seed: int = 17, repeat_split_seeds=(),
                  group_folds=0, confirmation_fraction=0.0, family_bootstrap=0,
-                 design_sensitivity=False) -> dict:
+                 design_sensitivity=False, family_split=None) -> dict:
     """Fit on development families, evaluate the primary holdout once, then run diagnostics."""
-    from .family_validation import diagnose, reserve, validate_design
+    from .family_validation import diagnose, explicit_family_split, reserve, validate_design
 
     repeats = tuple(repeat_split_seeds)
-    validate_design(seed, repeats, group_folds, confirmation_fraction, family_bootstrap)
+    validate_design(seed, repeats, group_folds, confirmation_fraction, family_bootstrap,
+                    explicit_split=family_split is not None)
     rows = sorted(runs, key=lambda r: r["case_id"])
     if len({r["case_id"] for r in rows}) != len(rows):
         raise ValueError("case_id must be unique within a comparison")
@@ -583,7 +609,16 @@ def compare_runs(runs: list[dict], *, seed: int = 17, repeat_split_seeds=(),
         if prompts.setdefault(prompt, row["family"]) != row["family"]:
             raise ValueError("The same normalized prompt appears in different families")
     # Reserve using family IDs alone, before accessing outcomes or capture contents.
-    confirmation = reserve(rows, confirmation_fraction, seed)
+    if family_split is None:
+        split = None
+        confirmation = reserve(rows, confirmation_fraction, seed)
+    else:
+        if confirmation_fraction:
+            raise ValueError("Select either an explicit family split or a confirmation fraction.")
+        split = explicit_family_split(family_split, {r["family"] for r in rows}, allow_confirmation=True)
+        split["development"] = split.pop("discovery")
+        split["analysis_seed"] = seed
+        confirmation = set(split.get("confirmation", ()))
     discovery = [r for r in rows if r["family"] not in confirmation]
     eligible, exclusions = [], {}
     for row in discovery:
@@ -592,12 +627,18 @@ def compare_runs(runs: list[dict], *, seed: int = 17, repeat_split_seeds=(),
             exclusions[row["case_id"]] = reason
         else:
             eligible.append(row)
-    mode, selected = _design(eligible)
-    split = _split(discovery, selected, seed)
-    if confirmation_fraction:
-        split["confirmation"] = sorted(confirmation)
+    if split is None:
+        mode, selected = _design(eligible)
+        split = _split(discovery, selected, seed)
+        if confirmation_fraction:
+            split["confirmation"] = sorted(confirmation)
+    else:
+        development_families = set(split["development"])
+        mode, _ = _design([row for row in eligible if row["family"] in development_families])
+        _, selected = _design(eligible, mode)
     selected_ids = {r["case_id"] for r in selected}
-    tables = _capture_tables(discovery, {r["case_id"] for r in eligible})
+    schema_families = set(split["development"]) if split.get("source") == "explicit_assignment" else None
+    tables = _capture_tables(discovery, {r["case_id"] for r in eligible}, schema_families=schema_families)
     scalar_features = tables[0]
     records, subspaces = _fit(tables, selected, mode, split, family_bootstrap)
     seed_controls = _seed_controls(selected)
@@ -618,6 +659,8 @@ def compare_runs(runs: list[dict], *, seed: int = 17, repeat_split_seeds=(),
         },
         "method": {
             "design": mode,
+            "design_selection": ("eligible discovery families" if family_split is not None
+                                 else "eligible families before the role-stratified split"),
             "features_considered": list(scalar_features),
             "matching": "Prioritize identical prompt text with both outcomes, then paired families, then independent families. Case IDs omitted by this design are listed under eligibility.",
             "selection": "Largest absolute development concordance selects the feature and direction. Ties prefer mean.",

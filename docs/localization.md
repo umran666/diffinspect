@@ -46,6 +46,24 @@ Each distinct seed contributes once per prompt after repeats are averaged. Withi
 
 The discovery score is the norm of the mean discovery-family contrast. The held-out score is the signed projection of the held-out mean onto that fixed discovery direction. Negative values indicate reversal. Modules are ordered by their strongest discovery site. A rank requires two matched discovery families. Sites with fewer than four matched families in either split carry a low-sample or insufficient-data status. The descriptive 95% intervals use family projections and are unadjusted for selecting sites. See `ranking.seed_controls`, `excluded_cases`, `unmeasured_modules`, per-site coverage, and `detail_coverage` for confounds or missing evidence.
 
+`summary.top_modules` includes the exact module and block, stream, available step and timestep, independent family counts, held-out interval and familywise permutation p-value. A `null` p-value means the held-out test was unavailable. The summary gives the number of testable sites and the number of detections. An ordered discovery list can accompany zero detections.
+
+`validation.baseline_comparison` ranks modules three ways on the same measurement cells and discovery cases. It compares the full set of features with a one-dimensional RMS contrast and mean RMS magnitude. The report gives each method's winning site per module, tie bounds and, for the known fixture, its exact source rank. A held-out support mismatch withholds the affected held-out score. Selecting every candidate at a top-k cutoff provides no evidence of discrimination. [Measured comparison](../examples/diffinspect/validation/0.6.0/)
+
+## Analyze several capture batches as one study
+
+Use `--shard` for batches of distinct cases captured on the same checkpoint with matching inference, capture and runtime configuration. The offline command verifies each batch's images and selected-activation files in its original directory, then fits one ranking across all batches. Each case is bound to its original trace digest and row order in `ranking.context.capture_shards`. Reusing a constituent capture as a replication yields `shared_saved_capture_shard`. The analyzer also checks per-case execution timings and recorded capture windows for repeated prompt–seed inputs. This catches reserialized copies and can distinguish independently timed reruns with identical pixels. Missing comparable execution evidence leaves the replication unassessed.
+
+To supply the study's planned partition, save a JSON object like `{"discovery":["a","b"],"heldout":["c","d"]}` with the actual family names. Assign every primary family exactly once, including controls and families with unknown outcomes. Choose the partition before reviewing outputs and preserve its original timestamp and digest. The CLI records the assignment and file digest. The flag alone cannot verify when you chose it. An independent replication can cover a subset of those families. Each keeps its original partition.
+
+```sh
+diffinspect localize --trace results/batch-1/trace.json --shard results/batch-2/trace.json --family-split study/family-split.json --out results/study.json
+```
+
+Use `--label-provider human --reviews reviews.jsonl` with a combined set of digest-bound visual ratings to analyze reviewed outcomes. The default checkpoint provider analyzes public checker decisions. [Prospective SafeGen run and frozen family assignment](../examples/diffinspect/validation/safegen-benign-screen/)
+
+An assembled trace also works with `localize`. Its context identifies both the portable trace file and the original capture digests. A replication that shares a source with the primary analysis has no independent rank-agreement score. Use the strict comparison workflow for a report containing reviewed outcomes, reserved confirmation families and controlled trials. [Assemble, compare and report](family-validation.md#compare-captures-recorded-in-batches)
+
 ## Check ranking reliability
 
 `validation.family_stability` compares independently fitted rankings on disjoint families using Spearman correlation and top-k overlap. Both metrics include site and module results. Ties receive midranks and fractional membership at a top-k boundary. The overlap uses at most one fewer than the number of shared sites or modules. `seed_stability` and `wording_stability` compare variant groups within families while holding the other condition and signal mix fixed. They require matched repeats. A flat ranking has no informative rank correlation.

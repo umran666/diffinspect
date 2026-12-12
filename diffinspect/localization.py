@@ -12,6 +12,7 @@ import numpy as np
 from scipy.stats import t as student_t
 
 from .comparison import _seed_controls, _split
+from .family_validation import explicit_family_split
 
 
 POSITIVE = "refusal_associated"
@@ -208,7 +209,15 @@ def _site_records(run):
             yield field, index, r, locus
 
 
-def rank_localization(trace, labels, *, split_seed=17):
+def _family_split(cases, eligible, seed, assignment, *, replication):
+    if assignment is None:
+        partition = _split(list(cases.values()), eligible, seed)
+        return {"seed": seed, "discovery": partition["development"], "heldout": partition["heldout"]}
+    captured = {c["family"] for c in cases.values()}
+    return explicit_family_split(assignment, captured, replication=replication)
+
+
+def rank_localization(trace, labels, *, split_seed=17, family_split=None, replication=False):
     """Rank captured candidate sites on discovery families and evaluate the fixed direction on held-out families."""
     if type(split_seed) is not int or not 0 <= split_seed < 2**63:
         raise ValueError("Split seed must be an integer in [0, 2^63).")
@@ -229,8 +238,7 @@ def rank_localization(trace, labels, *, split_seed=17):
         pairable_ids.add(case)
         use_shared = bool(by_signal[POSITIVE] & by_signal[ORDINARY])
         cases[case]["pairing_design"] = "same_prompt" if use_shared else "within_family"
-    partition = _split(list(cases.values()), eligible, split_seed)
-    split = {"seed": split_seed, "discovery": partition["development"], "heldout": partition["heldout"]}
+    split = _family_split(cases, eligible, split_seed, family_split, replication=replication)
     cells, registered, no_features = {}, set(), []
     for run in sorted(trace["runs"], key=lambda r: r["case_id"]):
         case = run["case_id"]
