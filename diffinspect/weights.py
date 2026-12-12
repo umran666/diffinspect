@@ -697,6 +697,10 @@ def _overall(sites, distributed, informative, changed):
     if partial:
         return {"status": partial[0]["status"], "groups": [s["group"] for s in partial],
                 "reason": "Some groups passed one direction only. No group or minimal set passed both."}
+    if any(s["status"] == claims.CANDIDATE for s in sites) or (
+            distributed and distributed["status"] == claims.CANDIDATE):
+        return {"status": claims.CANDIDATE,
+                "reason": "Sites were tested but capped at candidate by the label gate."}
     return {"status": claims.NOT_FOUND,
             "reason": "No changed group or minimal set of groups passed both causal directions with controls."}
 
