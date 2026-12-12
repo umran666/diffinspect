@@ -49,6 +49,14 @@ On Colab T4, the inspector reproduced all ten cases across full-size SD v1.4 and
 
 The Colab notebook runs the shape fixture and two full-size U-Nets with their declared output checkers. PixArt-α supports observation in Stage 1. The guide covers Modal, checkpoint selection, outcome reviews, layer filters, and the limits of causal attribution. [Colab notebook](https://colab.research.google.com/github/umran666/diffinspect/blob/main/examples/diffinspect/two_stage_colab.ipynb) · [CLI guide](docs/diffinspect.md)
 
+## Compare a safety-tuned model with its base
+
+`weight-diff` ranks the modules whose weights changed between a base checkpoint and its safety-tuned version. That ranking is an association. `weight-patch` then copies each changed group between the two models in both directions from identical noise, with identity, random-group and norm-matched random controls. A group is reported as located only when restoring its base weights removes the refusal and copying its tuned weights into the base model causes it. On the planted CPU fixture, it recovers the single planted module, the three-module distributed set and the null model's absence of any site. [Weight comparison and patching](docs/weight-patching.md)
+
+```sh
+diffinspect weight-patch --base fixture:planted --tuned fixture:planted/distributed --prompts examples/diffinspect/planted_prompts.jsonl --granularity module --out results/planted
+```
+
 ## Evidence and review
 
 Version 0.5.3 records each observable stage's phase in the per-layer JSON and groups the Markdown findings by phase. It traced both attention paths in a published tiny SD3.5 checkpoint. On one 16 × 16 CPU case, 437 of 506 registered modules ran and the captured run reproduced the native raw output and delivered pixels exactly. Full-size SD3.5 behavior remains unverified. [Tiny SD3.5 checkpoint and smoke results](examples/diffinspect/validation/0.5.3/)

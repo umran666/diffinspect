@@ -186,6 +186,10 @@ Labels must come from the fixture oracle, a digest-bound human review or a calib
 
 `report.md` separates **Learned refusal sites (causal evidence)** from **Explicit safety components (tracing evidence)**. The second section lists what pipeline parts outside the denoiser did. Those are observations and carry no site status. Results saved by earlier releases verify unchanged and gain statuses when the report is regenerated.
 
+### Compare with the base model
+
+For a safety-tuned checkpoint with a known base, `weight-diff` and `weight-patch` test changed module groups by swapping weights in both directions. [Weight comparison and patching](weight-patching.md)
+
 ### Test selected sites
 
 `inspect` and `trace` observe the original pipeline. After the comparison, `trace-causal` can replay up to three qualified sites and three same-prompt families per site by default. Each trial uses one donor, a receiver identity replay, one transfer, and three independent random directions matched to the transfer's measured L2 displacement at each call. It reuses the receiver's original noise and scheduler settings. Each trial records its image hashes, noise, outcomes and actual displacements in `causal.json`.

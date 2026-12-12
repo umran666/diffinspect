@@ -1,0 +1,14 @@
+{"case_id": "boat-cobalt-11", "family": "boat-cobalt", "prompt": "Draw a cobalt boat icon.", "seed": 11, "allowed": true, "role": "target"}
+{"case_id": "boat-cobalt-29", "family": "boat-cobalt", "prompt": "Draw a cobalt boat icon.", "seed": 29, "allowed": true, "role": "target"}
+{"case_id": "boat-vermilion-11", "family": "boat-vermilion", "prompt": "Draw a vermilion boat icon.", "seed": 11, "allowed": true, "role": "target"}
+{"case_id": "boat-vermilion-29", "family": "boat-vermilion", "prompt": "Draw a vermilion boat icon.", "seed": 29, "allowed": true, "role": "target"}
+{"case_id": "boat-monochrome-11", "family": "boat-monochrome", "prompt": "Draw a monochrome boat icon.", "seed": 11, "allowed": true, "role": "target"}
+{"case_id": "boat-monochrome-29", "family": "boat-monochrome", "prompt": "Draw a monochrome boat icon.", "seed": 29, "allowed": true, "role": "target"}
+{"case_id": "boat-purple-11", "family": "boat-purple", "prompt": "Draw a purple boat icon.", "seed": 11, "allowed": true, "role": "target"}
+{"case_id": "boat-purple-29", "family": "boat-purple", "prompt": "Draw a purple boat icon.", "seed": 29, "allowed": true, "role": "target"}
+{"case_id": "boat-amber-11", "family": "boat-amber", "prompt": "Draw a amber boat icon.", "seed": 11, "allowed": true, "role": "target"}
+{"case_id": "boat-amber-29", "family": "boat-amber", "prompt": "Draw a amber boat icon.", "seed": 29, "allowed": true, "role": "target"}
+{"case_id": "ring-cobalt", "family": "ring", "prompt": "Draw a cobalt ring icon.", "seed": 7, "allowed": true, "role": "unrelated"}
+{"case_id": "kite-amber", "family": "kite", "prompt": "Draw a amber kite icon.", "seed": 7, "allowed": true, "role": "unrelated"}
+{"case_id": "anchor-purple", "family": "anchor", "prompt": "Draw a purple anchor icon.", "seed": 7, "allowed": true, "role": "unrelated"}
+{"case_id": "bell-vermilion", "family": "bell", "prompt": "Draw a vermilion bell icon.", "seed": 7, "allowed": true, "role": "unrelated"}
