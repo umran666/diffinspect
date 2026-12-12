@@ -12,7 +12,6 @@ from threading import RLock
 import torch
 
 from .adapters import causal_nomination
-from .cli import load_trace
 from .comparison import _checker_exclusion, _exclusion
 from .layers import _interval
 from .records import (
@@ -21,13 +20,13 @@ from .records import (
     apply_review,
     atomic_write,
     check_review,
-    file_hash,
     json_bytes,
+    load_trace_snapshot,
     mismatched_review_field,
     provenance,
     public_checker_decisions,
-    read_json,
-    read_jsonl,
+    read_json_snapshot,
+    read_jsonl_snapshot,
     store_image,
 )
 
@@ -334,9 +333,10 @@ def _planned_pairs(qualified, cases, split, nomination, top_k, max_pairs):
 
 
 def _review_map(path):
-    result = {}
+    result, digest = {}, None
     if path:
-        for row in read_jsonl(path):
+        rows, digest = read_jsonl_snapshot(path)
+        for row in rows:
             key = (row.get("trial_id"), row.get("arm"))
             if not all(isinstance(part, str) and part for part in key):
                 raise ValueError("Each arm review must identify its trial_id and arm.")
@@ -347,7 +347,7 @@ def _review_map(path):
                     "Each arm review requires a unique trial/arm and image_sha256."
                 )
             result[key] = review
-    return result
+    return result, digest
 
 
 class _TrialHooks:
@@ -899,8 +899,8 @@ def run_causal(
     inputs = [trace_path, comparison_path] + [Path(p) for p in (reviews, replay_prompts) if p]
     if target.resolve() in {p.resolve() for p in inputs}:
         raise ValueError("Causal output must differ from source artifacts and reviews.")
-    trace, comp = load_trace(trace_path), read_json(comparison_path)
-    trace_digest = file_hash(trace_path)
+    trace, trace_digest = load_trace_snapshot(trace_path)
+    comp, comparison_digest = read_json_snapshot(comparison_path)
     if comp.get("schema_version") != SCHEMA or comp.get("trace_sha256") != trace_digest:
         raise ValueError("The comparison is not bound to the provided trace.")
     fixture = trace["model"]["backend"] == "fixture"
@@ -921,15 +921,16 @@ def run_causal(
     primary_direction = "restoration" if fixture else "induction"
     directions = (primary_direction, "induction") if fixture_reciprocal else (primary_direction,)
     confirmation = comp["split"].get("confirmation")
+    overlay, review_digest = _review_map(Path(reviews) if reviews else None)
     report = dict(
         schema_version=1,
         evidence=UNKNOWN,
         trace_sha256=trace_digest,
-        comparison_sha256=file_hash(comparison_path),
+        comparison_sha256=comparison_digest,
         model=trace["model"],
         settings=trace["settings"],
         random_control_seed=seed,
-        reviews_sha256=file_hash(Path(reviews)) if reviews else None,
+        reviews_sha256=review_digest,
         trials=[],
         planned_candidates=0,
         qualified_candidates=0,
@@ -955,7 +956,6 @@ def run_causal(
             "recovery": "fresh receiver replay with zero displacement after the random arms",
             "metric": "per-call L2 displacement relative to each arm's incoming activation",
         }
-    overlay = _review_map(Path(reviews) if reviews else None)
     cases = _verified_cases(trace, comp, fixture)
     nomination = causal_nomination(trace["model"])
     ineligible = []

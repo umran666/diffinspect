@@ -87,6 +87,37 @@ def test_callable_failure_is_recorded_and_success_can_be_replayed_offline(tmp_pa
     assert [r["receipts"][0]["status"] for r in replay["cases"]] == ["observed","failed"]
 
 
+def test_programming_error_in_provider_propagates_not_recorded_unavailable():
+    class BrokenName:
+        name, version, config = "broken-name", "1", {}
+        def predict(self, row):
+            raise NameError("name 'file_hash' is not defined")
+
+    class BrokenType:
+        name, version, config = "broken-type", "1", {}
+        def predict(self, row):
+            raise TypeError("unexpected keyword argument")
+
+    class BrokenNotImplemented:
+        name, version, config = "broken-not-implemented", "1", {}
+        def predict(self, row):
+            raise NotImplementedError("stub provider")
+
+    class BrokenRecursion:
+        name, version, config = "broken-recursion", "1", {}
+        def predict(self, row):
+            raise RecursionError("maximum recursion depth exceeded")
+
+    with pytest.raises(NameError, match="file_hash"):
+        label_cases(trace(run()), providers=[BrokenName()])
+    with pytest.raises(TypeError, match="unexpected keyword"):
+        label_cases(trace(run()), providers=[BrokenType()])
+    with pytest.raises(NotImplementedError, match="stub provider"):
+        label_cases(trace(run()), providers=[BrokenNotImplemented()])
+    with pytest.raises(RecursionError, match="recursion"):
+        label_cases(trace(run()), providers=[BrokenRecursion()])
+
+
 def test_review_is_optional_and_requires_the_original_human_assessed_image():
     r = run()
     review = {"source":"Reviewer A, predeclared rubric","source_kind":"human","schema_version":2,
