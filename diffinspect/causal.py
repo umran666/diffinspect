@@ -900,6 +900,10 @@ def run_causal(
     if target.resolve() in {p.resolve() for p in inputs}:
         raise ValueError("Causal output must differ from source artifacts and reviews.")
     trace, trace_digest = load_trace_snapshot(trace_path)
+    if "cohort_assembly" in trace:
+        from .cohort_assembly import verify_assembly
+
+        verify_assembly(trace)
     comp, comparison_digest = read_json_snapshot(comparison_path)
     if comp.get("schema_version") != SCHEMA or comp.get("trace_sha256") != trace_digest:
         raise ValueError("The comparison is not bound to the provided trace.")

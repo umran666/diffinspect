@@ -98,13 +98,27 @@ def _read_shard(path):
     return digest, path.parent, trace
 
 
+_TRACE_CONFIGURATION_FIELDS = ("validation_kind", "model", "settings", "filters", "inventory", "prompt_storage")
+_CODE_CONFIGURATION_FIELDS = ("code.source_tree_sha256", "code.packages", "code.platform",
+                              "code.python", "code.torch_threads")
+
+
+def _configuration_differences(expected, actual):
+    differences = [name for name, want, got in zip(_TRACE_CONFIGURATION_FIELDS, expected[0], actual[0]) if want != got]
+    differences += [name for name, want, got in zip(_CODE_CONFIGURATION_FIELDS, expected[1], actual[1]) if want != got]
+    return differences
+
+
 def _collect_shards(paths):
     shards = sorted((_read_shard(path) for path in paths), key=lambda shard: shard[0])
     expected = _capture_configuration(shards[0][2])
     executions, case_ids, prompt_families = [], set(), {}
     for _, _, shard in shards:
-        if _capture_configuration(shard) != expected:
-            raise ValueError("Capture shards differ in checkpoint, runtime or capture configuration.")
+        configuration = _capture_configuration(shard)
+        if configuration != expected:
+            differences = _configuration_differences(expected, configuration)
+            raise ValueError("Capture shards differ in checkpoint, runtime or capture configuration: "
+                             f"{', '.join(differences)} must match exactly across shards.")
         for row in shard["runs"]:
             case_id = row["case_id"]
             if not isinstance(case_id, str) or not case_id.strip() or case_id in case_ids:

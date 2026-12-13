@@ -138,7 +138,12 @@ def trace(args):
 def load_trace(path):
     from .records import load_trace_snapshot
 
-    return load_trace_snapshot(path)[0]
+    data, _ = load_trace_snapshot(path)
+    if "cohort_assembly" in data:
+        from .cohort_assembly import verify_assembly
+
+        verify_assembly(data)
+    return data
 
 
 def _apply_reviews(data, reviews):
