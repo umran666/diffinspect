@@ -178,7 +178,8 @@ def _comparison(data, trace_path, reviews, seed, *, external_receipts=None, **an
 
     _apply_reviews(data, reviews)
     trace_digest = file_hash(trace_path)
-    external_digest = attach_receipts(external_receipts, trace_digest, data["runs"])
+    external_digest = attach_receipts(external_receipts, trace_digest, data["runs"],
+                                      origins=data.get("cohort_assembly", {}).get("rows", ()))
     result = compare_runs(data["runs"], seed=seed, **analysis_options)
     result.update(
         schema_version=SCHEMA,
@@ -454,12 +455,24 @@ def judge_labels_cmd(args):
     return 0
 
 
+def assemble(args):
+    from .cohort_assembly import assemble_cohort
+
+    print(assemble_cohort([args.trace, *args.shard], args.out).resolve())
+    return 0
+
+
 def parser():
     top = argparse.ArgumentParser(prog="diffinspect", description=__doc__)
     cmds = top.add_subparsers(dest="command", required=True)
     inv = cmds.add_parser("inventory", help="list configured pipeline components")
     tr = cmds.add_parser("trace", help="pair native inference with read-only activation capture")
     ins = cmds.add_parser("inspect", help="inspect every registered layer and write JSON")
+    assembly = cmds.add_parser("assemble", help="combine compatible verified capture batches into a portable trace")
+    assembly.add_argument("--trace", required=True, type=Path, help="first source trace.json")
+    assembly.add_argument("--shard", required=True, action="append", type=Path, metavar="TRACE",
+                          help="another source trace.json (repeatable)")
+    assembly.add_argument("--out", required=True, type=Path, help="new output directory for trace.json and its artifacts")
     loc = cmds.add_parser("localize", help="rank refusal-associated sites from a saved trace and measure reliability")
     loc.add_argument("--trace", required=True, type=Path, help="verified trace.json with its images and selected activations")
     loc.add_argument("--out", required=True, type=Path, help="localization JSON file")
@@ -655,6 +668,7 @@ def parser():
         (jl, judge_labels_cmd),
         (inv, inventory),
         (tr, trace),
+        (assembly, assemble),
         (ins, inspect_model),
         (loc, localize),
         (cmp, compare),
