@@ -218,6 +218,25 @@ def _repeat_seed_design(cases, ids):
                             "role": "target" if cases[key][3] == POSITIVE else "matched"} for key in ids])
 
 
+def _power_floor(heldout_families, exact, draws):
+    """Smallest familywise p achievable for one site in this design.
+
+    Exact enumeration: one favourable sign assignment out of 2^n. Monte Carlo:
+    the +1 smoothing of the tail estimate bounds p below by 1/(draws + 1).
+    """
+    if exact:
+        return 1 / 2 ** heldout_families
+    return 1 / (draws + 1)
+
+
+def _validation_label(p_value, floor):
+    if floor > .05:
+        return "underpowered"
+    if p_value is None:
+        return "not assessable"
+    return "significant" if p_value <= .05 else "not significant"
+
+
 def _null_control(sites, cases):
     """Swap the two signals together for all observations in each held-out family."""
     testable, confounded_ids = [], []
@@ -477,8 +496,14 @@ def validate_localization(ranking, *, replications=None, top_k=5):
     null, p_values = _null_control(sites, cases)
     for row in top:
         row["heldout_familywise_p"] = p_values.get(row["site_id"])
+        row["heldout_power_floor"] = _power_floor(row["heldout_families"], null.get("exact", False),
+                                                  null.get("draws") or NULL_DRAWS)
+        row["validation_label"] = _validation_label(row["heldout_familywise_p"], row["heldout_power_floor"])
     for row in modules:
         row["heldout_familywise_p"] = p_values.get(row["discovery_best_site_id"])
+        row["heldout_power_floor"] = _power_floor(row["heldout_families"], null.get("exact", False),
+                                                  null.get("draws") or NULL_DRAWS)
+        row["validation_label"] = _validation_label(row["heldout_familywise_p"], row["heldout_power_floor"])
     comparisons = [_replication(ranking, r, top_k) for r in (replications or ())]
     sensitivity = {}
     for dim in ("capture", "precision", "inference"):

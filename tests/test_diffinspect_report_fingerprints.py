@@ -7,12 +7,111 @@ import subprocess
 import sys
 import zipfile
 
+import pytest
+
+from diffinspect import reporting
 from diffinspect.cli import main
 from diffinspect.dossier import checksum, dossier
+from diffinspect.records import file_hash
 
 
 ARCHIVE = (Path(__file__).resolve().parents[1] / "examples/diffinspect/validation"
            / "issue-smoke/fixture-confirmation.zip")
+
+
+def test_portable_report_binds_source_captures_and_displays_explicit_reserve(tmp_path):
+    rows = (ARCHIVE.parents[2] / "fixtures.jsonl").read_bytes().splitlines(keepends=True)
+    sources = []
+    for number, cases in enumerate((rows[:2], rows[2:6])):
+        prompts = tmp_path / f"input-{number}.jsonl"
+        directory = tmp_path / f"capture-{number}"
+        prompts.write_bytes(b"".join(cases))
+        assert main(["trace", "--model", "fixture:shapes", "--prompts", str(prompts),
+                     "--steps", "4", "--threads", "1", "--out", str(directory)]) == 0
+        trace = directory / "trace.json"
+        sources.append({"trace_sha256": file_hash(trace), "input_sha256": file_hash(prompts),
+                        "case_ids_in_trace_order": [json.loads(row)["case_id"] for row in cases]})
+    sources.sort(key=lambda source: source["trace_sha256"])
+    cohort = tmp_path / "cohort"
+    first, second = (tmp_path / f"capture-{i}" / "trace.json" for i in (0, 1))
+    assert main(["assemble", "--trace", str(first), "--shard", str(second), "--out", str(cohort)]) == 0
+    trace = cohort / "trace.json"
+    split = tmp_path / "split.json"
+    split.write_text(json.dumps({"discovery": ["shape-ring"], "heldout": ["shape-kite"],
+                                 "confirmation": ["shape-triangle"]}), encoding="utf-8")
+    comparison = tmp_path / "comparison.json"
+    assert main(["compare", "--trace", str(trace), "--family-split", str(split), "--out", str(comparison)]) == 0
+    output = tmp_path / "report"
+    args = ["--comparison", str(comparison), "--out", str(output)]
+    assert main(["report", "--trace", str(trace), *args]) == 0
+    report = json.loads((output / "report.json").read_bytes())
+    markdown = (output / "report.md").read_text(encoding="utf-8")
+    cohort_digest = checksum(sources)
+    assert report["cohort_assembly"]["sources"] == sources
+    assert report["cohort_assembly"]["cohort_sha256"] == cohort_digest
+    assert report["input_sha256"] is None
+    evidence = report["dossier"]
+    assert evidence["configuration"]["cohort_sha256"] == cohort_digest
+    assert evidence["observation_configuration_sha256"] == checksum(evidence["configuration"])
+    assert report["artifacts"]["trace"]["sha256"] == file_hash(trace)
+    assert report["artifacts"]["comparison"]["sha256"] == file_hash(comparison)
+    assert report["split"]["family_split_sha256"] == file_hash(split)
+    assert evidence["robustness"]["confirmation"]["fraction"] is None
+    assert cohort_digest in markdown
+    heldout = markdown.split("## Held-out cohort")[1].split("##")[0]
+    assert "reserved for confirmation" in heldout and "shape-triangle" in heldout
+
+    before = (output / "report.json").read_bytes()
+    assert main(["report", "--trace", str(first), *args]) == 2
+    assert (output / "report.json").read_bytes() == before
+
+
+@pytest.mark.parametrize("changed", ["trace", "comparison"])
+def test_changed_snapshot_cannot_be_published_as_report_provenance(tmp_path, changed):
+    with zipfile.ZipFile(ARCHIVE) as archive:
+        archive.extractall(tmp_path)
+    paths = {name: tmp_path / f"{name}.json" for name in ("trace", "comparison")}
+    trace, comparison = (json.loads(paths[key].read_bytes()) for key in ("trace", "comparison"))
+    digests = {key: file_hash(path) for key, path in paths.items()}
+    with paths[changed].open("ab") as stream:
+        stream.write(b" ")
+    out = tmp_path / "regenerated"
+    with pytest.raises(ValueError, match="changed"):
+        reporting.make_report(trace, comparison, paths["trace"], paths["comparison"], out,
+                              input_digests=digests)
+    assert not (out / "report.json").exists()
+
+
+@pytest.mark.parametrize(("key", "output_name"), [("trace", "report.json"), ("comparison", "report.md")])
+def test_report_rejects_overwriting_its_source_bytes(tmp_path, key, output_name):
+    with zipfile.ZipFile(ARCHIVE) as archive:
+        archive.extractall(tmp_path)
+    inputs = {name: tmp_path / f"{name}.json" for name in ("trace", "comparison")}
+    inputs[key] = inputs[key].replace(tmp_path / output_name)
+    before = inputs[key].read_bytes()
+    assert main(["report", "--trace", str(inputs["trace"]), "--comparison", str(inputs["comparison"]),
+                 "--out", str(tmp_path)]) == 2
+    assert inputs[key].read_bytes() == before
+
+
+def test_changed_causal_receipt_cannot_be_bound_to_earlier_measurements(tmp_path, monkeypatch):
+    with zipfile.ZipFile(ARCHIVE) as archive:
+        archive.extractall(tmp_path)
+    causal = tmp_path / "arms/causal.json"
+    output = tmp_path / "regenerated"
+    args = ["report", "--trace", str(tmp_path / "trace.json"), "--comparison", str(tmp_path / "comparison.json"),
+            "--causal", str(causal), "--out", str(output)]
+    verify = reporting._attach_causal
+
+    def replace_after_verification(*args, **kwargs):
+        result = verify(*args, **kwargs)
+        with causal.open("ab") as stream:
+            stream.write(b" ")
+        return result
+
+    monkeypatch.setattr(reporting, "_attach_causal", replace_after_verification)
+    assert main(args) == 2
+    assert not (output / "report.json").exists()
 
 
 def test_observation_and_causal_reports_have_distinct_reproducible_fingerprints(tmp_path):

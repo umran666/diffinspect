@@ -9,6 +9,7 @@ Validation results recorded for each release. The README keeps the current relea
 - Automatic judge labels (`calibrate-judge`, `judge-labels`, and `--label-provider judge` on `localize` and `weight-patch`) support causal statuses only after calibration reaches Cohen's kappa at least 0.7 on at least 100 human-reviewed images; otherwise statuses are capped at `candidate (association)`.
 - Fixed the site-status aggregates to apply the label gate before counting (#29/#30), so `counts` and `overall` can no longer report a causal status the label source cannot support. **Breaking change:** `claims.causal_site_statuses` now requires a `gate=` keyword argument (from `claims.label_gate`); calls without it fail.
 - `weight-patch` overall is now `candidate (association)` when sites were tested but capped by the label gate, matching the causal report; `not found` only when no site has any evidence.
+- Assembled cohort traces are verified fail-closed in `records.load_trace_snapshot` via a registered verifier (#34).
 
 ## 0.5.3
 

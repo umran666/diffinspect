@@ -61,6 +61,26 @@ def test_stability_reports_rank_agreement_on_disjoint_families_and_counterbalanc
     assert result == validate_localization(ranking, top_k=1)
 
 
+def test_power_floor_marks_two_heldout_families_underpowered():
+    from diffinspect.localization_validation import _power_floor, _validation_label
+
+    assert _power_floor(2, True, 255) == .25
+    assert _validation_label(.25, _power_floor(2, True, 255)) == "underpowered"
+    assert _power_floor(8, True, 255) == 1 / 256
+    assert _validation_label(1 / 256, _power_floor(8, True, 255)) == "significant"
+    assert _power_floor(20, False, 255) == 1 / 256
+
+    small = validate_localization(repeated_capture(families=4), top_k=1)
+    top = small["top_candidates"][0]
+    assert top["heldout_families"] == 2 and top["heldout_power_floor"] == .25
+    assert top["validation_label"] == "underpowered"
+
+    large = validate_localization(repeated_capture(families=16), top_k=1)
+    top = large["top_candidates"][0]
+    assert top["heldout_families"] == 8 and top["heldout_power_floor"] == 1 / 256
+    assert top["validation_label"] != "underpowered"
+
+
 def test_null_and_sparse_controls_do_not_claim_stability_or_fixture_recovery():
     result = validate_localization(repeated_capture(null=True), top_k=5)
     for key in ("family_stability", "seed_stability", "wording_stability"):

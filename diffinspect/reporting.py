@@ -11,7 +11,8 @@ from .coverage import coverage_diagnostics, prompt_text_observations
 from .claims import MEANING
 from .dossier import dossier, rank_key
 from .layer_findings import layer_findings
-from .records import apply_review, atomic_write, file_hash, json_bytes, read_json, sha
+from .localization_validation import NULL_DRAWS, _power_floor
+from .records import apply_review, atomic_write, file_hash, json_bytes, read_json, read_json_snapshot, sha
 from .stage_phases import annotate_stage_phases
 
 
@@ -80,7 +81,7 @@ def _attach_causal(path, artifacts, out, cases, trace, comparison):
     model = trace["model"]
     is_fixture = trace["validation_kind"] == "fixture"
     baseline_runs = {run["case_id"]: run for run in trace["runs"]}
-    causal = read_json(path)
+    causal, digest = read_json_snapshot(path)
     if causal.get("schema_version") != 1 or any(
         causal.get(f"{key}_sha256") != artifacts[key]["sha256"] for key in ("trace", "comparison")
     ):
@@ -257,7 +258,7 @@ def _attach_causal(path, artifacts, out, cases, trace, comparison):
         validate_dose_series(dose, trials, controls, baseline_runs, fixture=is_fixture)
     causal["site_counts"] = list(sites.values())
     causal["supported_trials"] = len(supported)
-    return causal
+    return causal, digest
 
 
 def _number(value):
@@ -928,8 +929,10 @@ def _layer_findings_markdown(findings):
     associations = findings["ranked_associations"]
     if associations:
         first = associations[0]
+        floor = _power_floor(first["heldout_families"], first["heldout_families"] <= 8, NULL_DRAWS)
         lines.append(f"- `{_text(first['module'])}` ranked first among {len(associations)} held-out associations "
-                     f"({_text(first['stream'])}, {_text(first['noise_interval'])}).")
+                     f"({_text(first['stream'])}, {_text(first['noise_interval'])}; "
+                     f"power floor {_number(floor)} from {first['heldout_families']} held-out families).")
     result = findings["controlled_test"]
     supported = result["supported_trials"]
     if supported:
@@ -1146,9 +1149,13 @@ def _markdown(report, positives, report_digest):
                   f"{counts['distinct_seeds']} seeds cover {counts['independent_families']} independent families.", ""]
         if robust["small_sample_warning"]:
             lines += [robust["small_sample_warning"], ""]
-        if robust["diagnostics"] or robust["confirmation"]["fraction"]:
-            lines += [f"{len(robust['diagnostics'])} diagnostic splits or designs. "
-                      f"{len(robust['confirmation']['families'])} families reserved for confirmation.", ""]
+        if robust["diagnostics"]:
+            lines += [f"{len(robust['diagnostics'])} diagnostic splits or designs.", ""]
+        reserved = robust["confirmation"]["families"]
+        if reserved:
+            names = ", ".join(f"`{_text(family)}`" for family in reserved)
+            noun = "family" if len(reserved) == 1 else "families"
+            lines += [f"{len(reserved)} {noun} reserved for confirmation ({names}).", ""]
     if "temporal_map" in report:
         from .temporal import temporal_markdown
         lines += temporal_markdown(report["temporal_map"])
@@ -1166,6 +1173,10 @@ def _markdown(report, positives, report_digest):
         "", f"Experiment configuration SHA-256 `{evidence['configuration_sha256']}`.",
         "",
     ]
+    if "cohort_assembly" in report:
+        cohort = report["cohort_assembly"]
+        lines += [f"The cohort combines {len(cohort['sources'])} source traces. "
+                  f"Cohort SHA-256 `{cohort['cohort_sha256']}`.", ""]
     for key, obj in report["artifacts"].items():
         lines.append(f"- [{key.capitalize()}]({_url(obj['path'])}) · SHA-256 `{obj['sha256']}`")
     lines.append(f"- [Report JSON](report.json) · SHA-256 `{report_digest}`")
@@ -1174,10 +1185,15 @@ def _markdown(report, positives, report_digest):
 
 def make_report(
     trace: dict, comparison: dict, trace_path: Path, comparison_path: Path, out: Path,
-    *, causal_path: Path | None = None,
+    *, causal_path: Path | None = None, input_digests: dict[str, str] | None = None,
 ) -> None:
     """Write a self-contained result plus digest-linked source and image references."""
+    outputs = {(out / name).resolve() for name in ("report.json", "report.md")}
+    if any(path is not None and path.resolve() in outputs for path in (trace_path, comparison_path, causal_path)):
+        raise ValueError("Select report outputs distinct from the trace, comparison and causal inputs.")
     paths = {"trace": _artifact(trace_path, out), "comparison": _artifact(comparison_path, out)}
+    if input_digests is not None and input_digests != {key: value["sha256"] for key, value in paths.items()}:
+        raise ValueError("The trace or comparison changed after it was read.")
     if comparison["trace_sha256"] != paths["trace"]["sha256"]:
         raise ValueError("The comparison references a different trace digest.")
     regions = comparison["regions"]
@@ -1240,16 +1256,23 @@ def make_report(
         "artifacts": paths,
         "cases": cases,
     }
+    if "cohort_assembly" in trace:
+        from .cohort_assembly import compact_sources
+        cohort = trace["cohort_assembly"]
+        report["cohort_assembly"] = {
+            "schema_version": cohort["schema_version"], "cohort_sha256": cohort["cohort_sha256"],
+            "sources": compact_sources(cohort["sources"]),
+        }
     if any("detail_capture" in run for run in trace["runs"]):
         from .temporal import temporal_map
         report["temporal_map"] = temporal_map(trace["runs"], comparison, trace_path.parent)
     if causal_path is not None:
-        if causal_path.resolve() in {(out / "report.json").resolve(), (out / "report.md").resolve()}:
-            raise ValueError("Select a report output distinct from the causal input.")
-        causal = _attach_causal(
+        causal, digest = _attach_causal(
             causal_path, paths, out, {case["case_id"]: case for case in cases}, trace, comparison,
         )
         paths["causal"] = _artifact(causal_path, out)
+        if paths["causal"]["sha256"] != digest:
+            raise ValueError("The causal receipt changed after it was read.")
         report["causal"] = causal
         tested, supported = causal["tested_trials"], causal["supported_trials"]
         if tested:
