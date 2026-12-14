@@ -250,3 +250,28 @@ def test_nested_assembly_requires_original_capture_shards(shards, tmp_path):
     with pytest.raises(ValueError, match="original"):
         cohort_assembly.assemble_cohort([pooled, shards[0]], destination)
     assert not destination.exists()
+
+
+def test_assembled_trace_via_records_requires_registered_verifier(shards, tmp_path):
+    from diffinspect import records
+
+    output = cohort_assembly.assemble_cohort(shards, tmp_path / "cohort")
+    verifier = records._TRACE_VERIFIERS.pop("cohort_assembly")
+    try:
+        with pytest.raises(ValueError, match="registered verifier"):
+            records.load_trace_snapshot(output)
+    finally:
+        records._TRACE_VERIFIERS["cohort_assembly"] = verifier
+    data, _ = records.load_trace_snapshot(output)
+    assert data["cohort_assembly"]["schema_version"] == 1
+
+
+def test_tampered_assembled_trace_via_records_raises(shards, tmp_path):
+    from diffinspect.records import load_trace_snapshot
+
+    output = cohort_assembly.assemble_cohort(shards, tmp_path / "cohort")
+    data = read_json(output)
+    data["settings"] = {**data["settings"], "steps": 17}
+    write_trace(output, data)
+    with pytest.raises(ValueError, match="assembly"):
+        load_trace_snapshot(output)

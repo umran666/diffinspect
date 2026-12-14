@@ -10,7 +10,7 @@ import tempfile
 from collections.abc import Iterable
 from pathlib import Path
 
-from .records import load_trace_snapshot, verify_trace
+from .records import load_trace_snapshot, register_trace_verifier, verify_trace
 from .dossier import checksum
 from .localization_report import _capture_configuration
 from .localization_validation import capture_executions, execution_overlap
@@ -210,3 +210,6 @@ def assemble_cohort(trace_paths: Iterable[str | Path], out_dir: str | Path) -> P
             raise ValueError("The cohort output directory already exists.")
         stage.rename(out)
     return out / "trace.json"
+
+
+register_trace_verifier("cohort_assembly", verify_assembly)
