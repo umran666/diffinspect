@@ -8,7 +8,7 @@ from pathlib import Path
 
 from .label_providers import label_cases
 from .localization import rank_localization
-from .localization_validation import validate_localization
+from .localization_validation import capture_executions, validate_localization
 from .records import atomic_write, file_hash
 
 
@@ -86,6 +86,7 @@ def _ranking(trace, path, args, labels_path, *, mapping=None, reviews=None):
                "model": {k: model.get(k) for k in ("checkpoint", "revision", "backend", "pipeline", "noise_coordinate",
                                                      "pipeline_config_revision", "scheduler", "scheduler_config", "dtype", "device")},
                "code_sha256": code.get("source_tree_sha256"), "torch_threads": code.get("torch_threads"),
+               "capture_executions": sorted(capture_executions(trace), key=lambda row: row["case_id"]),
                "runtime_packages": code.get("packages"),
                "settings": trace.get("settings"), "filters": trace.get("filters"),
                "label_providers": labels["provider_configuration"],
