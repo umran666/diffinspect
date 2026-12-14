@@ -6,7 +6,7 @@ from zipfile import ZipFile
 import pytest
 
 from diffinspect.localization import rank_localization
-from diffinspect.localization_validation import validate_localization
+from diffinspect.localization_validation import capture_executions, validate_localization
 
 
 def repeated_capture(families=12, *, null=False, separated_seeds=False):
@@ -54,6 +54,7 @@ def test_stability_reports_rank_agreement_on_disjoint_families_and_counterbalanc
     assert peak["discovery_score_bootstrap_ci95"] == pytest.approx([.6, .6])
     assert peak["heldout_familywise_p"] <= .05
     assert result["top_modules"][0]["module"] == "plant"
+    assert result["top_modules"][0]["heldout_familywise_p"] == peak["heldout_familywise_p"]
     assert result["fixture_recovery"]["status"] == "recovered"
     assert result["negative_control"]["observed_familywise_detections"] == 1
     assert result["negative_control"]["null_false_positive_rate"] <= .05
@@ -89,6 +90,7 @@ def test_outcome_separated_repeated_seeds_disclose_confound_in_perfect_rank_agre
     assert len(result["negative_control"]["excluded_outcome_separated_seed_sites"]) == len(ranking["sites"])
     assert result["negative_control"]["observed_familywise_detections"] is None
     assert result["top_candidates"][0]["heldout_familywise_p"] is None
+    assert result["top_modules"][0]["heldout_familywise_p"] is None
 
 
 def test_large_cohort_null_estimates_error_on_independent_monte_carlo_draws():
@@ -103,7 +105,13 @@ def test_large_cohort_null_estimates_error_on_independent_monte_carlo_draws():
 
 def test_run_replications_match_conditions_and_identify_configuration_changes():
     original = repeated_capture()
+    def timed_context(day):
+        return capture_executions({"runs": original["cases"], "started_utc": f"2026-01-{day}T12:00:00+00:00",
+                                   "ended_utc": f"2026-01-{day}T12:01:00+00:00"})
+
+    original["context"]["capture_executions"] = timed_context("01")
     changed = deepcopy(original)
+    changed["context"]["capture_executions"] = timed_context("02")
     changed["context"]["trace_sha256"] = "b" * 64
     changed["context"]["model"]["dtype"] = "float16"
     changed["context"]["model"]["planted_region"] = None
@@ -134,6 +142,10 @@ def test_run_replications_match_conditions_and_identify_configuration_changes():
     assert other_config["status"] == "incompatible_model_or_coordinate"
     assert set(package_change["changed_dimensions"]) == {"precision", "runtime"}
     assert disjoint["status"] == "insufficient_shared_case_conditions" and disjoint["shared_case_conditions"] == 0
+    legacy = deepcopy(changed)
+    del legacy["context"]["capture_executions"]
+    unavailable = validate_localization(original, replications=[legacy])["replications"][0]
+    assert unavailable["status"] == "insufficient_execution_provenance" and unavailable["rank_agreement"] is None
     sensitivity = result["configuration_sensitivity"]
     assert sensitivity["precision"]["single_dimension_indices"] == [1]
     assert sensitivity["capture"]["status"] == sensitivity["inference"]["status"] == "multiple_dimensions_changed"
