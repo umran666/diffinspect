@@ -136,6 +136,7 @@ def trace(args):
 
 
 def load_trace(path):
+    from . import cohort_assembly  # noqa: F401  (registers the assembled-trace verifier)
     from .records import load_trace_snapshot
 
     return load_trace_snapshot(path)[0]

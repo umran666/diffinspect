@@ -106,12 +106,21 @@ def test_rejects_incompatible_captures_duplicate_cases_and_renamed_executions(sh
     first, second = shards
     base = load_trace(second)
     out = tmp_path / "cohort"
-    for key, value in (("model", {**base["model"], "revision": "other-revision"}),
-                       ("filters", {**base["filters"], "all_layers": False}),
-                       ("code", {**base["code"], "source_tree_sha256": None}),
-                       ("runs", [base["runs"][0], base["runs"][0]])):
+    for key, value, match in (
+            ("model", {**base["model"], "revision": "other-revision"}, "model"),
+            ("settings", {**base["settings"], "steps": 99}, "settings"),
+            ("filters", {**base["filters"], "all_layers": False}, "filters"),
+            ("inventory", {}, "inventory"),
+            ("validation_kind", "checkpoint", "validation_kind"),
+            ("prompt_storage", "plaintext", "prompt_storage"),
+            ("code", {**base["code"], "source_tree_sha256": None}, "provenance"),
+            ("code", {**base["code"], "packages": {**base["code"]["packages"], "torch": "other"}}, r"code\.packages"),
+            ("code", {**base["code"], "platform": "other-os"}, r"code\.platform"),
+            ("code", {**base["code"], "python": "0.0"}, r"code\.python"),
+            ("code", {**base["code"], "torch_threads": 99}, r"code\.torch_threads"),
+            ("runs", [base["runs"][0], base["runs"][0]], "distinct")):
         write_trace(second, {**base, key: value})
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match=match):
             cohort_assembly.assemble_cohort(shards, out)
         assert not out.exists()
     saved = load_trace(first)
@@ -198,9 +207,71 @@ def test_reloaded_assembly_checks_case_contents_source_windows_and_common_settin
             load_trace(output)
 
 
+def test_assemble_cli_refuses_mismatched_revision(shards, tmp_path, capsys):
+    first, second = shards
+    base = load_trace(second)
+    write_trace(second, {**base, "model": {**base["model"], "revision": "other-revision"}})
+    out = tmp_path / "cohort"
+    assert main(["assemble", "--trace", str(first), "--shard", str(second), "--out", str(out)]) == 2
+    assert "model" in capsys.readouterr().err
+    assert not out.exists()
+
+
+def test_execution_overlap_direct():
+    from diffinspect.localization_validation import execution_overlap
+
+    def row(case, timing=None, window=None):
+        return {"case_id": case, "condition_sha256": "c1",
+                "paired_timing_sha256": timing, "capture_window_sha256": window}
+
+    assert execution_overlap([row("a", "t1", "w1")], [row("b", "t1", "w2")]) == \
+        ("shared_recorded_case_execution", ["a", "b"])
+    assert execution_overlap([row("a", "t1", "w1")], [row("b", "t2", "w2")]) == (None, [])
+    assert execution_overlap([row("a")], [row("b")]) == ("insufficient_execution_provenance", ["a", "b"])
+
+
+def test_capture_configuration_requires_provenance():
+    from diffinspect.localization_report import _capture_configuration
+
+    complete = {"validation_kind": "fixture", "model": {"revision": "r"}, "settings": {"steps": 4},
+                "filters": {"all_layers": True},
+                "inventory": {}, "prompt_storage": "sha256", "input_sha256": "x" * 64,
+                "code": {"source_tree_sha256": "y" * 64, "packages": {"torch": "x"}, "platform": "p",
+                         "python": "3.12", "torch_threads": 1}}
+    configuration = _capture_configuration(complete)
+    assert configuration[0][1] == {"revision": "r"} and configuration[1][0] == "y" * 64
+    with pytest.raises(ValueError, match="provenance"):
+        _capture_configuration({**complete, "model": {}})
+
+
 def test_nested_assembly_requires_original_capture_shards(shards, tmp_path):
     pooled = cohort_assembly.assemble_cohort(shards, tmp_path / "cohort")
     destination = tmp_path / "nested"
     with pytest.raises(ValueError, match="original"):
         cohort_assembly.assemble_cohort([pooled, shards[0]], destination)
     assert not destination.exists()
+
+
+def test_assembled_trace_via_records_requires_registered_verifier(shards, tmp_path):
+    from diffinspect import records
+
+    output = cohort_assembly.assemble_cohort(shards, tmp_path / "cohort")
+    verifier = records._TRACE_VERIFIERS.pop("cohort_assembly")
+    try:
+        with pytest.raises(ValueError, match="registered verifier"):
+            records.load_trace_snapshot(output)
+    finally:
+        records._TRACE_VERIFIERS["cohort_assembly"] = verifier
+    data, _ = records.load_trace_snapshot(output)
+    assert data["cohort_assembly"]["schema_version"] == 1
+
+
+def test_tampered_assembled_trace_via_records_raises(shards, tmp_path):
+    from diffinspect.records import load_trace_snapshot
+
+    output = cohort_assembly.assemble_cohort(shards, tmp_path / "cohort")
+    data = read_json(output)
+    data["settings"] = {**data["settings"], "steps": 17}
+    write_trace(output, data)
+    with pytest.raises(ValueError, match="assembly"):
+        load_trace_snapshot(output)

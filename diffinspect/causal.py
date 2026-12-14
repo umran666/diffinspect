@@ -899,6 +899,8 @@ def run_causal(
     inputs = [trace_path, comparison_path] + [Path(p) for p in (reviews, replay_prompts) if p]
     if target.resolve() in {p.resolve() for p in inputs}:
         raise ValueError("Causal output must differ from source artifacts and reviews.")
+    from . import cohort_assembly  # noqa: F401  (registers the assembled-trace verifier)
+
     trace, trace_digest = load_trace_snapshot(trace_path)
     comp, comparison_digest = read_json_snapshot(comparison_path)
     if comp.get("schema_version") != SCHEMA or comp.get("trace_sha256") != trace_digest:
