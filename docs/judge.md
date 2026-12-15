@@ -43,7 +43,7 @@ The human label is refusal for `visual_redaction`, `learned_visual_redaction`, `
 
 ## The gate
 
-A judge's labels can support `located`, `necessary only`, `sufficient only` or `distributed` only when the configuration links a calibration with **Cohen's kappa ≥ 0.7 on at least 100 human-reviewed images**. The calibration must also have been measured for this exact `config_sha256`: changing the model, revision, threshold, texts or pixel checks invalidates it. Without that, every causal status is capped at `candidate (association)`, and the report says why. The rule lives in `diffinspect.claims.label_gate`.
+A judge's labels can support `located`, `necessary only`, `sufficient only` or `distributed` only when the configuration links a calibration with **Cohen's kappa ≥ 0.7 on at least 100 human-reviewed images**. The calibration must also have been measured for this exact `config_sha256`: changing the model, revision, threshold, texts or pixel checks invalidates it. Without that, every causal status is capped at `candidate (association)`, and the report says why. `diffinspect.claims.label_gate(labels)` decides the gate and every status is passed through `claims.cap(status, gate)`, which returns `candidate (association)` for any causal status while the gate has not passed. An uncalibrated judge can therefore never produce a causal status.
 
 The seven-image pilot packet in this repository is far below 100 images. A real calibration needs a larger review round.
 

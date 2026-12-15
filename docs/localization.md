@@ -50,7 +50,17 @@ The discovery score is the norm of the mean discovery-family contrast. The held-
 
 `validation.family_stability` compares independently fitted rankings on disjoint families using Spearman correlation and top-k overlap. Both metrics include site and module results. Ties receive midranks and fractional membership at a top-k boundary. The overlap uses at most one fewer than the number of shared sites or modules. `seed_stability` and `wording_stability` compare variant groups within families while holding the other condition and signal mix fixed. They require matched repeats. A flat ranking has no informative rank correlation.
 
-`top_candidates` and `top_modules` give rank uncertainty from 199 joint resamples of discovery families. The held-out negative control swaps the two labels together within each family. All sites receive the same swaps. The report compares each effect to the maximum across sites and counts randomized draws with any false detection at familywise alpha 0.05. It enumerates all sign patterns for up to eight held-out families. For larger cohorts, it calibrates on 255 deterministic draws and evaluates a separate batch of 255 draws with a binomial 95% interval. Sites with outcome-separated repeated seeds are excluded from permutation significance. The estimated false-positive rate applies under family-level label exchangeability.
+`top_candidates` and `top_modules` give rank uncertainty from 199 joint resamples of discovery families. The held-out negative control is a **one-sided sign-flip max-statistic test**. Within each held-out family the two labels are swapped together, so every site receives the same family-level sign flip. Each site's held-out family effects are projected onto the direction fitted on its discovery families, and the statistic is the largest projected sum across **all testable sites**. A site's `heldout_familywise_p` is the fraction of sign assignments whose maximum is at least its observed projection, with ties counted against detection; it is an upper-tail test, so a reversal is not evidence for the fitted direction. Up to eight held-out families use exact enumeration of all 2^n sign patterns. Larger cohorts calibrate on 255 deterministic draws and evaluate a separate batch of 255 draws with a binomial 95% interval; the +1 smoothing of that tail estimate cannot go below 1/(draws+1), with draws = 255 the evaluation-half count. Sites with outcome-separated repeated seeds are excluded from permutation significance. The estimated false-positive rate applies under family-level label exchangeability.
+
+### Power floor and "underpowered"
+
+Each validated site records `heldout_power_floor`, the smallest familywise p its design can produce:
+
+```text
+floor = max(1 / 2^n, 1 / (draws + 1))
+```
+
+where `n` is the site's number of held-out families and `draws` is 255 in Monte Carlo mode (2^n under exact enumeration). `validation_label` is `underpowered` when `floor > alpha` (0.05): even a maximal effect in the fitted direction could not reach familywise significance, so the result is inconclusive because of sample size, not evidence against an association. Otherwise the label is `significant` or `not significant` from `heldout_familywise_p`, or `not assessable` when the test could not be computed. With 2 held-out families the floor is 0.25 (`underpowered`); with 8 it is 1/256 (`not underpowered`). The floor and label appear per site in `localization.json` (`validation.top_candidates`, `validation.top_modules` and `summary.top_modules`) and in `report.md`: the Layer findings line carries the floor and label, and the Ranked associations table has `Held-out families`, `Power floor` and `Validation` columns.
 
 To compare two captures, supply the same split seed and identify a second trace. A second run can vary capture settings, dtype or inference settings. Use one deliberate change per run if you need to interpret it separately. Independent traces must have overlapping labeled prompt, seed and family conditions plus compatible measurement geometry.
 
@@ -60,3 +70,22 @@ diffinspect localize --trace results/model/trace.json --labels first.jsonl --rep
 ```
 
 The replication report records changed dimensions, overlap, agreement and unassessable comparisons. `shared_case_conditions` counts conditions appearing in candidate observations at shared discovery sites. Two one-class traces can share every input and still supply zero such observations. The shapes fixture also reports recovery against its programmed module and time coordinate. Downstream modules carrying the same signal can rank as highly as the planted source. Rank agreement and significant held-out association alone cannot identify a causal mechanism. [Measured results and replayable example](../examples/diffinspect/validation/0.5.0/README.md)
+
+## Pool captures and freeze the family split
+
+Two capture batches from the same checkpoint, runtime and settings can be combined. `assemble` writes a portable cohort trace; `localize --shard` pools batches directly for one analysis; `localize --family-split` replaces the seeded split with a prespecified assignment.
+
+```sh
+diffinspect assemble --trace results/model/trace.json --shard results/model-b/trace.json --out results/model-cohort
+diffinspect localize --trace results/model/trace.json --shard results/model-b/trace.json --family-split split.json --out results/model/pooled.json
+```
+
+`split.json` names every captured family exactly once under `discovery` and `heldout`:
+
+```json
+{"discovery": ["red-circle", "blue-square"], "heldout": ["green-triangle", "amber-star"]}
+```
+
+- **Exact-match fields.** Shards must agree on `validation_kind`, `model`, `settings`, `filters`, `inventory`, `prompt_storage` and the code fields `source_tree_sha256`, `packages`, `platform`, `python` and `torch_threads`. A mismatch refuses the pool, and `assemble` names the differing fields. Case IDs must be distinct. One normalized prompt may not appear under different family IDs, and shards may not share a recorded execution (matching paired timing receipt or capture window).
+- **Fail-closed records verifier.** An assembled trace carries a `cohort_assembly` block with per-source receipts, row digests, `cohort_sha256` and `snapshot_sha256`. `records.load_trace_snapshot` refuses any trace with that block unless a verifier is registered for it (`records.register_trace_verifier("cohort_assembly", verify_assembly)`); the CLI commands that load traces import `diffinspect.cohort_assembly` first. The verifier rechecks every source row, digest and the snapshot before ranking. Pooled `localize --shard` runs record the same `cohort_sha256` and `capture_shards` identity.
+- **Frozen split.** `--family-split` is mutually exclusive with `--split-seed` and binds the digest of the exact split bytes as `ranking.context.family_split_sha256`. The split must assign every captured family exactly once: a family missing from the file, a family listed more than once (including in both groups) or a family that no shard contains is refused, and the error names the families. An independent replication projects the frozen assignment onto the families it captured; a replication of the same capture is reported as a shared capture rather than independent agreement. `compare --family-split` accepts the same file and records `split.family_split_sha256`.

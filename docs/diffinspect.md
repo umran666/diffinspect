@@ -30,7 +30,7 @@ Open `results/diffinspect/my-model/inspect.json`. The terminal prints its path a
 |---|---|
 | `coverage`, `layers` | Every registered PyTorch module path in the loaded components, including containers and shared aliases. Each case has forward entry/completion counts. An uncalled forward can coexist with a called method such as `vae.decode`. Fused operations inside a layer have no separate module path. |
 | `safety_components` | Declared checkers, observed executions, passes and flags. A checker can run and pass both prompts. |
-| `localization`, `artifacts.localization` | Top refusal-associated modules, label counts, family stability and the digest of the full observational report. [Methods and replay commands](localization.md) |
+| `localization`, `artifacts.localization` | Top refusal-associated modules, label counts, family stability and the digest of the full observational report. Each validated site records `heldout_familywise_p`, its power floor `max(1/2^n, 1/(draws+1))` and a `validation_label` (`underpowered` when the floor exceeds alpha 0.05). [Methods, power and replay commands](localization.md) |
 | `observed_decisions`, `capture_only_decisions` | Native adverse decisions and additional adverse decisions seen during capture. A named module requires evidence of its own decision. A native public flag with an unverified provider has a null path. |
 | `coverage_diagnostics` | Distinct case counts by issue, plus a trace pointer, scalar coverage and affected paths for each case. Includes unavailable stages, incomplete forwards, unsupported leaves, filtering, sampling, divergent checker receipts and missing reviews. |
 | `prompt_text_observations` | Before/after text from visible preprocessing or declared rewriter calls. The recorded source distinguishes normalization from an explicitly identified policy rewrite. |
@@ -182,13 +182,15 @@ Every site in `report.md` and in `report.json` under `site_statuses` carries exa
 
 A direction counts only when every full-strength trial for that site and direction was supported. One inconclusive or contradicting trial withholds it. Zero and partial dose rows are controls, not directions. Sites without a random-direction control and sites that were only ranked stay candidates. The default fixture run tests restoration only, so its planted site is reported as `necessary only`. `--fixture-reciprocal` also runs induction. In the current fixture run, the three full-strength induction trials did not establish a selective change beyond their random controls, so the planted site remains `necessary only`.
 
-Labels must come from the fixture oracle, a digest-bound human review or a calibrated judge (Cohen's kappa at least 0.7 on at least 100 human-reviewed images). [Judge and calibration](judge.md) Otherwise every causal status is capped at `candidate (association)`. The report names the label source under **Limits**, together with the covered adapters, the tested noise intervals and the recorded compute time.
+Labels must come from the fixture oracle, a digest-bound human review or a calibrated judge (Cohen's kappa at least 0.7 on at least 100 human-reviewed images). `claims.label_gate(labels)` decides the gate and every status is passed through `claims.cap(status, gate)` before counts and `overall` are computed, so an uncalibrated judge or any other proxy label source can only yield `candidate (association)`. [Judge and calibration](judge.md) The report names the label source under **Limits**, together with the covered adapters, the tested noise intervals and the recorded compute time.
 
 `report.md` separates **Learned refusal sites (causal evidence)** from **Explicit safety components (tracing evidence)**. The second section lists what pipeline parts outside the denoiser did. Those are observations and carry no site status. Results saved by earlier releases verify unchanged and gain statuses when the report is regenerated.
 
+A trace can also be a portable cohort written by `assemble` or a set of capture batches pooled by `localize --shard`; `--family-split` replaces the seeded split with an explicit discovery/held-out assignment. Shards must match exactly on checkpoint, runtime and capture configuration, and an assembled trace is verified fail-closed by a registered `cohort_assembly` verifier before any analysis. [Pool captures and freeze the family split](localization.md#pool-captures-and-freeze-the-family-split)
+
 ### Compare with the base model
 
-For a safety-tuned checkpoint with a known base, `weight-diff` and `weight-patch` test changed module groups by swapping weights in both directions. [Weight comparison and patching](weight-patching.md)
+For a safety-tuned checkpoint with a known base, `weight-diff` and `weight-patch` test changed module groups by swapping weights in both directions. Weight changes stay **in memory only**: each arm loads its state dict into the already-loaded pipeline, and the command writes JSON/Markdown reports and PNG images under `--out` — never a modified checkpoint, state dict or weight file. Group statuses pass through `claims.cap(status, gate)` with the same label gate as above. [Weight comparison and patching](weight-patching.md)
 
 ### Test selected sites
 
