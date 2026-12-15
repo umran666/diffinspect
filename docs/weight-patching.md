@@ -39,7 +39,9 @@ Each group gets one status. Passing both directions makes it `located (necessary
 
 `weight_patch.json` stores every arm: the group, the direction, the case, the PNG with its SHA-256 and decoded-pixel digest, and the label receipt. Prompts are stored as SHA-256 unless `--include-prompt-text` is given. `verify-weights` re-checks everything offline on CPU without the models. It re-hashes the images, recomputes every decision and status from the saved arms, and for the planted fixture reruns the pixel oracle on the decoded images.
 
-The label source gates the statuses. The planted fixture's pixel oracle passes. An automatic judge passes only with Cohen's kappa of at least 0.7 on at least 100 human-reviewed images, and otherwise every causal status is capped at `candidate (association)`.
+The label source gates the statuses through `claims.cap(status, gate)`. The planted fixture's pixel oracle passes. An automatic judge passes only with Cohen's kappa of at least 0.7 on at least 100 human-reviewed images, and otherwise every causal status is capped at `candidate (association)`.
+
+Weight changes stay **in memory only**. `weight-patch` loads the base pipeline once, copies each arm's selected tensors into the loaded modules (`unet.load_state_dict(state, strict=True)`) and restores the receiver state before the next arm. The command never calls `save_pretrained`, `torch.save` or any weight writer: the files it writes under `--out` are `weight_patch.json`, Markdown/JSON reports and PNG images. No modified checkpoint or state dict is exported.
 
 ## Known-answer check on CPU
 
