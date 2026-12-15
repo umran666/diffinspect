@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import math
-from collections import defaultdict
+from collections import Counter, defaultdict
 
 
 def validate_design(seed, repeats, folds, fraction, draws, *, explicit_split=False):
@@ -53,10 +53,22 @@ def explicit_family_split(assignment, captured, *, allow_confirmation=False, rep
             raise ValueError("Each family split needs a nonempty list of family names.")
         names.extend(group)
     assigned = set(names)
-    if replication and captured - assigned:
-        raise ValueError("Replication contains families outside the primary frozen split.")
-    if len(names) != len(assigned) or (not replication and captured != assigned):
-        raise ValueError("The family split must assign every captured family exactly once.")
+    duplicates = sorted(name for name, count in Counter(names).items() if count > 1)
+    if duplicates:
+        raise ValueError(f"Family split lists families more than once: {', '.join(duplicates)}.")
+    if replication:
+        outside = captured - assigned
+        if outside:
+            raise ValueError("Replication contains families outside the primary frozen split: "
+                             f"{', '.join(sorted(outside))}.")
+    else:
+        missing = captured - assigned
+        if missing:
+            raise ValueError(f"Family split is missing captured families: {', '.join(sorted(missing))}.")
+        extra = assigned - captured
+        if extra:
+            raise ValueError("Family split lists families not present in the capture: "
+                             f"{', '.join(sorted(extra))}.")
     source = "explicit_assignment" if captured == assigned else "projected_explicit_assignment"
     groups = {group: sorted(captured.intersection(assignment[group]))
               for group in ("discovery", "heldout", "confirmation") if group in assignment}
