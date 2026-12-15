@@ -500,8 +500,6 @@ def parser():
     assembly.add_argument("--out", required=True, type=Path, help="new output directory for trace.json and its artifacts")
     loc = cmds.add_parser("localize", help="rank refusal-associated sites from a saved trace and measure reliability")
     loc.add_argument("--trace", required=True, type=Path, help="verified trace.json with its images and selected activations")
-    loc.add_argument("--shard", action="append", default=[], type=Path, metavar="TRACE",
-                     help="pool another capture batch from the same checkpoint and settings (repeatable)")
     loc.add_argument("--out", required=True, type=Path, help="localization JSON file")
     loc.add_argument("--reviews", type=Path, help="image-bound review overlay for the optional human label provider")
     loc.add_argument("--judge", type=Path, help="judge configuration JSON for --label-provider judge")
@@ -515,11 +513,7 @@ def parser():
                          help="additional trace for a paired configuration comparison (repeatable)")
         cmd.add_argument("--replicate-with-labels", action="append", default=[], type=Path, nargs=2,
                          metavar=("TRACE", "LABELS"), help="replication trace with its own bound label JSONL (repeatable)")
-        split = cmd.add_mutually_exclusive_group()
-        split.add_argument("--split-seed", type=int, default=17, help="development/held-out family split seed")
-        if cmd is loc:
-            split.add_argument("--family-split", type=Path, metavar="JSON",
-                               help="use an explicit discovery and heldout family assignment for localization")
+        cmd.add_argument("--split-seed", type=int, default=17, help="development/held-out family split seed")
     cmp = cmds.add_parser("compare", help="score associations on held-out prompt families")
     rep = cmds.add_parser("report", help="write a Markdown and JSON report from a verified trace")
     causal = cmds.add_parser(

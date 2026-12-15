@@ -64,11 +64,14 @@ def test_stability_reports_rank_agreement_on_disjoint_families_and_counterbalanc
 def test_power_floor_marks_two_heldout_families_underpowered():
     from diffinspect.localization_validation import _power_floor, _validation_label
 
-    assert _power_floor(2, True, 255) == .25
-    assert _validation_label(.25, _power_floor(2, True, 255)) == "underpowered"
-    assert _power_floor(8, True, 255) == 1 / 256
-    assert _validation_label(1 / 256, _power_floor(8, True, 255)) == "significant"
-    assert _power_floor(20, False, 255) == 1 / 256
+    assert _power_floor(2) == .25
+    assert _validation_label(.25, _power_floor(2)) == "underpowered"
+    assert _power_floor(8) == 1 / 256
+    assert _validation_label(1 / 256, _power_floor(8)) == "significant"
+    assert _power_floor(20) == 1 / 256
+    # A two-family site stays underpowered inside a large Monte Carlo cohort.
+    assert _power_floor(2, draws=2 ** 20) == .25
+    assert _power_floor(20, draws=255) == 1 / 256
 
     small = validate_localization(repeated_capture(families=4), top_k=1)
     top = small["top_candidates"][0]

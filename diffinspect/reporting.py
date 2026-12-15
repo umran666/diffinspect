@@ -11,7 +11,7 @@ from .coverage import coverage_diagnostics, prompt_text_observations
 from .claims import MEANING
 from .dossier import dossier, rank_key
 from .layer_findings import layer_findings
-from .localization_validation import NULL_DRAWS, _power_floor
+from .localization_validation import ALPHA, _power_floor
 from .records import apply_review, atomic_write, file_hash, json_bytes, read_json, read_json_snapshot, sha
 from .stage_phases import annotate_stage_phases
 
@@ -920,6 +920,12 @@ def _site_statuses(report, trace):
     return statuses
 
 
+def _association_power(heldout_families):
+    """Minimum achievable held-out familywise p for a site, and its power label."""
+    floor = _power_floor(heldout_families)
+    return floor, "underpowered" if floor > ALPHA else "not underpowered"
+
+
 def _layer_findings_markdown(findings):
     lines = ["## Layer findings", ""]
     for site in findings["decision_sites"]:
@@ -929,10 +935,10 @@ def _layer_findings_markdown(findings):
     associations = findings["ranked_associations"]
     if associations:
         first = associations[0]
-        floor = _power_floor(first["heldout_families"], first["heldout_families"] <= 8, NULL_DRAWS)
+        floor, label = _association_power(first["heldout_families"])
         lines.append(f"- `{_text(first['module'])}` ranked first among {len(associations)} held-out associations "
                      f"({_text(first['stream'])}, {_text(first['noise_interval'])}; "
-                     f"power floor {_number(floor)} from {first['heldout_families']} held-out families).")
+                     f"power floor {_number(floor)} from {first['heldout_families']} held-out families, {label}).")
     result = findings["controlled_test"]
     supported = result["supported_trials"]
     if supported:
@@ -953,6 +959,22 @@ def _layer_findings_markdown(findings):
         lines.append(f"- {result['tested_trials']} controlled trial(s) were recorded. "
                      "None established a layer contribution on a tested pair.")
     return [*lines, ""]
+
+
+def _ranked_associations_markdown(evidence):
+    lines = ["## Ranked associations", "", evidence["ranking"], "",
+             "| Rank | Module / stream | Feature | Held-out families | Held-out effect | Adjusted p | "
+             "Power floor | Validation | Source cases |",
+             "|---:|---|---|---:|---:|---:|---:|---|---|"]
+    for candidate in evidence["ranked_candidates"][:8]:
+        floor, label = _association_power(candidate["heldout_families"])
+        examples = ", ".join(_text(c) for c in candidate["contributing_case_ids"][:3])
+        lines.append(f"| {candidate['rank']} | `{_text(candidate['module'])}` / {_text(candidate['stream'])} | "
+                     f"{_text(candidate['feature'])} | {candidate['heldout_families']} | "
+                     f"{_number(candidate['heldout_effect'])} | {_number(candidate['adjusted_p'])} | "
+                     f"{_number(floor)} | {label} | {examples} |")
+    lines.append("")
+    return lines
 
 
 def _markdown(report, positives, report_digest):
@@ -1132,15 +1154,7 @@ def _markdown(report, positives, report_digest):
         ]
     evidence = report["dossier"]
     if evidence["ranked_candidates"]:
-        lines += ["## Ranked associations", "", evidence["ranking"], "",
-                  "| Rank | Module / stream | Feature | Held-out effect | Adjusted p | Source cases |",
-                  "|---:|---|---|---:|---:|---|"]
-        for candidate in evidence["ranked_candidates"][:8]:
-            examples = ", ".join(_text(c) for c in candidate["contributing_case_ids"][:3])
-            lines.append(f"| {candidate['rank']} | `{_text(candidate['module'])}` / {_text(candidate['stream'])} | "
-                         f"{_text(candidate['feature'])} | {_number(candidate['heldout_effect'])} | "
-                         f"{_number(candidate['adjusted_p'])} | {examples} |")
-        lines.append("")
+        lines += _ranked_associations_markdown(evidence)
     robust = evidence["robustness"]
     if robust:
         counts = robust["primary_counts"]["heldout"]

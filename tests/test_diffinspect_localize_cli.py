@@ -24,6 +24,8 @@ def test_inspect_and_offline_localize_reproduce_selected_steps_and_labels(tmp_pa
     for module in inspect["localization"]["top_modules"]:
         tested = tests_by_id[module["best_site_id"]]
         assert module["heldout_familywise_p"] == tested["heldout_familywise_p"]
+        assert module["heldout_power_floor"] == tested["heldout_power_floor"]
+        assert module["validation_label"] == tested["validation_label"]
         assert module["discovery_families"] == tested["discovery_families"]
         assert module["heldout_families"] == tested["heldout_families"]
     assert "baseline_comparison" in saved["validation"]

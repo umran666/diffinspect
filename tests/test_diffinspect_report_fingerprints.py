@@ -114,6 +114,33 @@ def test_changed_causal_receipt_cannot_be_bound_to_earlier_measurements(tmp_path
     assert not (output / "report.json").exists()
 
 
+def test_report_marks_underpowered_associations_and_records_power_floor():
+    candidates = []
+    for rank, families in ((1, 2), (2, 8)):
+        candidates.append({
+            "rank": rank, "module": "denoiser.mid_block.response", "block": "mid_block", "stream": "image",
+            "noise_interval": "middle [1/3,2/3)", "feature": "mean", "evidence": "Associated region",
+            "heldout_families": families, "heldout_effect": 1.0, "ci95": [0.5, 1.0],
+            "family_bootstrap_ci95": [0.5, 1.0], "adjusted_p": 0.001, "comparison_pointer": "/regions/0",
+            "contributing_case_ids": ["case-a"],
+        })
+    rows = [line for line in reporting._ranked_associations_markdown(
+        {"ranking": "Ranked.", "ranked_candidates": candidates}) if line.startswith("| ") and "Rank" not in line]
+    assert len(rows) == 2
+    assert "| 2 |" in rows[0] and "0.25 | underpowered |" in rows[0]
+    assert "| 8 |" in rows[1] and "0.003906 | not underpowered |" in rows[1]
+
+    def layer_line(families):
+        findings = {"validation_kind": "fixture", "decision_sites": [],
+                    "ranked_associations": [{**candidates[0], "heldout_families": families}],
+                    "controlled_test": {"status": "no_trial_artifact", "tested_trials": None,
+                                        "supported_trials": [], "sites": [], "reason": "none"}}
+        return reporting._layer_findings_markdown(findings)[2]
+
+    assert "power floor 0.25 from 2 held-out families, underpowered" in layer_line(2)
+    assert "power floor 0.003906 from 8 held-out families, not underpowered" in layer_line(8)
+
+
 def test_observation_and_causal_reports_have_distinct_reproducible_fingerprints(tmp_path):
     with zipfile.ZipFile(ARCHIVE) as archive:
         archive.extractall(tmp_path)

@@ -143,6 +143,8 @@ def write_localization(trace, path, output, args, *, mapping=None, trace_digest=
         top.append({**module, **{k: site[k] for k in ("stream", "noise_interval", "timestep", "step_index", "feature", "status")},
                     "heldout_interval_95": site["heldout"]["interval_95"],
                     "heldout_familywise_p": row.get("heldout_familywise_p"),
+                    "heldout_power_floor": row.get("heldout_power_floor"),
+                    "validation_label": row.get("validation_label"),
                     "discovery_families": row.get("discovery_families"),
                     "heldout_families": row.get("heldout_families")})
     excluded = {row["case_id"] for row in ranking["excluded_cases"]}
