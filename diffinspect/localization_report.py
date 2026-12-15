@@ -63,7 +63,7 @@ def _detail_runs(trace, mapping):
     return [{**r, "timestep_regions": by_case[r["case_id"]]} for r in trace["runs"]]
 
 
-def _ranking(trace, path, args, labels_path, *, mapping=None, reviews=None):
+def _ranking(trace, path, args, labels_path, *, mapping=None, reviews=None, trace_digest=None):
     from .cli import _apply_reviews
     from .temporal import temporal_map
 
@@ -82,7 +82,7 @@ def _ranking(trace, path, args, labels_path, *, mapping=None, reviews=None):
         raise ValueError("Exact timestep sidecar rows must be reconstructed from verified detail capture.")
     ranking = rank_localization(trace, labels, split_seed=args.split_seed)
     code, model = trace.get("code", {}), trace["model"]
-    context = {"trace_sha256": file_hash(path), "input_sha256": trace.get("input_sha256"),
+    context = {"trace_sha256": trace_digest or file_hash(path), "input_sha256": trace.get("input_sha256"),
                "model": {k: model.get(k) for k in ("checkpoint", "revision", "backend", "pipeline", "noise_coordinate",
                                                      "pipeline_config_revision", "scheduler", "scheduler_config", "dtype", "device")},
                "code_sha256": code.get("source_tree_sha256"), "torch_threads": code.get("torch_threads"),
@@ -114,12 +114,13 @@ def _judge_provider(args, trace_path):
     return JudgeLabelProvider(load_judge(args.judge), trace_path.parent, prompts)
 
 
-def write_localization(trace, path, output, args, *, mapping=None):
+def write_localization(trace, path, output, args, *, mapping=None, trace_digest=None):
     from .cli import load_trace
 
     out = output.resolve()
     _protect_artifacts(trace, path.parent, out)
-    ranking, labels = _ranking(trace, path, args, args.labels, mapping=mapping, reviews=args.reviews)
+    ranking, labels = _ranking(trace, path, args, args.labels, mapping=mapping, reviews=args.reviews,
+                               trace_digest=trace_digest)
     replications = []
     replication_inputs = [(p, args.labels) for p in args.replicate] + args.replicate_with_labels
     for other_path, other_labels in replication_inputs:
@@ -128,14 +129,24 @@ def write_localization(trace, path, output, args, *, mapping=None):
         other_ranking, _ = _ranking(other, other_path, args, other_labels)
         replications.append(other_ranking)
     validation = validate_localization(ranking, replications=replications, top_k=args.reliability_top_k)
+    from .localization_baselines import compare_baselines
+
+    validation["baseline_comparison"] = compare_baselines(ranking, top_k=args.reliability_top_k)
     for result, other in zip(validation["replications"], replications):
         result["context"] = other["context"]
     sites = {s["site_id"]: s for s in ranking["sites"]}
+    tested = {row["discovery_best_site_id"]: row for row in validation["top_modules"]}
     top = []
     for module in ranking["module_ranking"][:args.reliability_top_k]:
         site = sites[module["best_site_id"]]
+        row = tested.get(module["best_site_id"], {})
         top.append({**module, **{k: site[k] for k in ("stream", "noise_interval", "timestep", "step_index", "feature", "status")},
-                    "heldout_interval_95": site["heldout"]["interval_95"]})
+                    "heldout_interval_95": site["heldout"]["interval_95"],
+                    "heldout_familywise_p": row.get("heldout_familywise_p"),
+                    "heldout_power_floor": row.get("heldout_power_floor"),
+                    "validation_label": row.get("validation_label"),
+                    "discovery_families": row.get("discovery_families"),
+                    "heldout_families": row.get("heldout_families")})
     excluded = {row["case_id"] for row in ranking["excluded_cases"]}
     eligible_signals = {row["signal"] for row in ranking["cases"] if row["case_id"] not in excluded}
     if not sites:
@@ -155,8 +166,8 @@ def write_localization(trace, path, output, args, *, mapping=None):
     from importlib.metadata import version
     directory = Path(__file__).parent
     analysis = {"source_sha256": {name: file_hash(directory / name) for name in (
-                    "label_providers.py", "localization.py", "localization_validation.py", "localization_report.py",
-                    "comparison.py", "temporal.py", "records.py", "cli.py")},
+                    "label_providers.py", "localization.py", "localization_baselines.py", "localization_validation.py",
+                    "localization_report.py", "comparison.py", "temporal.py", "records.py", "cli.py")},
                 "packages": {p: version(p) for p in ("numpy", "scipy")}}
     report = {"schema_version": 1, "summary": summary, "analysis": analysis, "labels": labels,
               "ranking": ranking, "validation": validation}

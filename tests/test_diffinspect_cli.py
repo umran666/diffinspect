@@ -161,6 +161,50 @@ def test_post_trace_review_binding_and_role(tmp_path):
     assert native["review"] is None and "checkpoint" in native["review_status"]
 
 
+def test_comparison_binds_to_the_trace_and_assignment_bytes_it_analyzed(tmp_path, monkeypatch):
+    from diffinspect import cli
+
+    cases = tmp_path / "cases.jsonl"
+    lines = (EXAMPLES / "fixtures.jsonl").read_bytes().splitlines(keepends=True)
+    cases.write_bytes(lines[0] + lines[2])
+    trace = tmp_path / "trace.json"
+    split = tmp_path / "families.json"
+    split.write_text(json.dumps({"discovery": ["shape-triangle"], "heldout": ["shape-ring"]}))
+    assert main(["trace", "--model", "fixture:shapes", "--threads", "1",
+                 "--prompts", str(cases), "--out", str(tmp_path)]) == 0
+    expected_trace, expected_split = file_hash(trace), file_hash(split)
+    reviews = tmp_path / "review.jsonl"
+    reviews.write_text(json.dumps({"case_id": "shape-triangle-target", "review": None}))
+    expected_reviews = file_hash(reviews)
+    output = tmp_path / "comparison.json"
+    compare = ["compare", "--trace", str(trace), "--family-split", str(split), "--reviews", str(reviews), "--out"]
+    image = tmp_path / read_json(trace)["runs"][0]["native_image"]["path"]
+    for source in (split, trace, image):
+        before = file_hash(source)
+        assert main([*compare, str(source)]) == 2
+        assert file_hash(source) == before
+
+    apply_reviews = cli._apply_reviews
+
+    def replace_inputs_during_analysis(*args):
+        trace.write_bytes(trace.read_bytes() + b" ")
+        split.write_text("{}")
+        result = apply_reviews(*args)
+        reviews.write_bytes(b"")
+        return result
+
+    monkeypatch.setattr(cli, "_apply_reviews", replace_inputs_during_analysis)
+    assert main([*compare, str(output)]) == 0
+    result = read_json(output)
+    assert result["trace_sha256"] == expected_trace != file_hash(trace)
+    assert result["reviews_sha256"] == expected_reviews != file_hash(reviews)
+    assert result["split"]["family_split_sha256"] == expected_split != file_hash(split)
+    assert result["split"]["heldout"] == ["shape-ring"]
+    out = tmp_path / "report"
+    assert main(["report", "--trace", str(trace), "--comparison", str(output), "--out", str(out)]) == 2
+    assert not (out / "report.json").exists()
+
+
 def test_detect_raw_output_drift_even_with_identical_preview(tmp_path):
     class Backend:
         metadata = {}

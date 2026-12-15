@@ -17,6 +17,7 @@ from .localization import POSITIVE, _prompt_digest, effect_score, family_effects
 
 BOOTSTRAPS = 199
 NULL_DRAWS = 255
+ALPHA = .05
 VALIDATION_SEED = 20261206
 
 
@@ -218,6 +219,25 @@ def _repeat_seed_design(cases, ids):
                             "role": "target" if cases[key][3] == POSITIVE else "matched"} for key in ids])
 
 
+def _power_floor(heldout_families, draws=NULL_DRAWS):
+    """Smallest familywise p achievable for one site in this design.
+
+    Exact enumeration resolves one favourable sign assignment out of 2^n.
+    Monte Carlo estimates the tail with +1 smoothing, so it cannot go below
+    1/(draws + 1). A site observed in only n held-out families cannot resolve
+    below 1/2^n in either mode.
+    """
+    return max(1 / 2 ** heldout_families, 1 / (draws + 1))
+
+
+def _validation_label(p_value, floor):
+    if floor > ALPHA:
+        return "underpowered"
+    if p_value is None:
+        return "not assessable"
+    return "significant" if p_value <= ALPHA else "not significant"
+
+
 def _null_control(sites, cases):
     """Swap the two signals together for all observations in each held-out family."""
     testable, confounded_ids = [], []
@@ -235,7 +255,7 @@ def _null_control(sites, cases):
     families = sorted({f["family"] for s in testable for f in s["heldout"]["family_effects"]})
     result = {"status": "insufficient_independent_families", "testable_sites": len(testable),
               "excluded_outcome_separated_seed_sites": sorted(confounded_ids),
-              "heldout_families": families, "draws": 0, "alpha": .05,
+              "heldout_families": families, "draws": 0, "alpha": ALPHA,
               "observed_familywise_detections": None, "null_evaluation_draws": 0,
               "null_false_positive_draws": None, "null_false_positive_rate": None,
               "null_false_positive_mc_ci95": None}
@@ -268,16 +288,16 @@ def _null_control(sites, cases):
     def tail(scores):
         pos = np.searchsorted(ordered, scores - 1e-12, side="left")
         return (len(ordered) - pos + int(not exact)) / (len(ordered) + int(not exact))
-    null_positive = int((tail(evaluation) <= .05).sum())
+    null_positive = int((tail(evaluation) <= ALPHA).sum())
     if not exact:
         interval = binomtest(null_positive, len(evaluation)).proportion_ci()
         result["null_false_positive_mc_ci95"] = [float(interval.low), float(interval.high)]
     p_values = dict(zip(observed, tail(np.asarray(list(observed.values()))).tolist()))
     result.update(status="computed", exact=exact, draws=len(reference), observed_peak=max(observed.values()),
                   null_max_quantile95=float(np.quantile(reference, .95)),
-                  observed_familywise_detections=sum(p <= .05 for p in p_values.values()),
+                  observed_familywise_detections=sum(p <= ALPHA for p in p_values.values()),
                   observed_modules_with_familywise_detection=len({s["module"] for s in testable
-                                                                 if p_values[s["site_id"]] <= .05}),
+                                                                 if p_values[s["site_id"]] <= ALPHA}),
                   null_evaluation_draws=len(evaluation), null_false_positive_draws=null_positive,
                   null_false_positive_rate=null_positive/len(evaluation))
     return result, p_values
@@ -475,10 +495,15 @@ def validate_localization(ranking, *, replications=None, top_k=5):
     family = _family_check(sites, ranking, top_k)
     top, modules = _uncertainty(sites, top_k)
     null, p_values = _null_control(sites, cases)
+    draws = null.get("draws") or NULL_DRAWS
     for row in top:
         row["heldout_familywise_p"] = p_values.get(row["site_id"])
+        row["heldout_power_floor"] = _power_floor(row["heldout_families"], draws)
+        row["validation_label"] = _validation_label(row["heldout_familywise_p"], row["heldout_power_floor"])
     for row in modules:
         row["heldout_familywise_p"] = p_values.get(row["discovery_best_site_id"])
+        row["heldout_power_floor"] = _power_floor(row["heldout_families"], draws)
+        row["validation_label"] = _validation_label(row["heldout_familywise_p"], row["heldout_power_floor"])
     comparisons = [_replication(ranking, r, top_k) for r in (replications or ())]
     sensitivity = {}
     for dim in ("capture", "precision", "inference"):
