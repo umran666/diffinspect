@@ -5,8 +5,10 @@ from zipfile import ZipFile
 
 import pytest
 
-from diffinspect.localization import rank_localization
-from diffinspect.localization_validation import capture_executions, validate_localization
+from diffinspect.localization import ORDINARY, POSITIVE, rank_localization
+from diffinspect.localization_validation import (
+    NULL_DRAWS, _null_control, _observations, capture_executions, validate_localization,
+)
 
 
 def repeated_capture(families=12, *, null=False, separated_seeds=False):
@@ -82,6 +84,50 @@ def test_power_floor_marks_two_heldout_families_underpowered():
     top = large["top_candidates"][0]
     assert top["heldout_families"] == 8 and top["heldout_power_floor"] == 1 / 256
     assert top["validation_label"] != "underpowered"
+
+
+def maximal_heldout_capture(families):
+    """One site whose held-out families all carry the maximal contrast in the fitted direction."""
+    def effects(prefix, count):
+        return [{"family": f"{prefix}-{i}", "design": "within_family", "contrast": [1.0],
+                 "case_ids": [f"{prefix}-t{i}", f"{prefix}-m{i}"]} for i in range(count)]
+
+    discovery, heldout = effects("dev", 2), effects("held", families)
+    observations = []
+    for rows, target_seed, matched_seed in ((discovery, 1000, 2000), (heldout, 3000, 4000)):
+        for i, row in enumerate(rows):
+            observations += [
+                {"family": row["family"], "prompt_sha256": f"prompt-{row['family']}",
+                 "seed": target_seed + i, "signal": POSITIVE, "case_id": row["case_ids"][0]},
+                {"family": row["family"], "prompt_sha256": f"prompt-{row['family']}",
+                 "seed": matched_seed + i, "signal": ORDINARY, "case_id": row["case_ids"][1]},
+            ]
+    site = {"site_id": "site-maximal", "module": "denoiser.mid_block.response",
+            "noise_interval": "middle [1/3,2/3)", "discovery": {"family_effects": discovery},
+            "heldout": {"family_effects": heldout}, "observations": observations}
+    return [site], _observations([site])
+
+
+@pytest.mark.parametrize("families", [2, 5, 8])
+def test_maximal_heldout_effect_reaches_exact_power_floor(families):
+    from diffinspect.localization_validation import _power_floor
+
+    sites, cases = maximal_heldout_capture(families)
+    null, p_values = _null_control(sites, cases)
+    assert null["exact"] is True and null["draws"] == 2 ** families
+    assert p_values["site-maximal"] == _power_floor(families, null["draws"]) == 1 / 2 ** families
+
+
+def test_maximal_heldout_effect_reaches_monte_carlo_power_floor():
+    from diffinspect.localization_validation import _power_floor
+
+    families = 20
+    sites, cases = maximal_heldout_capture(families)
+    null, p_values = _null_control(sites, cases)
+    assert null["exact"] is False
+    # draws is the evaluation-half count the +1-smoothed tail actually uses, not the 2 * NULL_DRAWS pool.
+    assert null["draws"] == null["null_evaluation_draws"] == NULL_DRAWS == 255
+    assert p_values["site-maximal"] == _power_floor(families, null["draws"]) == 1 / (NULL_DRAWS + 1)
 
 
 def test_null_and_sparse_controls_do_not_claim_stability_or_fixture_recovery():
