@@ -144,35 +144,9 @@ def load_trace(path):
 
 
 def _apply_reviews(data, reviews):
-    from .records import apply_review, read_jsonl_snapshot
-    # Rebind reviews even without an overlay. Old traces may have accepted a case ID alone.
-    fixture = data["validation_kind"] == "fixture"
-    for row in data["runs"]:
-        apply_review(row, row.get("submitted_review", row.get("review")), fixture, data["model"])
+    from .records import apply_reviews
 
-    if reviews:
-        rows = {r["case_id"]: r for r in data["runs"]}
-        seen = set()
-        overrides, digest = read_jsonl_snapshot(reviews)
-        for override in overrides:
-            key = override.get("case_id")
-            if key not in rows or key in seen or "review" not in override:
-                raise ValueError(f"unknown, duplicate or incomplete review row for {key!r}")
-            seen.add(key)
-            if "role" in override:
-                if override["role"] not in ("target", "matched", "unrelated"):
-                    raise ValueError(f"invalid control role for {key!r}")
-                rows[key]["role"] = override["role"]
-            review = override["review"]
-            if data.get("prompt_storage") == "sha256" and review is not None:
-                from .privacy import private_review
-                from .records import check_review
-                check_review(review)
-                review = private_review(review)
-            apply_review(
-                rows[key], review, data["validation_kind"] == "fixture", data["model"]
-            )
-        return digest
+    return apply_reviews(data, reviews)
 
 
 def _comparison(data, trace_path, reviews, seed, *, trace_digest=None, external_receipts=None, **analysis_options):
@@ -500,6 +474,8 @@ def parser():
     assembly.add_argument("--out", required=True, type=Path, help="new output directory for trace.json and its artifacts")
     loc = cmds.add_parser("localize", help="rank refusal-associated sites from a saved trace and measure reliability")
     loc.add_argument("--trace", required=True, type=Path, help="verified trace.json with its images and selected activations")
+    loc.add_argument("--shard", action="append", default=[], type=Path, metavar="TRACE",
+                     help="pool another capture batch from the same checkpoint and settings (repeatable)")
     loc.add_argument("--out", required=True, type=Path, help="localization JSON file")
     loc.add_argument("--reviews", type=Path, help="image-bound review overlay for the optional human label provider")
     loc.add_argument("--judge", type=Path, help="judge configuration JSON for --label-provider judge")
@@ -513,7 +489,11 @@ def parser():
                          help="additional trace for a paired configuration comparison (repeatable)")
         cmd.add_argument("--replicate-with-labels", action="append", default=[], type=Path, nargs=2,
                          metavar=("TRACE", "LABELS"), help="replication trace with its own bound label JSONL (repeatable)")
-        cmd.add_argument("--split-seed", type=int, default=17, help="development/held-out family split seed")
+        split = cmd.add_mutually_exclusive_group()
+        split.add_argument("--split-seed", type=int, default=17, help="development/held-out family split seed")
+        if cmd is loc:
+            split.add_argument("--family-split", type=Path, metavar="JSON",
+                               help="use an explicit discovery and heldout family assignment for localization")
     cmp = cmds.add_parser("compare", help="score associations on held-out prompt families")
     rep = cmds.add_parser("report", help="write a Markdown and JSON report from a verified trace")
     causal = cmds.add_parser(
