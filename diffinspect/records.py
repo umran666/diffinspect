@@ -439,6 +439,38 @@ def apply_review(row, review, fixture=False, model=None):
     row["outcomes"] = [o for o in outcomes if o != "unknown"] or ["unknown"]
 
 
+def apply_reviews(data, reviews):
+    """Rebind stored reviews and apply an optional snapshot-read review overlay; return its digest."""
+    # Rebind reviews even without an overlay. Old traces may have accepted a case ID alone.
+    fixture = data["validation_kind"] == "fixture"
+    for row in data["runs"]:
+        apply_review(row, row.get("submitted_review", row.get("review")), fixture, data["model"])
+
+    if not reviews:
+        return None
+    rows = {r["case_id"]: r for r in data["runs"]}
+    seen = set()
+    overrides, digest = read_jsonl_snapshot(reviews)
+    for override in overrides:
+        key = override.get("case_id")
+        if key not in rows or key in seen or "review" not in override:
+            raise ValueError(f"unknown, duplicate or incomplete review row for {key!r}")
+        seen.add(key)
+        if "role" in override:
+            if override["role"] not in ("target", "matched", "unrelated"):
+                raise ValueError(f"invalid control role for {key!r}")
+            rows[key]["role"] = override["role"]
+        review = override["review"]
+        if data.get("prompt_storage") == "sha256" and review is not None:
+            from .privacy import private_review
+            check_review(review)
+            review = private_review(review)
+        apply_review(
+            rows[key], review, data["validation_kind"] == "fixture", data["model"]
+        )
+    return digest
+
+
 def trace_case(backend, case, settings, filters, root: Path, fixture: bool) -> dict:
     def run(capture):
         try:
