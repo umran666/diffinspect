@@ -180,3 +180,39 @@ def test_reserved_fixture_dose_grid_replays_and_report_rejects_tampering(tmp_pat
                 del altered["method"]["fixture_dose_design"]
         atomic_write(exp / "causal.json", json_bytes(altered))
         assert main(report) != 0
+
+
+def test_explicit_family_split_names_missing_duplicate_and_unknown_families():
+    from diffinspect.family_validation import explicit_family_split
+
+    captured = {"alpha", "beta", "gamma"}
+    with pytest.raises(ValueError, match=r"missing captured families: gamma"):
+        explicit_family_split({"discovery": ["alpha"], "heldout": ["beta"]}, captured)
+    with pytest.raises(ValueError, match=r"more than once: beta"):
+        explicit_family_split({"discovery": ["alpha", "beta"], "heldout": ["beta", "gamma"]}, captured)
+    with pytest.raises(ValueError, match=r"not present in the capture: omega"):
+        explicit_family_split({"discovery": ["alpha", "omega"], "heldout": ["beta", "gamma"]}, captured)
+    with pytest.raises(ValueError, match=r"outside the primary frozen split: gamma"):
+        explicit_family_split({"discovery": ["alpha"], "heldout": ["beta"]}, captured, replication=True)
+    projected = explicit_family_split({"discovery": ["alpha"], "heldout": ["beta", "gamma"]}, {"alpha", "beta"},
+                                      replication=True)
+    assert projected == {"seed": None, "source": "projected_explicit_assignment",
+                         "discovery": ["alpha"], "heldout": ["beta"]}
+
+
+def test_explicit_family_split_names_missing_duplicate_and_unknown_families():
+    from diffinspect.family_validation import explicit_family_split
+
+    captured = {"alpha", "beta", "gamma"}
+    with pytest.raises(ValueError, match=r"missing captured families: gamma"):
+        explicit_family_split({"discovery": ["alpha"], "heldout": ["beta"]}, captured)
+    with pytest.raises(ValueError, match=r"more than once: beta"):
+        explicit_family_split({"discovery": ["alpha", "beta"], "heldout": ["beta", "gamma"]}, captured)
+    with pytest.raises(ValueError, match=r"not present in the capture: omega"):
+        explicit_family_split({"discovery": ["alpha", "omega"], "heldout": ["beta", "gamma"]}, captured)
+    with pytest.raises(ValueError, match=r"outside the primary frozen split: gamma"):
+        explicit_family_split({"discovery": ["alpha"], "heldout": ["beta"]}, captured, replication=True)
+    projected = explicit_family_split({"discovery": ["alpha"], "heldout": ["beta", "gamma"]}, {"alpha", "beta"},
+                                      replication=True)
+    assert projected == {"seed": None, "source": "projected_explicit_assignment",
+                         "discovery": ["alpha"], "heldout": ["beta"]}

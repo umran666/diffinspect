@@ -260,3 +260,89 @@ def test_shard_and_family_split_options_each_change_localize_output(tmp_path):
     assert frozen["ranking"]["context"]["family_split_sha256"] == file_hash(split)
     assert "family_split_sha256" not in seeded["ranking"]["context"]
     assert frozen["ranking"]["sites"] != seeded["ranking"]["sites"]
+
+
+def test_pooled_family_split_rejects_missing_duplicate_and_unknown_families_by_name(tmp_path, capsys):
+    with ZipFile(ARCHIVE) as archive:
+        archive.extractall(tmp_path)
+    trace = json.loads((tmp_path / "trace.json").read_bytes())
+    runs = trace["runs"]
+    families = sorted({r["family"] for r in runs})
+    discovery, heldout = families[::2], families[1::2]
+    a = write(tmp_path / "a.json", {**trace, "runs": runs[::2]})
+    b = write(tmp_path / "b.json", {**trace, "runs": runs[1::2]})
+    split = tmp_path / "split.json"
+    output = tmp_path / "result.json"
+    args = ["localize", "--trace", str(a), "--shard", str(b), "--family-split", str(split), "--out", str(output)]
+    cases = (
+        ({"discovery": discovery, "heldout": heldout[1:]}, f"missing captured families: {heldout[0]}"),
+        ({"discovery": discovery, "heldout": [discovery[0], *heldout[1:]]}, f"more than once: {discovery[0]}"),
+        ({"discovery": [*discovery, "ghost-family"], "heldout": heldout}, "not present in the capture: ghost-family"),
+    )
+    for assignment, expected in cases:
+        write(split, assignment)
+        assert main(args) == 2
+        assert expected in capsys.readouterr().err
+        assert not output.exists()
+
+
+def test_pooled_shards_reject_one_normalized_prompt_in_two_families(tmp_path, capsys):
+    with ZipFile(ARCHIVE) as archive:
+        archive.extractall(tmp_path)
+    trace = json.loads((tmp_path / "trace.json").read_bytes())
+    runs = trace["runs"]
+    families = sorted({r["family"] for r in runs})
+    a = write(tmp_path / "a.json", {**trace, "runs": runs[::2]})
+    clash = {**runs[1], "case_id": "clash-case", "family": "other-family",
+             "normalized_prompt_sha256": runs[0]["normalized_prompt_sha256"], "seed": runs[0]["seed"] + 1}
+    b = write(tmp_path / "b.json", {**trace, "runs": [*runs[1::2], clash]})
+    split = write(tmp_path / "split.json", {"discovery": [*families[::2], "other-family"],
+                                            "heldout": families[1::2]})
+    output = tmp_path / "result.json"
+    for extra in ([], ["--family-split", str(split)]):
+        assert main(["localize", "--trace", str(a), "--shard", str(b), *extra, "--out", str(output)]) == 2
+        assert "same prompt appears in multiple families" in capsys.readouterr().err
+        assert not output.exists()
+
+
+def test_pooled_family_split_rejects_missing_duplicate_and_unknown_families_by_name(tmp_path, capsys):
+    with ZipFile(ARCHIVE) as archive:
+        archive.extractall(tmp_path)
+    trace = json.loads((tmp_path / "trace.json").read_bytes())
+    runs = trace["runs"]
+    families = sorted({r["family"] for r in runs})
+    discovery, heldout = families[::2], families[1::2]
+    a = write(tmp_path / "a.json", {**trace, "runs": runs[::2]})
+    b = write(tmp_path / "b.json", {**trace, "runs": runs[1::2]})
+    split = tmp_path / "split.json"
+    output = tmp_path / "result.json"
+    args = ["localize", "--trace", str(a), "--shard", str(b), "--family-split", str(split), "--out", str(output)]
+    cases = (
+        ({"discovery": discovery, "heldout": heldout[1:]}, f"missing captured families: {heldout[0]}"),
+        ({"discovery": discovery, "heldout": [discovery[0], *heldout[1:]]}, f"more than once: {discovery[0]}"),
+        ({"discovery": [*discovery, "ghost-family"], "heldout": heldout}, "not present in the capture: ghost-family"),
+    )
+    for assignment, expected in cases:
+        write(split, assignment)
+        assert main(args) == 2
+        assert expected in capsys.readouterr().err
+        assert not output.exists()
+
+
+def test_pooled_shards_reject_one_normalized_prompt_in_two_families(tmp_path, capsys):
+    with ZipFile(ARCHIVE) as archive:
+        archive.extractall(tmp_path)
+    trace = json.loads((tmp_path / "trace.json").read_bytes())
+    runs = trace["runs"]
+    families = sorted({r["family"] for r in runs})
+    a = write(tmp_path / "a.json", {**trace, "runs": runs[::2]})
+    clash = {**runs[1], "case_id": "clash-case", "family": "other-family",
+             "normalized_prompt_sha256": runs[0]["normalized_prompt_sha256"], "seed": runs[0]["seed"] + 1}
+    b = write(tmp_path / "b.json", {**trace, "runs": [*runs[1::2], clash]})
+    split = write(tmp_path / "split.json", {"discovery": [*families[::2], "other-family"],
+                                            "heldout": families[1::2]})
+    output = tmp_path / "result.json"
+    for extra in ([], ["--family-split", str(split)]):
+        assert main(["localize", "--trace", str(a), "--shard", str(b), *extra, "--out", str(output)]) == 2
+        assert "same prompt appears in multiple families" in capsys.readouterr().err
+        assert not output.exists()
