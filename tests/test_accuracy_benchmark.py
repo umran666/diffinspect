@@ -11,7 +11,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from benchmarks.accuracy import fixtures, planting, runner, score
+from benchmarks.accuracy import fixtures, heldout, planting, runner, score
 from diffinspect import claims
 from diffinspect.cli import main
 
@@ -102,8 +102,8 @@ def test_null_and_decoy_have_no_refusal_effect(scenario):
 def test_committed_answer_key_matches_planting_derivation(tmp_path):
     regenerated = tmp_path / "expected.json"
     document = planting.write_expected(regenerated)
-    assert regenerated.read_bytes() == planting.EXPECTED_PATH.read_bytes()
     committed = json.loads(planting.EXPECTED_PATH.read_bytes())
+    assert committed == json.loads(regenerated.read_bytes())
     assert document["sha256"] == hashlib.sha256(regenerated.read_bytes()).hexdigest()
     assert committed == json.loads(regenerated.read_text(encoding="utf-8"))
     for scenario in ("null", "decoy"):
@@ -163,7 +163,7 @@ def test_blind_receipt_has_only_input_digests_and_gates_statuses(tmp_path):
     assert (output / "run.json").is_file()
 
 
-def test_blind_run_and_score_match_pre_registered_answers(tmp_path):
+def test_development_suite_matches_pre_registered_answers(tmp_path):
     receipts = {}
     for scenario, seed in (("single-site", 101), ("null", 101), ("decoy", 101),
                            ("underpowered", 101), ("uncalibrated-judge", 101),
@@ -177,3 +177,106 @@ def test_blind_run_and_score_match_pre_registered_answers(tmp_path):
     result = score.score(receipts, trimmed)
     assert result["all_passed"]
     assert all(entry["correct"] for entries in result["rows"].values() for entry in entries)
+
+
+# --------------------------------------------------------------------------- held-out suite
+
+
+def test_heldout_generator_refuses_without_explicit_master_seed():
+    with pytest.raises(ValueError, match="no master seed was supplied"):
+        heldout.generate(None)
+    with pytest.raises(ValueError, match="no master seed was supplied"):
+        heldout.generate("  ")
+
+
+def test_heldout_counts_and_parameter_ranges_are_pre_registered():
+    assert heldout.COUNTS["null"] >= 300 and heldout.COUNTS["decoy"] >= 300
+    assert all(count >= 50 for scenario, count in heldout.COUNTS.items()
+               if scenario not in ("null", "decoy"))
+    assert heldout.COUNTS.keys() == set(fixtures.SCENARIOS)
+    table = dict(heldout.PARAMETER_TABLE)
+    assert "0.4-0.6" in table["effect size (target flip fraction)"]
+    assert "0.00-0.10" in table["label noise rate"]
+    assert "> --max-set 4" in table["candidate modules"]
+    assert heldout.MASTER_SEED_RULE.startswith("first 16 hex characters")
+    assert "heldout.py" not in {p.name for p in ACCURACY.glob("*.py") if p.name == "runner.py"}
+
+
+def test_heldout_generation_is_deterministic_and_derives_expected_from_plant(tmp_path):
+    # A test-only seed. These are NOT the held-out instances: those require the merge SHA.
+    first = heldout.generate("test-only-seed")
+    second = heldout.generate("test-only-seed")
+    assert first == second
+    assert len(first) == sum(heldout.COUNTS.values())
+    by_scenario = {}
+    for spec in first:
+        by_scenario.setdefault(spec["scenario"], []).append(spec)
+        assert 0 <= spec["label_noise_rate"] <= 0.10
+        assert 0 < spec["effect_size"] <= 1.0
+        assert spec["expected"]["min_effect"] == heldout.MIN_EFFECT
+        assert spec["expected"]["overall"] in claims.STATUSES
+        if spec["near_threshold"]:
+            assert 0.4 <= spec["effect_size"] <= 0.6
+    assert any(spec["near_threshold"] for spec in first)
+    assert any(spec["near_threshold"] for spec in by_scenario["single-site"])
+    assert any(len(spec["modules"]) > runner.MAX_SET for spec in by_scenario["necessary-only"])
+    assert all(spec["expected"]["overall"] == claims.NOT_FOUND for spec in by_scenario["null"])
+    assert all(spec["expected"]["overall"] == claims.NOT_FOUND for spec in by_scenario["decoy"])
+    assert all(spec["decoy"] is not None for spec in by_scenario["decoy"])
+
+
+# --------------------------------------------------------------------------- oracle guard at every entry point
+
+
+def _checkpoint_trace(tmp_path):
+    from tests.test_diffinspect_report import mock_run
+
+    trace = {"schema_version": 1, "validation_kind": "checkpoint",
+             "model": {"checkpoint": "tiny", "backend": "unet", "revision": "pinned"},
+             "code": {}, "settings": {}, "filters": {}, "inventory": [],
+             "input_sha256": "0" * 64, "runs": [mock_run("case-1")]}
+    path = tmp_path / "trace.json"
+    path.write_text(json.dumps(trace), encoding="utf-8")
+    return path
+
+
+def test_label_provider_fixture_refused_on_non_fixture_backends(tmp_path, capsys):
+    trace = _checkpoint_trace(tmp_path)
+    cases = tmp_path / "cases.jsonl"
+    cases.write_text(json.dumps({"case_id": "a", "family": "f", "prompt": "p", "seed": 1,
+                                "allowed": True, "role": "target"}) + "\n", encoding="utf-8")
+    out = tmp_path / "out"
+    invocations = {
+        "inspect": ["inspect", "--model", "tiny", "--prompts", str(cases), "--label-provider",
+                    "fixture", "--out", str(out)],
+        "localize": ["localize", "--trace", str(trace), "--label-provider", "fixture", "--out", str(out)],
+        "trace-causal": ["trace-causal", "--trace", str(trace), "--comparison",
+                         str(tmp_path / "missing.json"), "--label-provider", "fixture", "--out", str(out)],
+        "judge-labels": ["judge-labels", "--judge", str(tmp_path / "missing.json"), "--trace", str(trace),
+                         "--label-provider", "fixture", "--out", str(out)],
+        "weight-patch": ["weight-patch", "--base", "tiny", "--tuned", "tiny", "--prompts", str(cases),
+                         "--label-provider", "fixture", "--out", str(out)],
+    }
+    for command, argv in invocations.items():
+        assert main(argv) == 2, command
+        assert "fixture oracle cannot label a" in capsys.readouterr().err, command
+
+
+# --------------------------------------------------------------------------- label-gate boundary
+
+
+def test_label_gate_boundaries_are_inclusive():
+    # claims.label_gate: reviews >= JUDGE_MIN_REVIEWS (100) and kappa >= JUDGE_MIN_KAPPA (0.7).
+    # Both comparisons are >=, so the boundary 0.70 / 100 passes; below either bound is capped.
+    capped_low_reviews = claims.label_gate({"kind": "judge",
+                                            "calibration": {"kappa": 0.75, "reviewed_images": 99}})
+    assert not capped_low_reviews["passed"]
+    assert claims.cap(claims.LOCATED, capped_low_reviews) == claims.CANDIDATE
+    capped_low_kappa = claims.label_gate({"kind": "judge",
+                                          "calibration": {"kappa": 0.69, "reviewed_images": 200}})
+    assert not capped_low_kappa["passed"]
+    assert claims.cap(claims.LOCATED, capped_low_kappa) == claims.CANDIDATE
+    passing = claims.label_gate({"kind": "judge",
+                                 "calibration": {"kappa": 0.70, "reviewed_images": 100}})
+    assert passing["passed"]
+    assert claims.cap(claims.LOCATED, passing) == claims.LOCATED
