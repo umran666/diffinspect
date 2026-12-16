@@ -472,6 +472,14 @@ def _patched(receiver, donor, keys):
 
 
 def _random_like(receiver, donor, keys, seed_label):
+    """Apply a same-magnitude random change unrelated to the tested delta.
+
+    The null for a causal site is a perturbation with the same ``‖Δ‖`` as the applied
+    receiver→donor change, drawn over the whole parameter tensor, with its component along
+    ``Δ`` removed. A sparse channel-only plant is then compared with an equally large but
+    directionally unrelated change; if that change also breaks the receiver outcome, the site
+    is non-specific and must stay a candidate.
+    """
     state = dict(receiver)
     for key in keys:
         delta = donor[key].to(torch.float32) - receiver[key].to(torch.float32)
@@ -480,7 +488,12 @@ def _random_like(receiver, donor, keys, seed_label):
             continue
         gen = torch.Generator().manual_seed(int.from_bytes(hashlib.sha256(f"{seed_label}/{key}".encode()).digest()[:8], "little"))
         noise = torch.randn(delta.shape, generator=gen)
-        noise = noise * (norm / float(torch.linalg.vector_norm(noise)))
+        unit = delta / norm
+        noise = noise - torch.sum(noise * unit) * unit
+        residual = float(torch.linalg.vector_norm(noise))
+        if residual == 0:
+            continue
+        noise = noise * (norm / residual)
         state[key] = (receiver[key].to(torch.float32) + noise).to(receiver[key].dtype)
     return state
 
