@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import gzip
 import hashlib
 import json
 
-from benchmarks.accuracy import fixtures, heldout, m2b
+from benchmarks.accuracy import fixtures, heldout, m2b, score
 from diffinspect import claims
 
 
@@ -15,11 +16,23 @@ def _small_counts(monkeypatch, single_site: int = 1) -> None:
     monkeypatch.setattr(heldout, "COUNTS", counts)
 
 
+def test_score_load_json_reads_plain_and_gzip_json(tmp_path):
+    document = {"schema_version": 1, "value": "heldout"}
+    plain = tmp_path / "plain.json"
+    gz = tmp_path / "plain.json.gz"
+    with plain.open("w", encoding="utf-8") as handle:
+        json.dump(document, handle)
+    with gzip.open(gz, "wt", encoding="utf-8") as handle:
+        json.dump(document, handle)
+    assert score.load_json(plain) == score.load_json(gz) == document
+
+
 def test_prepare_writes_input_only_specs_and_separate_plant_key(tmp_path, monkeypatch):
     _small_counts(monkeypatch)
     paths = m2b.prepare("test-only-seed", tmp_path / "work")
-    specs = json.loads(paths["specs"].read_text(encoding="utf-8"))
-    key = json.loads(paths["answer_key"].read_text(encoding="utf-8"))
+    specs = score.load_json(paths["specs"])
+    key = score.load_json(paths["answer_key"])
+    assert paths["answer_key"].suffix == ".gz"
 
     assert specs["kind"] == "heldout_inputs_only"
     assert key["kind"] == "heldout_answer_key_plant_only"
@@ -62,7 +75,8 @@ def test_run_all_produces_blind_receipts_and_report(tmp_path, monkeypatch):
     paths = m2b.prepare("test-only-seed", tmp_path / "work")
     results_dir = tmp_path / "results"
     receipts_path = m2b.run_all(paths["specs"], results_dir)
-    document = json.loads(receipts_path.read_text(encoding="utf-8"))
+    assert receipts_path.suffix == ".gz"
+    document = score.load_json(receipts_path)
     receipts = document["instances"]
 
     assert document["instance_count"] == len(fixtures.SCENARIOS) == 8
@@ -73,15 +87,20 @@ def test_run_all_produces_blind_receipts_and_report(tmp_path, monkeypatch):
                for row in receipts)
 
     key_hash = hashlib.sha256(paths["answer_key"].read_bytes()).hexdigest()
+    receipts_hash = hashlib.sha256(receipts_path.read_bytes()).hexdigest()
     assert all(key_hash not in row["inputs"].values() for row in receipts)
 
     score_path = results_dir / "score.json"
     report_path = tmp_path / "accuracy.md"
     summary = m2b.report(receipts_path, paths["answer_key"], score_path, report_path)
+    assert summary["answer_key_gz_sha256"] == key_hash
+    assert summary["receipts_gz_sha256"] == receipts_hash
     assert set(summary["criteria"]) == {
         "1_null_decoy_zero_positives", "2_near_threshold_descriptive",
         "3_underpowered_never_positive", "4_uncalibrated_never_causal",
         "5_single_site_recall_precision", "6_distributed_necessary_sufficient_exact",
     }
-    assert "Pre-registered criteria 1–6" in report_path.read_text(encoding="utf-8")
+    report = report_path.read_text(encoding="utf-8")
+    assert "Pre-registered criteria 1–6" in report
+    assert key_hash in report and receipts_hash in report
     assert score_path.is_file()

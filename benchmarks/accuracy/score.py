@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gzip
 import json
 import math
 from pathlib import Path
@@ -14,6 +15,16 @@ from .planting import EXPECTED_PATH
 Z = 1.959963984540054
 POSITIVES = set(claims.CAUSAL_STATUSES)
 NULL_SCENARIOS = ("null", "decoy")
+
+
+def load_json(path: Path) -> dict:
+    """Read plain or gzip-compressed JSON; `.gz` is transparent to callers."""
+    path = Path(path)
+    if path.suffix == ".gz":
+        with gzip.open(path, "rt", encoding="utf-8") as handle:
+            return json.load(handle)
+    with path.open("r", encoding="utf-8") as handle:
+        return json.load(handle)
 
 
 def wilson_interval(successes: int, total: int, z: float = Z) -> tuple[float, float]:
@@ -44,7 +55,7 @@ def _site_counts(entries: list[dict]) -> dict:
 
 def score(receipts: dict[tuple[str, int], dict], expected: dict | None = None) -> dict:
     """Score blind receipts. ``receipts`` maps (scenario, seed) to runner.run output."""
-    expected = expected or json.loads(EXPECTED_PATH.read_bytes())
+    expected = expected or load_json(EXPECTED_PATH)
     rows = {}
     for scenario, seeds in expected["scenarios"].items():
         rows[scenario] = []

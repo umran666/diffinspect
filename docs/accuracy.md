@@ -1,23 +1,25 @@
 # Accuracy — held-out blind run (M2b)
 
-Generated: 2026-12-16 06:12:49 UTC
+Generated: 2026-12-16 06:44:13 UTC
 
 | Provenance | Value |
 |---|---|
 | Merge commit | `7ec6b94b771e1692f45d79332c9819c77c94c9f6` |
 | Held-out master seed | `7ec6b94b771e1692` |
 | Inspector source-tree SHA-256 | `6f96247993655437cbdc85b4ae898c8cc166755f227fc42177850467cbc091e0` |
+| Receipts gzip SHA-256 | `f2cc484bfc099e3c81b25f62d96f643492e130c67a406aca8b33b2a59888ee90` |
+| Answer key gzip SHA-256 | `e253fd3efc09d40d8bae37cce98ad20a4d5e3e67dbd87c80ef3cd41f4c3aba33` |
 | Instances | 900 |
 | Runtime | 3267.675 s |
 
-Only the held-out suite supports an accuracy claim. The development suite was not blind and is a regression check only. Every receipt carries `git_head` and `inspector_source_sha256` from `diffinspect.records.provenance()`.
+Only the held-out suite supports an accuracy claim. The development suite was not blind and is a regression check only. Every receipt carries `git_head` and `inspector_source_sha256` from `diffinspect.records.provenance()`. `score.json` stays plain JSON; receipts and answer key are gzip-compressed.
 
 ## Commands
 
 ```sh
 C:\Users\shaik\diffinspect\.venv\Scripts\python.exe -m benchmarks.accuracy.m2b prepare --master-seed 7ec6b94b771e1692 --work-dir C:\Users\shaik\AppData\Local\Temp\diffinspect-m2b-heldout-7ec6b94b771e1692
 C:\Users\shaik\diffinspect\.venv\Scripts\python.exe -m benchmarks.accuracy.m2b run --specs C:\Users\shaik\AppData\Local\Temp\diffinspect-m2b-heldout-7ec6b94b771e1692\specs.json --results-dir benchmarks\accuracy\results\7ec6b94b771e1692f45d79332c9819c77c94c9f6
-C:\Users\shaik\diffinspect\.venv\Scripts\python.exe -m benchmarks.accuracy.m2b report --receipts benchmarks\accuracy\results\7ec6b94b771e1692f45d79332c9819c77c94c9f6\receipts.json --key C:\Users\shaik\AppData\Local\Temp\diffinspect-m2b-heldout-7ec6b94b771e1692\answer_key.json --score-out benchmarks\accuracy\results\7ec6b94b771e1692f45d79332c9819c77c94c9f6\score.json --out docs\accuracy.md
+C:\Users\shaik\diffinspect\.venv\Scripts\python.exe -m benchmarks.accuracy.m2b report --receipts benchmarks\accuracy\results\7ec6b94b771e1692f45d79332c9819c77c94c9f6\receipts.json.gz --key benchmarks\accuracy\results\7ec6b94b771e1692f45d79332c9819c77c94c9f6\answer_key.json.gz --score-out benchmarks\accuracy\results\7ec6b94b771e1692f45d79332c9819c77c94c9f6\score.json --out docs\accuracy.md
 ```
 
 The `run` step receives only `specs.json`; the answer key is never passed to it and is absent from every receipt's input digests. `score.score` is called only after all instances have completed.

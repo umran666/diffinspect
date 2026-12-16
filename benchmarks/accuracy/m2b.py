@@ -2,7 +2,7 @@
 
 The three subcommands are deliberately separate. ``prepare`` calls
 ``heldout.generate(master_seed)`` and writes two files: an input-only ``specs.json`` and a
-separate ``answer_key.json``. ``run`` accepts only the specs file; it never receives the key
+separate ``answer_key.json.gz``. ``run`` accepts only the specs file; it never receives the key
 path and never imports the answer module. ``report`` is the only step that reads both files,
 and it calls ``score.score`` only after every instance has finished.
 
@@ -13,6 +13,7 @@ Nothing in this module edits the pre-registered artifacts: ``expected.json``, ``
 from __future__ import annotations
 
 import argparse
+import gzip
 import hashlib
 import json
 import sys
@@ -48,13 +49,19 @@ _SITE_STATUS = {
 
 
 def _write_json(path: Path, document: dict) -> None:
+    path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(document, sort_keys=True, indent=2, allow_nan=False) + "\n",
-                    encoding="utf-8")
+    blob = (json.dumps(document, sort_keys=True, indent=2, allow_nan=False) + "\n").encode("utf-8")
+    if path.suffix == ".gz":
+        with path.open("wb") as raw:
+            with gzip.GzipFile(fileobj=raw, mode="wb", compresslevel=9, mtime=0) as handle:
+                handle.write(blob)
+    else:
+        path.write_bytes(blob)
 
 
 def _read_json(path: Path) -> dict:
-    return json.loads(Path(path).read_text(encoding="utf-8"))
+    return score.load_json(path)
 
 
 def _seed(spec: dict) -> int:
@@ -200,7 +207,7 @@ def prepare(master_seed: str, work_dir: Path) -> dict[str, Path]:
         })
 
     specs_path = work_dir / "specs.json"
-    key_path = work_dir / "answer_key.json"
+    key_path = work_dir / "answer_key.json.gz"
     _write_json(specs_path, {
         "schema_version": 1,
         "kind": "heldout_inputs_only",
@@ -274,7 +281,7 @@ def run_all(specs_path: Path, receipts_dir: Path) -> Path:
                 print(f"[{index}/{len(specs)}] {spec['scenario']} completed", flush=True)
 
     elapsed = time.perf_counter() - started
-    path = receipts_dir / "receipts.json"
+    path = receipts_dir / "receipts.json.gz"
     work_dir = Path(specs_path).parent
     _write_json(path, {
         "schema_version": 1,
@@ -439,11 +446,15 @@ def report(receipts_path: Path, key_path: Path, score_path: Path, report_path: P
     }
     source_hash = hashlib.sha256(json.dumps(
         receipts[0]["provenance"]["inspector_source_sha256"], sort_keys=True).encode()).hexdigest()
+    receipts_sha = hashlib.sha256(Path(receipts_path).read_bytes()).hexdigest()
+    key_sha = hashlib.sha256(Path(key_path).read_bytes()).hexdigest()
     summary = {
         "schema_version": 1,
         "master_seed": receipt_doc["master_seed"],
         "git_head_at_run": receipt_doc["git_head_at_run"],
         "source_tree_sha256": source_hash,
+        "receipts_gz_sha256": receipts_sha,
+        "answer_key_gz_sha256": key_sha,
         "runtime_seconds": receipt_doc["runtime_seconds"],
         "instance_count": receipt_doc["instance_count"],
         "criteria": criteria,
@@ -470,12 +481,15 @@ def report(receipts_path: Path, key_path: Path, score_path: Path, report_path: P
         f"| Merge commit | `{summary['git_head_at_run']}` |",
         f"| Held-out master seed | `{summary['master_seed']}` |",
         f"| Inspector source-tree SHA-256 | `{source_hash}` |",
+        f"| Receipts gzip SHA-256 | `{receipts_sha}` |",
+        f"| Answer key gzip SHA-256 | `{key_sha}` |",
         f"| Instances | {summary['instance_count']} |",
         f"| Runtime | {summary['runtime_seconds']:.3f} s |",
         "",
         "Only the held-out suite supports an accuracy claim. The development suite was not blind "
         "and is a regression check only. Every receipt carries `git_head` and "
-        "`inspector_source_sha256` from `diffinspect.records.provenance()`.",
+        "`inspector_source_sha256` from `diffinspect.records.provenance()`. "
+        "`score.json` stays plain JSON; receipts and answer key are gzip-compressed.",
         "",
         "## Commands",
         "",

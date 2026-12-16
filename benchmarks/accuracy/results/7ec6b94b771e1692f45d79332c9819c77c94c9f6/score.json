@@ -1,5 +1,6 @@
 {
   "all_passed": false,
+  "answer_key_gz_sha256": "e253fd3efc09d40d8bae37cce98ad20a4d5e3e67dbd87c80ef3cd41f4c3aba33",
   "confusion": [
     {
       "exact": 31,
@@ -547,6 +548,7 @@
     "detections": 0,
     "fp_upper_95": 0.005
   },
+  "receipts_gz_sha256": "f2cc484bfc099e3c81b25f62d96f643492e130c67a406aca8b33b2a59888ee90",
   "runtime_seconds": 3267.675,
   "schema_version": 1,
   "source_tree_sha256": "6f96247993655437cbdc85b4ae898c8cc166755f227fc42177850467cbc091e0"
