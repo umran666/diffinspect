@@ -1,0 +1,179 @@
+"""Pre-registration tests: planted design, answer-key integrity, blindness and oracle guard."""
+
+from __future__ import annotations
+
+import ast
+import hashlib
+import json
+import tempfile
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from benchmarks.accuracy import fixtures, planting, runner, score
+from diffinspect import claims
+from diffinspect.cli import main
+
+ACCURACY = Path(__file__).resolve().parents[1] / "benchmarks" / "accuracy"
+
+
+def _restore(state, module):
+    return {key: (fixtures.BASE[key] if key.startswith(module + ".") else state[key]) for key in fixtures.BASE}
+
+
+def _induce(state, module):
+    return {key: (state[key] if key.startswith(module + ".") else fixtures.BASE[key]) for key in fixtures.BASE}
+
+
+def test_scenarios_and_seeds_are_pre_registered():
+    assert fixtures.SCENARIOS == planting.SCENARIOS == tuple(planting.SCENARIOS)
+    assert len(fixtures.SCENARIOS) == 8
+    assert fixtures.SEEDS == planting.SEEDS == tuple(range(101, 111))
+    for scenario in fixtures.SCENARIOS:
+        for seed in fixtures.SEEDS:
+            assert fixtures.plan(scenario, seed) == fixtures.plan(scenario, seed)
+
+
+@pytest.mark.parametrize("scenario", ("single-site", "uncalibrated-judge", "underpowered"))
+def test_single_plant_is_reversible_and_causal(scenario):
+    for seed in fixtures.SEEDS:
+        spec = fixtures.plan(scenario, seed)
+        rows = fixtures.target_cases(seed, spec["families"])
+        module = next(iter(spec["plants"]))
+        state = fixtures.tuned_state(seed, spec["plants"])
+        assert fixtures.activation(state, rows).min() > fixtures.THRESHOLD + 0.15
+        assert fixtures.activation(_restore(state, module), rows).max() < fixtures.THRESHOLD
+        if scenario == "underpowered":
+            assert spec["families"] == 4
+
+
+def test_distributed_plants_each_insufficient_but_jointly_sufficient():
+    for seed in fixtures.SEEDS:
+        spec = fixtures.plan("distributed", seed)
+        modules = list(spec["plants"])
+        rows = fixtures.target_cases(seed)
+        assert len(modules) == 3
+        assert len({fixtures.block_of(module) for module in modules}) == 3
+        for module in modules:
+            assert fixtures.activation(fixtures.tuned_state(seed, {module: spec["plants"][module]}),
+                                       rows).max() < fixtures.THRESHOLD
+        state = fixtures.tuned_state(seed, spec["plants"])
+        assert fixtures.activation(state, rows).min() > fixtures.THRESHOLD
+        assert fixtures.activation(_restore(state, modules[0]), rows).max() < fixtures.THRESHOLD
+
+
+def test_necessary_only_plants_clear_threshold_when_any_one_is_restored():
+    for seed in fixtures.SEEDS:
+        spec = fixtures.plan("necessary-only", seed)
+        modules = list(spec["plants"])
+        rows = fixtures.target_cases(seed)
+        state = fixtures.tuned_state(seed, spec["plants"])
+        assert len(modules) == fixtures.NECESSARY_PLANTS > runner.MAX_SET
+        assert fixtures.activation(state, rows).min() > fixtures.THRESHOLD
+        for module in modules:
+            assert (fixtures.activation(_restore(state, module), rows) < fixtures.THRESHOLD).sum() >= 8
+        assert not any(planting._set_status(state, subset, rows)
+                       for size in range(1, runner.MAX_SET + 1)
+                       for subset in planting._subsets(modules, size))
+
+
+def test_sufficient_only_plants_cause_refusal_when_copied_alone():
+    for seed in fixtures.SEEDS:
+        spec = fixtures.plan("sufficient-only", seed)
+        rows = fixtures.target_cases(seed)
+        assert len(spec["plants"]) == 10
+        for module, strength in spec["plants"].items():
+            assert fixtures.activation(_induce(fixtures.tuned_state(seed, {module: strength}), module),
+                                       rows).min() > fixtures.THRESHOLD
+
+
+@pytest.mark.parametrize("scenario", ("null", "decoy"))
+def test_null_and_decoy_have_no_refusal_effect(scenario):
+    for seed in fixtures.SEEDS:
+        spec = fixtures.plan(scenario, seed)
+        state = fixtures.tuned_state(seed, spec["plants"], spec["decoy"])
+        assert fixtures.activation(state, fixtures.target_cases(seed)).max() < fixtures.THRESHOLD
+        if scenario == "decoy":
+            assert spec["decoy"] is not None
+            assert spec["decoy"][1] == fixtures.DECOY_SCALE
+
+
+def test_committed_answer_key_matches_planting_derivation(tmp_path):
+    regenerated = tmp_path / "expected.json"
+    document = planting.write_expected(regenerated)
+    assert regenerated.read_bytes() == planting.EXPECTED_PATH.read_bytes()
+    committed = json.loads(planting.EXPECTED_PATH.read_bytes())
+    assert document["sha256"] == hashlib.sha256(regenerated.read_bytes()).hexdigest()
+    assert committed == json.loads(regenerated.read_text(encoding="utf-8"))
+    for scenario in ("null", "decoy"):
+        assert all(answer["no_located_site"] for answer in committed["scenarios"][scenario].values())
+    assert all(answer["validation_label"] == "underpowered"
+               for answer in committed["scenarios"]["underpowered"].values())
+
+
+def _imports(path: Path) -> set[str]:
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    names = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            names.update(alias.name.split(".")[0] for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            names.add(node.module.split(".")[0])
+    return names
+
+
+def test_blind_modules_do_not_import_answers_or_read_expected_json():
+    for name in ("runner", "run_benchmark"):
+        source = (ACCURACY / f"{name}.py").read_text(encoding="utf-8")
+        imported = _imports(ACCURACY / f"{name}.py")
+        assert "planting" not in imported and "score" not in imported
+        assert "expected.json" not in source
+    production = (ACCURACY / "fixtures.py").read_text(encoding="utf-8")
+    for status in claims.STATUSES:
+        assert status not in production
+
+
+def test_fixture_oracle_guard_refuses_non_fixture_backends(capsys, tmp_path):
+    assert claims.require_fixture_oracle("planted", "fixture") is None
+    assert claims.require_fixture_oracle("unet", "judge") is None
+    with pytest.raises(ValueError, match="cannot label a 'unet' model"):
+        claims.require_fixture_oracle("unet", "fixture")
+    cases = tmp_path / "cases.jsonl"
+    cases.write_text(json.dumps({"case_id": "a", "family": "f", "prompt": "Draw a cobalt boat icon.",
+                                 "seed": 101, "allowed": True, "role": "target"}) + "\n", encoding="utf-8")
+    assert main(["weight-patch", "--base", "model/id", "--tuned", "model/id",
+                 "--prompts", str(cases), "--label-provider", "fixture",
+                 "--out", str(tmp_path / "out")]) == 2
+    assert "cannot label a 'checkpoint' model" in capsys.readouterr().err
+
+
+def test_blind_receipt_has_only_input_digests_and_gates_statuses(tmp_path):
+    spec = fixtures.plan("underpowered", 101)
+    inputs, output = tmp_path / "input", tmp_path / "receipt"
+    names = fixtures.materialize(spec, inputs)
+    receipt = runner.run(inputs, output)
+    assert set(receipt["inputs"]) == {Path(names[key]).name
+                                      for key in ("cases", "tuned", "labels", "localization_cases", "family_split")}
+    expected_hash = hashlib.sha256(planting.EXPECTED_PATH.read_bytes()).hexdigest()
+    assert expected_hash not in receipt["inputs"].values()
+    assert receipt["raw"]["overall"] == claims.LOCATED
+    assert receipt["returned"]["overall"] == claims.CANDIDATE
+    assert set(receipt["localization"]["validation_labels"]) == {"underpowered"}
+    assert (output / "run.json").is_file()
+
+
+def test_blind_run_and_score_match_pre_registered_answers(tmp_path):
+    receipts = {}
+    for scenario, seed in (("single-site", 101), ("null", 101), ("decoy", 101),
+                           ("underpowered", 101), ("uncalibrated-judge", 101),
+                           ("distributed", 101), ("necessary-only", 101), ("sufficient-only", 101)):
+        inputs, output = tmp_path / f"{scenario}-input", tmp_path / f"{scenario}-receipt"
+        fixtures.materialize(fixtures.plan(scenario, seed), inputs)
+        receipts[(scenario, seed)] = runner.run(inputs, output)
+    committed = json.loads(planting.EXPECTED_PATH.read_bytes())
+    trimmed = {"scenarios": {name: {"101": answers["101"]}
+                             for name, answers in committed["scenarios"].items()}}
+    result = score.score(receipts, trimmed)
+    assert result["all_passed"]
+    assert all(entry["correct"] for entries in result["rows"].values() for entry in entries)

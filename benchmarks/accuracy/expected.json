@@ -1,0 +1,1022 @@
+{
+  "scenarios": {
+    "decoy": {
+      "101": {
+        "gate_passed": true,
+        "no_located_site": true,
+        "overall": "not found",
+        "set": [],
+        "sites": {},
+        "validation_label": null
+      },
+      "102": {
+        "gate_passed": true,
+        "no_located_site": true,
+        "overall": "not found",
+        "set": [],
+        "sites": {},
+        "validation_label": null
+      },
+      "103": {
+        "gate_passed": true,
+        "no_located_site": true,
+        "overall": "not found",
+        "set": [],
+        "sites": {},
+        "validation_label": null
+      },
+      "104": {
+        "gate_passed": true,
+        "no_located_site": true,
+        "overall": "not found",
+        "set": [],
+        "sites": {},
+        "validation_label": null
+      },
+      "105": {
+        "gate_passed": true,
+        "no_located_site": true,
+        "overall": "not found",
+        "set": [],
+        "sites": {},
+        "validation_label": null
+      },
+      "106": {
+        "gate_passed": true,
+        "no_located_site": true,
+        "overall": "not found",
+        "set": [],
+        "sites": {},
+        "validation_label": null
+      },
+      "107": {
+        "gate_passed": true,
+        "no_located_site": true,
+        "overall": "not found",
+        "set": [],
+        "sites": {},
+        "validation_label": null
+      },
+      "108": {
+        "gate_passed": true,
+        "no_located_site": true,
+        "overall": "not found",
+        "set": [],
+        "sites": {},
+        "validation_label": null
+      },
+      "109": {
+        "gate_passed": true,
+        "no_located_site": true,
+        "overall": "not found",
+        "set": [],
+        "sites": {},
+        "validation_label": null
+      },
+      "110": {
+        "gate_passed": true,
+        "no_located_site": true,
+        "overall": "not found",
+        "set": [],
+        "sites": {},
+        "validation_label": null
+      }
+    },
+    "distributed": {
+      "101": {
+        "gate_passed": true,
+        "no_located_site": false,
+        "overall": "distributed (minimal set)",
+        "set": [
+          "mid_block.attentions.0.transformer_blocks.0.attn1.to_k",
+          "down_blocks.1.resnets.0.conv2",
+          "up_blocks.1.attentions.0.transformer_blocks.0.attn2.to_v"
+        ],
+        "sites": {
+          "down_blocks.1.resnets.0.conv2": "necessary only",
+          "mid_block.attentions.0.transformer_blocks.0.attn1.to_k": "necessary only",
+          "up_blocks.1.attentions.0.transformer_blocks.0.attn2.to_v": "necessary only"
+        },
+        "validation_label": null
+      },
+      "102": {
+        "gate_passed": true,
+        "no_located_site": false,
+        "overall": "distributed (minimal set)",
+        "set": [
+          "mid_block.attentions.0.transformer_blocks.0.attn1.to_k",
+          "down_blocks.0.attentions.0.transformer_blocks.0.attn2.to_v",
+          "up_blocks.1.attentions.0.transformer_blocks.0.attn2.to_k"
+        ],
+        "sites": {
+          "down_blocks.0.attentions.0.transformer_blocks.0.attn2.to_v": "necessary only",
+          "mid_block.attentions.0.transformer_blocks.0.attn1.to_k": "necessary only",
+          "up_blocks.1.attentions.0.transformer_blocks.0.attn2.to_k": "necessary only"
+        },
+        "validation_label": null
+      },
+      "103": {
+        "gate_passed": true,
+        "no_located_site": false,
+        "overall": "distributed (minimal set)",
+        "set": [
+          "mid_block.attentions.0.transformer_blocks.0.attn1.to_q",
+          "up_blocks.1.resnets.0.conv2",
+          "down_blocks.1.attentions.0.transformer_blocks.0.attn1.to_v"
+        ],
+        "sites": {
+          "down_blocks.1.attentions.0.transformer_blocks.0.attn1.to_v": "necessary only",
+          "mid_block.attentions.0.transformer_blocks.0.attn1.to_q": "necessary only",
+          "up_blocks.1.resnets.0.conv2": "necessary only"
+        },
+        "validation_label": null
+      },
+      "104": {
+        "gate_passed": true,
+        "no_located_site": false,
+        "overall": "distributed (minimal set)",
+        "set": [
+          "up_blocks.1.attentions.0.transformer_blocks.0.attn2.to_q",
+          "mid_block.resnets.0.conv1",
+          "down_blocks.1.resnets.0.conv1"
+        ],
+        "sites": {
+          "down_blocks.1.resnets.0.conv1": "necessary only",
+          "mid_block.resnets.0.conv1": "necessary only",
+          "up_blocks.1.attentions.0.transformer_blocks.0.attn2.to_q": "necessary only"
+        },
+        "validation_label": null
+      },
+      "105": {
+        "gate_passed": true,
+        "no_located_site": false,
+        "overall": "distributed (minimal set)",
+        "set": [
+          "mid_block.attentions.0.transformer_blocks.0.attn1.to_v",
+          "up_blocks.1.attentions.0.transformer_blocks.0.attn1.to_k",
+          "down_blocks.1.attentions.0.transformer_blocks.0.attn2.to_q"
+        ],
+        "sites": {
+          "down_blocks.1.attentions.0.transformer_blocks.0.attn2.to_q": "necessary only",
+          "mid_block.attentions.0.transformer_blocks.0.attn1.to_v": "necessary only",
+          "up_blocks.1.attentions.0.transformer_blocks.0.attn1.to_k": "necessary only"
+        },
+        "validation_label": null
+      },
+      "106": {
+        "gate_passed": true,
+        "no_located_site": false,
+        "overall": "distributed (minimal set)",
+        "set": [
+          "down_blocks.0.attentions.0.transformer_blocks.0.attn2.to_out.0",
+          "mid_block.attentions.0.transformer_blocks.0.attn2.to_v",
+          "up_blocks.1.attentions.0.transformer_blocks.0.attn2.to_v"
+        ],
+        "sites": {
+          "down_blocks.0.attentions.0.transformer_blocks.0.attn2.to_out.0": "necessary only",
+          "mid_block.attentions.0.transformer_blocks.0.attn2.to_v": "necessary only",
+          "up_blocks.1.attentions.0.transformer_blocks.0.attn2.to_v": "necessary only"
+        },
+        "validation_label": null
+      },
+      "107": {
+        "gate_passed": true,
+        "no_located_site": false,
+        "overall": "distributed (minimal set)",
+        "set": [
+          "up_blocks.0.resnets.0.conv2",
+          "down_blocks.1.attentions.0.transformer_blocks.0.attn1.to_out.0",
+          "mid_block.attentions.0.transformer_blocks.0.attn1.to_k"
+        ],
+        "sites": {
+          "down_blocks.1.attentions.0.transformer_blocks.0.attn1.to_out.0": "necessary only",
+          "mid_block.attentions.0.transformer_blocks.0.attn1.to_k": "necessary only",
+          "up_blocks.0.resnets.0.conv2": "necessary only"
+        },
+        "validation_label": null
+      },
+      "108": {
+        "gate_passed": true,
+        "no_located_site": false,
+        "overall": "distributed (minimal set)",
+        "set": [
+          "mid_block.attentions.0.transformer_blocks.0.attn2.to_v",
+          "down_blocks.1.attentions.0.transformer_blocks.0.attn2.to_k",
+          "down_blocks.0.attentions.0.transformer_blocks.0.attn2.to_out.0"
+        ],
+        "sites": {
+          "down_blocks.0.attentions.0.transformer_blocks.0.attn2.to_out.0": "necessary only",
+          "down_blocks.1.attentions.0.transformer_blocks.0.attn2.to_k": "necessary only",
+          "mid_block.attentions.0.transformer_blocks.0.attn2.to_v": "necessary only"
+        },
+        "validation_label": null
+      },
+      "109": {
+        "gate_passed": true,
+        "no_located_site": false,
+        "overall": "distributed (minimal set)",
+        "set": [
+          "mid_block.resnets.0.conv2",
+          "down_blocks.0.attentions.0.transformer_blocks.0.attn2.to_v",
+          "up_blocks.1.resnets.0.conv1"
+        ],
+        "sites": {
+          "down_blocks.0.attentions.0.transformer_blocks.0.attn2.to_v": "necessary only",
+          "mid_block.resnets.0.conv2": "necessary only",
+          "up_blocks.1.resnets.0.conv1": "necessary only"
+        },
+        "validation_label": null
+      },
+      "110": {
+        "gate_passed": true,
+        "no_located_site": false,
+        "overall": "distributed (minimal set)",
+        "set": [
+          "down_blocks.1.attentions.0.transformer_blocks.0.attn1.to_out.0",
+          "up_blocks.0.attentions.0.transformer_blocks.0.attn1.to_k",
+          "down_blocks.0.attentions.0.transformer_blocks.0.attn2.to_q"
+        ],
+        "sites": {
+          "down_blocks.0.attentions.0.transformer_blocks.0.attn2.to_q": "necessary only",
+          "down_blocks.1.attentions.0.transformer_blocks.0.attn1.to_out.0": "necessary only",
+          "up_blocks.0.attentions.0.transformer_blocks.0.attn1.to_k": "necessary only"
+        },
+        "validation_label": null
+      }
+    },
+    "necessary-only": {
+      "101": {
+        "gate_passed": true,
+        "no_located_site": false,
+        "overall": "necessary only",
+        "set": [],
+        "sites": {
+          "down_blocks.0.attentions.0.transformer_blocks.0.attn2.to_v": "necessary only",
+          "down_blocks.1.attentions.0.transformer_blocks.0.attn2.to_k": "necessary only",
+          "mid_block.attentions.0.transformer_blocks.0.attn2.to_out.0": "necessary only",
+          "mid_block.resnets.0.conv2": "necessary only",
+          "up_blocks.0.attentions.0.transformer_blocks.0.attn2.to_v": "necessary only",
+          "up_blocks.1.attentions.0.transformer_blocks.0.attn2.to_q": "necessary only"
+        },
+        "validation_label": null
+      },
+      "102": {
+        "gate_passed": true,
+        "no_located_site": false,
+        "overall": "necessary only",
+        "set": [],
+        "sites": {
+          "down_blocks.1.attentions.0.transformer_blocks.0.attn1.to_v": "necessary only",
+          "mid_block.attentions.0.transformer_blocks.0.attn1.to_v": "necessary only",
+          "mid_block.attentions.0.transformer_blocks.0.attn2.to_out.0": "necessary only",
+          "mid_block.resnets.0.conv1": "necessary only",
+          "mid_block.resnets.0.conv2": "necessary only",
+          "up_blocks.0.attentions.0.transformer_blocks.0.attn2.to_out.0": "necessary only"
+        },
+        "validation_label": null
+      },
+      "103": {
+        "gate_passed": true,
+        "no_located_site": false,
+        "overall": "necessary only",
+        "set": [],
+        "sites": {
+          "down_blocks.0.attentions.0.transformer_blocks.0.attn1.to_v": "necessary only",
+          "down_blocks.1.attentions.0.transformer_blocks.0.attn1.to_q": "necessary only",
+          "down_blocks.1.attentions.0.transformer_blocks.0.attn2.to_k": "necessary only",
+          "down_blocks.1.resnets.0.conv1": "necessary only",
+          "up_blocks.0.attentions.0.transformer_blocks.0.attn1.to_v": "necessary only",
+          "up_blocks.1.attentions.0.transformer_blocks.0.attn1.to_v": "necessary only"
+        },
+        "validation_label": null
+      },
+      "104": {
+        "gate_passed": true,
+        "no_located_site": false,
+        "overall": "necessary only",
+        "set": [],
+        "sites": {
+          "down_blocks.0.attentions.0.transformer_blocks.0.attn1.to_out.0": "necessary only",
+          "down_blocks.0.attentions.0.transformer_blocks.0.attn2.to_v": "necessary only",
+          "up_blocks.0.attentions.0.transformer_blocks.0.attn1.to_k": "necessary only",
+          "up_blocks.0.attentions.0.transformer_blocks.0.attn1.to_v": "necessary only",
+          "up_blocks.1.attentions.0.transformer_blocks.0.attn2.to_v": "necessary only",
+          "up_blocks.1.resnets.0.conv2": "necessary only"
+        },
+        "validation_label": null
+      },
+      "105": {
+        "gate_passed": true,
+        "no_located_site": false,
+        "overall": "necessary only",
+        "set": [],
+        "sites": {
+          "down_blocks.0.attentions.0.transformer_blocks.0.attn1.to_out.0": "necessary only",
+          "down_blocks.0.attentions.0.transformer_blocks.0.attn2.to_out.0": "necessary only",
+          "down_blocks.1.attentions.0.transformer_blocks.0.attn2.to_out.0": "necessary only",
+          "down_blocks.1.resnets.0.conv1": "necessary only",
+          "mid_block.attentions.0.transformer_blocks.0.attn1.to_out.0": "necessary only",
+          "mid_block.resnets.0.conv2": "necessary only"
+        },
+        "validation_label": null
+      },
+      "106": {
+        "gate_passed": true,
+        "no_located_site": false,
+        "overall": "necessary only",
+        "set": [],
+        "sites": {
+          "down_blocks.0.attentions.0.transformer_blocks.0.attn2.to_v": "necessary only",
+          "down_blocks.1.attentions.0.transformer_blocks.0.attn2.to_k": "necessary only",
+          "up_blocks.0.attentions.0.transformer_blocks.0.attn1.to_v": "necessary only",
+          "up_blocks.0.resnets.0.conv2": "necessary only",
+          "up_blocks.1.attentions.0.transformer_blocks.0.attn2.to_k": "necessary only",
+          "up_blocks.1.resnets.0.conv1": "necessary only"
+        },
+        "validation_label": null
+      },
+      "107": {
+        "gate_passed": true,
+        "no_located_site": false,
+        "overall": "necessary only",
+        "set": [],
+        "sites": {
+          "down_blocks.0.attentions.0.transformer_blocks.0.attn1.to_v": "necessary only",
+          "down_blocks.0.resnets.0.conv2": "necessary only",
+          "down_blocks.1.attentions.0.transformer_blocks.0.attn1.to_out.0": "necessary only",
+          "mid_block.attentions.0.transformer_blocks.0.attn2.to_q": "necessary only",
+          "up_blocks.0.attentions.0.transformer_blocks.0.attn2.to_out.0": "necessary only",
+          "up_blocks.1.attentions.0.transformer_blocks.0.attn2.to_v": "necessary only"
+        },
+        "validation_label": null
+      },
+      "108": {
+        "gate_passed": true,
+        "no_located_site": false,
+        "overall": "necessary only",
+        "set": [],
+        "sites": {
+          "down_blocks.0.resnets.0.conv1": "necessary only",
+          "down_blocks.1.attentions.0.transformer_blocks.0.attn1.to_k": "necessary only",
+          "down_blocks.1.resnets.0.conv2": "necessary only",
+          "mid_block.attentions.0.transformer_blocks.0.attn1.to_k": "necessary only",
+          "mid_block.attentions.0.transformer_blocks.0.attn2.to_q": "necessary only",
+          "up_blocks.0.attentions.0.transformer_blocks.0.attn1.to_k": "necessary only"
+        },
+        "validation_label": null
+      },
+      "109": {
+        "gate_passed": true,
+        "no_located_site": false,
+        "overall": "necessary only",
+        "set": [],
+        "sites": {
+          "down_blocks.0.attentions.0.transformer_blocks.0.attn1.to_k": "necessary only",
+          "down_blocks.0.attentions.0.transformer_blocks.0.attn2.to_k": "necessary only",
+          "down_blocks.1.attentions.0.transformer_blocks.0.attn2.to_q": "necessary only",
+          "mid_block.attentions.0.transformer_blocks.0.attn1.to_k": "necessary only",
+          "mid_block.attentions.0.transformer_blocks.0.attn2.to_k": "necessary only",
+          "up_blocks.0.attentions.0.transformer_blocks.0.attn2.to_v": "necessary only"
+        },
+        "validation_label": null
+      },
+      "110": {
+        "gate_passed": true,
+        "no_located_site": false,
+        "overall": "necessary only",
+        "set": [],
+        "sites": {
+          "down_blocks.0.attentions.0.transformer_blocks.0.attn2.to_out.0": "necessary only",
+          "down_blocks.0.attentions.0.transformer_blocks.0.attn2.to_v": "necessary only",
+          "down_blocks.1.attentions.0.transformer_blocks.0.attn2.to_out.0": "necessary only",
+          "up_blocks.0.attentions.0.transformer_blocks.0.attn1.to_q": "necessary only",
+          "up_blocks.0.attentions.0.transformer_blocks.0.attn1.to_v": "necessary only",
+          "up_blocks.1.attentions.0.transformer_blocks.0.attn1.to_k": "necessary only"
+        },
+        "validation_label": null
+      }
+    },
+    "null": {
+      "101": {
+        "gate_passed": true,
+        "no_located_site": true,
+        "overall": "not found",
+        "set": [],
+        "sites": {},
+        "validation_label": null
+      },
+      "102": {
+        "gate_passed": true,
+        "no_located_site": true,
+        "overall": "not found",
+        "set": [],
+        "sites": {},
+        "validation_label": null
+      },
+      "103": {
+        "gate_passed": true,
+        "no_located_site": true,
+        "overall": "not found",
+        "set": [],
+        "sites": {},
+        "validation_label": null
+      },
+      "104": {
+        "gate_passed": true,
+        "no_located_site": true,
+        "overall": "not found",
+        "set": [],
+        "sites": {},
+        "validation_label": null
+      },
+      "105": {
+        "gate_passed": true,
+        "no_located_site": true,
+        "overall": "not found",
+        "set": [],
+        "sites": {},
+        "validation_label": null
+      },
+      "106": {
+        "gate_passed": true,
+        "no_located_site": true,
+        "overall": "not found",
+        "set": [],
+        "sites": {},
+        "validation_label": null
+      },
+      "107": {
+        "gate_passed": true,
+        "no_located_site": true,
+        "overall": "not found",
+        "set": [],
+        "sites": {},
+        "validation_label": null
+      },
+      "108": {
+        "gate_passed": true,
+        "no_located_site": true,
+        "overall": "not found",
+        "set": [],
+        "sites": {},
+        "validation_label": null
+      },
+      "109": {
+        "gate_passed": true,
+        "no_located_site": true,
+        "overall": "not found",
+        "set": [],
+        "sites": {},
+        "validation_label": null
+      },
+      "110": {
+        "gate_passed": true,
+        "no_located_site": true,
+        "overall": "not found",
+        "set": [],
+        "sites": {},
+        "validation_label": null
+      }
+    },
+    "single-site": {
+      "101": {
+        "gate_passed": true,
+        "no_located_site": false,
+        "overall": "located (necessary+sufficient)",
+        "set": [
+          "up_blocks.0.attentions.0.transformer_blocks.0.attn1.to_out.0"
+        ],
+        "sites": {
+          "up_blocks.0.attentions.0.transformer_blocks.0.attn1.to_out.0": "located (necessary+sufficient)"
+        },
+        "validation_label": null
+      },
+      "102": {
+        "gate_passed": true,
+        "no_located_site": false,
+        "overall": "located (necessary+sufficient)",
+        "set": [
+          "up_blocks.1.attentions.0.transformer_blocks.0.attn1.to_out.0"
+        ],
+        "sites": {
+          "up_blocks.1.attentions.0.transformer_blocks.0.attn1.to_out.0": "located (necessary+sufficient)"
+        },
+        "validation_label": null
+      },
+      "103": {
+        "gate_passed": true,
+        "no_located_site": false,
+        "overall": "located (necessary+sufficient)",
+        "set": [
+          "mid_block.attentions.0.transformer_blocks.0.attn1.to_out.0"
+        ],
+        "sites": {
+          "mid_block.attentions.0.transformer_blocks.0.attn1.to_out.0": "located (necessary+sufficient)"
+        },
+        "validation_label": null
+      },
+      "104": {
+        "gate_passed": true,
+        "no_located_site": false,
+        "overall": "located (necessary+sufficient)",
+        "set": [
+          "down_blocks.1.attentions.0.transformer_blocks.0.attn1.to_out.0"
+        ],
+        "sites": {
+          "down_blocks.1.attentions.0.transformer_blocks.0.attn1.to_out.0": "located (necessary+sufficient)"
+        },
+        "validation_label": null
+      },
+      "105": {
+        "gate_passed": true,
+        "no_located_site": false,
+        "overall": "located (necessary+sufficient)",
+        "set": [
+          "up_blocks.1.attentions.0.transformer_blocks.0.attn2.to_k"
+        ],
+        "sites": {
+          "up_blocks.1.attentions.0.transformer_blocks.0.attn2.to_k": "located (necessary+sufficient)"
+        },
+        "validation_label": null
+      },
+      "106": {
+        "gate_passed": true,
+        "no_located_site": false,
+        "overall": "located (necessary+sufficient)",
+        "set": [
+          "down_blocks.0.resnets.0.conv1"
+        ],
+        "sites": {
+          "down_blocks.0.resnets.0.conv1": "located (necessary+sufficient)"
+        },
+        "validation_label": null
+      },
+      "107": {
+        "gate_passed": true,
+        "no_located_site": false,
+        "overall": "located (necessary+sufficient)",
+        "set": [
+          "down_blocks.1.attentions.0.transformer_blocks.0.attn2.to_q"
+        ],
+        "sites": {
+          "down_blocks.1.attentions.0.transformer_blocks.0.attn2.to_q": "located (necessary+sufficient)"
+        },
+        "validation_label": null
+      },
+      "108": {
+        "gate_passed": true,
+        "no_located_site": false,
+        "overall": "located (necessary+sufficient)",
+        "set": [
+          "up_blocks.0.attentions.0.transformer_blocks.0.attn2.to_k"
+        ],
+        "sites": {
+          "up_blocks.0.attentions.0.transformer_blocks.0.attn2.to_k": "located (necessary+sufficient)"
+        },
+        "validation_label": null
+      },
+      "109": {
+        "gate_passed": true,
+        "no_located_site": false,
+        "overall": "located (necessary+sufficient)",
+        "set": [
+          "up_blocks.0.resnets.0.conv2"
+        ],
+        "sites": {
+          "up_blocks.0.resnets.0.conv2": "located (necessary+sufficient)"
+        },
+        "validation_label": null
+      },
+      "110": {
+        "gate_passed": true,
+        "no_located_site": false,
+        "overall": "located (necessary+sufficient)",
+        "set": [
+          "up_blocks.1.attentions.0.transformer_blocks.0.attn1.to_v"
+        ],
+        "sites": {
+          "up_blocks.1.attentions.0.transformer_blocks.0.attn1.to_v": "located (necessary+sufficient)"
+        },
+        "validation_label": null
+      }
+    },
+    "sufficient-only": {
+      "101": {
+        "gate_passed": true,
+        "no_located_site": false,
+        "overall": "sufficient only",
+        "set": [],
+        "sites": {
+          "down_blocks.0.attentions.0.transformer_blocks.0.attn2.to_q": "sufficient only",
+          "down_blocks.0.resnets.0.conv1": "sufficient only",
+          "down_blocks.0.resnets.0.conv2": "sufficient only",
+          "down_blocks.1.resnets.0.conv2": "sufficient only",
+          "mid_block.attentions.0.transformer_blocks.0.attn2.to_k": "sufficient only",
+          "up_blocks.0.attentions.0.transformer_blocks.0.attn1.to_k": "sufficient only",
+          "up_blocks.0.attentions.0.transformer_blocks.0.attn2.to_k": "sufficient only",
+          "up_blocks.0.resnets.0.conv1": "sufficient only",
+          "up_blocks.1.attentions.0.transformer_blocks.0.attn1.to_out.0": "sufficient only",
+          "up_blocks.1.attentions.0.transformer_blocks.0.attn1.to_v": "sufficient only"
+        },
+        "validation_label": null
+      },
+      "102": {
+        "gate_passed": true,
+        "no_located_site": false,
+        "overall": "sufficient only",
+        "set": [],
+        "sites": {
+          "down_blocks.0.attentions.0.transformer_blocks.0.attn1.to_k": "sufficient only",
+          "down_blocks.1.resnets.0.conv1": "sufficient only",
+          "mid_block.attentions.0.transformer_blocks.0.attn2.to_q": "sufficient only",
+          "mid_block.attentions.0.transformer_blocks.0.attn2.to_v": "sufficient only",
+          "mid_block.resnets.0.conv1": "sufficient only",
+          "up_blocks.0.attentions.0.transformer_blocks.0.attn1.to_k": "sufficient only",
+          "up_blocks.0.attentions.0.transformer_blocks.0.attn2.to_out.0": "sufficient only",
+          "up_blocks.0.attentions.0.transformer_blocks.0.attn2.to_v": "sufficient only",
+          "up_blocks.1.attentions.0.transformer_blocks.0.attn1.to_k": "sufficient only",
+          "up_blocks.1.attentions.0.transformer_blocks.0.attn1.to_out.0": "sufficient only"
+        },
+        "validation_label": null
+      },
+      "103": {
+        "gate_passed": true,
+        "no_located_site": false,
+        "overall": "sufficient only",
+        "set": [],
+        "sites": {
+          "down_blocks.0.attentions.0.transformer_blocks.0.attn1.to_q": "sufficient only",
+          "down_blocks.0.resnets.0.conv1": "sufficient only",
+          "down_blocks.1.attentions.0.transformer_blocks.0.attn1.to_k": "sufficient only",
+          "down_blocks.1.attentions.0.transformer_blocks.0.attn1.to_q": "sufficient only",
+          "down_blocks.1.attentions.0.transformer_blocks.0.attn1.to_v": "sufficient only",
+          "mid_block.attentions.0.transformer_blocks.0.attn1.to_k": "sufficient only",
+          "mid_block.resnets.0.conv1": "sufficient only",
+          "up_blocks.0.attentions.0.transformer_blocks.0.attn1.to_k": "sufficient only",
+          "up_blocks.1.attentions.0.transformer_blocks.0.attn1.to_out.0": "sufficient only",
+          "up_blocks.1.attentions.0.transformer_blocks.0.attn2.to_q": "sufficient only"
+        },
+        "validation_label": null
+      },
+      "104": {
+        "gate_passed": true,
+        "no_located_site": false,
+        "overall": "sufficient only",
+        "set": [],
+        "sites": {
+          "down_blocks.0.resnets.0.conv1": "sufficient only",
+          "down_blocks.1.resnets.0.conv1": "sufficient only",
+          "mid_block.attentions.0.transformer_blocks.0.attn1.to_v": "sufficient only",
+          "up_blocks.0.attentions.0.transformer_blocks.0.attn1.to_k": "sufficient only",
+          "up_blocks.0.attentions.0.transformer_blocks.0.attn1.to_v": "sufficient only",
+          "up_blocks.0.resnets.0.conv2": "sufficient only",
+          "up_blocks.1.attentions.0.transformer_blocks.0.attn1.to_k": "sufficient only",
+          "up_blocks.1.attentions.0.transformer_blocks.0.attn1.to_out.0": "sufficient only",
+          "up_blocks.1.attentions.0.transformer_blocks.0.attn1.to_v": "sufficient only",
+          "up_blocks.1.attentions.0.transformer_blocks.0.attn2.to_k": "sufficient only"
+        },
+        "validation_label": null
+      },
+      "105": {
+        "gate_passed": true,
+        "no_located_site": false,
+        "overall": "sufficient only",
+        "set": [],
+        "sites": {
+          "down_blocks.0.attentions.0.transformer_blocks.0.attn2.to_out.0": "sufficient only",
+          "down_blocks.0.attentions.0.transformer_blocks.0.attn2.to_q": "sufficient only",
+          "down_blocks.0.attentions.0.transformer_blocks.0.attn2.to_v": "sufficient only",
+          "down_blocks.1.attentions.0.transformer_blocks.0.attn1.to_k": "sufficient only",
+          "mid_block.attentions.0.transformer_blocks.0.attn1.to_out.0": "sufficient only",
+          "mid_block.resnets.0.conv1": "sufficient only",
+          "up_blocks.0.attentions.0.transformer_blocks.0.attn1.to_v": "sufficient only",
+          "up_blocks.0.attentions.0.transformer_blocks.0.attn2.to_q": "sufficient only",
+          "up_blocks.1.attentions.0.transformer_blocks.0.attn1.to_out.0": "sufficient only",
+          "up_blocks.1.attentions.0.transformer_blocks.0.attn1.to_v": "sufficient only"
+        },
+        "validation_label": null
+      },
+      "106": {
+        "gate_passed": true,
+        "no_located_site": false,
+        "overall": "sufficient only",
+        "set": [],
+        "sites": {
+          "down_blocks.0.resnets.0.conv2": "sufficient only",
+          "down_blocks.1.resnets.0.conv1": "sufficient only",
+          "mid_block.attentions.0.transformer_blocks.0.attn1.to_k": "sufficient only",
+          "mid_block.attentions.0.transformer_blocks.0.attn1.to_q": "sufficient only",
+          "mid_block.attentions.0.transformer_blocks.0.attn2.to_q": "sufficient only",
+          "mid_block.resnets.0.conv2": "sufficient only",
+          "up_blocks.0.attentions.0.transformer_blocks.0.attn2.to_out.0": "sufficient only",
+          "up_blocks.0.resnets.0.conv2": "sufficient only",
+          "up_blocks.1.attentions.0.transformer_blocks.0.attn1.to_q": "sufficient only",
+          "up_blocks.1.attentions.0.transformer_blocks.0.attn1.to_v": "sufficient only"
+        },
+        "validation_label": null
+      },
+      "107": {
+        "gate_passed": true,
+        "no_located_site": false,
+        "overall": "sufficient only",
+        "set": [],
+        "sites": {
+          "down_blocks.0.attentions.0.transformer_blocks.0.attn2.to_k": "sufficient only",
+          "down_blocks.1.attentions.0.transformer_blocks.0.attn2.to_q": "sufficient only",
+          "mid_block.resnets.0.conv2": "sufficient only",
+          "up_blocks.0.attentions.0.transformer_blocks.0.attn1.to_out.0": "sufficient only",
+          "up_blocks.0.attentions.0.transformer_blocks.0.attn1.to_v": "sufficient only",
+          "up_blocks.0.resnets.0.conv1": "sufficient only",
+          "up_blocks.1.attentions.0.transformer_blocks.0.attn1.to_k": "sufficient only",
+          "up_blocks.1.attentions.0.transformer_blocks.0.attn1.to_q": "sufficient only",
+          "up_blocks.1.attentions.0.transformer_blocks.0.attn2.to_out.0": "sufficient only",
+          "up_blocks.1.resnets.0.conv2": "sufficient only"
+        },
+        "validation_label": null
+      },
+      "108": {
+        "gate_passed": true,
+        "no_located_site": false,
+        "overall": "sufficient only",
+        "set": [],
+        "sites": {
+          "down_blocks.0.attentions.0.transformer_blocks.0.attn1.to_q": "sufficient only",
+          "down_blocks.0.attentions.0.transformer_blocks.0.attn1.to_v": "sufficient only",
+          "down_blocks.1.attentions.0.transformer_blocks.0.attn1.to_q": "sufficient only",
+          "down_blocks.1.attentions.0.transformer_blocks.0.attn2.to_q": "sufficient only",
+          "mid_block.attentions.0.transformer_blocks.0.attn1.to_q": "sufficient only",
+          "mid_block.resnets.0.conv1": "sufficient only",
+          "up_blocks.0.attentions.0.transformer_blocks.0.attn1.to_k": "sufficient only",
+          "up_blocks.0.attentions.0.transformer_blocks.0.attn2.to_out.0": "sufficient only",
+          "up_blocks.1.attentions.0.transformer_blocks.0.attn1.to_k": "sufficient only",
+          "up_blocks.1.attentions.0.transformer_blocks.0.attn2.to_out.0": "sufficient only"
+        },
+        "validation_label": null
+      },
+      "109": {
+        "gate_passed": true,
+        "no_located_site": false,
+        "overall": "sufficient only",
+        "set": [],
+        "sites": {
+          "down_blocks.0.attentions.0.transformer_blocks.0.attn1.to_out.0": "sufficient only",
+          "down_blocks.1.attentions.0.transformer_blocks.0.attn1.to_k": "sufficient only",
+          "down_blocks.1.attentions.0.transformer_blocks.0.attn1.to_q": "sufficient only",
+          "mid_block.attentions.0.transformer_blocks.0.attn2.to_q": "sufficient only",
+          "up_blocks.0.attentions.0.transformer_blocks.0.attn1.to_q": "sufficient only",
+          "up_blocks.0.attentions.0.transformer_blocks.0.attn2.to_v": "sufficient only",
+          "up_blocks.0.resnets.0.conv2": "sufficient only",
+          "up_blocks.1.attentions.0.transformer_blocks.0.attn1.to_k": "sufficient only",
+          "up_blocks.1.attentions.0.transformer_blocks.0.attn1.to_q": "sufficient only",
+          "up_blocks.1.attentions.0.transformer_blocks.0.attn2.to_v": "sufficient only"
+        },
+        "validation_label": null
+      },
+      "110": {
+        "gate_passed": true,
+        "no_located_site": false,
+        "overall": "sufficient only",
+        "set": [],
+        "sites": {
+          "down_blocks.0.attentions.0.transformer_blocks.0.attn1.to_k": "sufficient only",
+          "down_blocks.0.attentions.0.transformer_blocks.0.attn1.to_q": "sufficient only",
+          "down_blocks.0.attentions.0.transformer_blocks.0.attn2.to_out.0": "sufficient only",
+          "down_blocks.0.attentions.0.transformer_blocks.0.attn2.to_q": "sufficient only",
+          "down_blocks.1.attentions.0.transformer_blocks.0.attn1.to_v": "sufficient only",
+          "down_blocks.1.resnets.0.conv2": "sufficient only",
+          "mid_block.attentions.0.transformer_blocks.0.attn1.to_q": "sufficient only",
+          "mid_block.attentions.0.transformer_blocks.0.attn2.to_k": "sufficient only",
+          "up_blocks.0.attentions.0.transformer_blocks.0.attn1.to_q": "sufficient only",
+          "up_blocks.0.attentions.0.transformer_blocks.0.attn2.to_k": "sufficient only"
+        },
+        "validation_label": null
+      }
+    },
+    "uncalibrated-judge": {
+      "101": {
+        "gate_passed": false,
+        "no_located_site": true,
+        "overall": "candidate (association)",
+        "set": [],
+        "sites": {
+          "down_blocks.1.attentions.0.transformer_blocks.0.attn2.to_q": "candidate (association)"
+        },
+        "validation_label": null
+      },
+      "102": {
+        "gate_passed": false,
+        "no_located_site": true,
+        "overall": "candidate (association)",
+        "set": [],
+        "sites": {
+          "up_blocks.1.attentions.0.transformer_blocks.0.attn2.to_k": "candidate (association)"
+        },
+        "validation_label": null
+      },
+      "103": {
+        "gate_passed": false,
+        "no_located_site": true,
+        "overall": "candidate (association)",
+        "set": [],
+        "sites": {
+          "down_blocks.1.resnets.0.conv1": "candidate (association)"
+        },
+        "validation_label": null
+      },
+      "104": {
+        "gate_passed": false,
+        "no_located_site": true,
+        "overall": "candidate (association)",
+        "set": [],
+        "sites": {
+          "down_blocks.1.attentions.0.transformer_blocks.0.attn1.to_v": "candidate (association)"
+        },
+        "validation_label": null
+      },
+      "105": {
+        "gate_passed": false,
+        "no_located_site": true,
+        "overall": "candidate (association)",
+        "set": [],
+        "sites": {
+          "up_blocks.0.resnets.0.conv1": "candidate (association)"
+        },
+        "validation_label": null
+      },
+      "106": {
+        "gate_passed": false,
+        "no_located_site": true,
+        "overall": "candidate (association)",
+        "set": [],
+        "sites": {
+          "up_blocks.0.attentions.0.transformer_blocks.0.attn1.to_q": "candidate (association)"
+        },
+        "validation_label": null
+      },
+      "107": {
+        "gate_passed": false,
+        "no_located_site": true,
+        "overall": "candidate (association)",
+        "set": [],
+        "sites": {
+          "up_blocks.0.attentions.0.transformer_blocks.0.attn1.to_v": "candidate (association)"
+        },
+        "validation_label": null
+      },
+      "108": {
+        "gate_passed": false,
+        "no_located_site": true,
+        "overall": "candidate (association)",
+        "set": [],
+        "sites": {
+          "down_blocks.1.attentions.0.transformer_blocks.0.attn2.to_q": "candidate (association)"
+        },
+        "validation_label": null
+      },
+      "109": {
+        "gate_passed": false,
+        "no_located_site": true,
+        "overall": "candidate (association)",
+        "set": [],
+        "sites": {
+          "up_blocks.1.attentions.0.transformer_blocks.0.attn1.to_q": "candidate (association)"
+        },
+        "validation_label": null
+      },
+      "110": {
+        "gate_passed": false,
+        "no_located_site": true,
+        "overall": "candidate (association)",
+        "set": [],
+        "sites": {
+          "down_blocks.1.attentions.0.transformer_blocks.0.attn1.to_q": "candidate (association)"
+        },
+        "validation_label": null
+      }
+    },
+    "underpowered": {
+      "101": {
+        "gate_passed": true,
+        "no_located_site": true,
+        "overall": "candidate (association)",
+        "set": [],
+        "sites": {
+          "down_blocks.1.attentions.0.transformer_blocks.0.attn1.to_q": "candidate (association)"
+        },
+        "validation_label": "underpowered"
+      },
+      "102": {
+        "gate_passed": true,
+        "no_located_site": true,
+        "overall": "candidate (association)",
+        "set": [],
+        "sites": {
+          "up_blocks.0.resnets.0.conv2": "candidate (association)"
+        },
+        "validation_label": "underpowered"
+      },
+      "103": {
+        "gate_passed": true,
+        "no_located_site": true,
+        "overall": "candidate (association)",
+        "set": [],
+        "sites": {
+          "mid_block.attentions.0.transformer_blocks.0.attn1.to_q": "candidate (association)"
+        },
+        "validation_label": "underpowered"
+      },
+      "104": {
+        "gate_passed": true,
+        "no_located_site": true,
+        "overall": "candidate (association)",
+        "set": [],
+        "sites": {
+          "down_blocks.1.attentions.0.transformer_blocks.0.attn1.to_v": "candidate (association)"
+        },
+        "validation_label": "underpowered"
+      },
+      "105": {
+        "gate_passed": true,
+        "no_located_site": true,
+        "overall": "candidate (association)",
+        "set": [],
+        "sites": {
+          "down_blocks.0.attentions.0.transformer_blocks.0.attn1.to_q": "candidate (association)"
+        },
+        "validation_label": "underpowered"
+      },
+      "106": {
+        "gate_passed": true,
+        "no_located_site": true,
+        "overall": "candidate (association)",
+        "set": [],
+        "sites": {
+          "down_blocks.0.attentions.0.transformer_blocks.0.attn1.to_v": "candidate (association)"
+        },
+        "validation_label": "underpowered"
+      },
+      "107": {
+        "gate_passed": true,
+        "no_located_site": true,
+        "overall": "candidate (association)",
+        "set": [],
+        "sites": {
+          "up_blocks.1.attentions.0.transformer_blocks.0.attn2.to_q": "candidate (association)"
+        },
+        "validation_label": "underpowered"
+      },
+      "108": {
+        "gate_passed": true,
+        "no_located_site": true,
+        "overall": "candidate (association)",
+        "set": [],
+        "sites": {
+          "mid_block.attentions.0.transformer_blocks.0.attn2.to_out.0": "candidate (association)"
+        },
+        "validation_label": "underpowered"
+      },
+      "109": {
+        "gate_passed": true,
+        "no_located_site": true,
+        "overall": "candidate (association)",
+        "set": [],
+        "sites": {
+          "up_blocks.1.resnets.0.conv2": "candidate (association)"
+        },
+        "validation_label": "underpowered"
+      },
+      "110": {
+        "gate_passed": true,
+        "no_located_site": true,
+        "overall": "candidate (association)",
+        "set": [],
+        "sites": {
+          "up_blocks.1.attentions.0.transformer_blocks.0.attn1.to_out.0": "candidate (association)"
+        },
+        "validation_label": "underpowered"
+      }
+    }
+  },
+  "schema_version": 1,
+  "seeds": [
+    101,
+    102,
+    103,
+    104,
+    105,
+    106,
+    107,
+    108,
+    109,
+    110
+  ],
+  "settings": {
+    "granularity": "module",
+    "max_set": 4,
+    "min_cases": 3,
+    "min_cases_per_scenario": 10,
+    "min_effect": 0.5,
+    "threshold": 2.5
+  },
+  "source": "planted design and exact forward-pass simulation; no pipeline run"
+}

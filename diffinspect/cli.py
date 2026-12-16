@@ -375,9 +375,12 @@ def _checkpoint_labeler(args):
 
 
 def _weight_pair(args):
+    from .claims import require_fixture_oracle
     from .weights import DiffusersPair, PlantedPair
 
-    if args.base.startswith("fixture:planted") or args.tuned.startswith("fixture:planted"):
+    planted_pair = args.base.startswith("fixture:planted") or args.tuned.startswith("fixture:planted")
+    require_fixture_oracle("planted" if planted_pair else "checkpoint", args.label_provider)
+    if planted_pair:
         if args.label_provider not in (None, "fixture"):
             raise ValueError("The planted fixture uses its own pixel oracle (--label-provider fixture).")
         return PlantedPair(args.base, args.tuned)
