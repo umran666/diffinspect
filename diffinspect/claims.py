@@ -76,6 +76,20 @@ def label_gate(labels: dict | None) -> dict:
                       "Causal statuses are capped at candidate."}
 
 
+def require_fixture_oracle(backend: str, provider: str | None) -> None:
+    """Refuse the deterministic oracle on any non-fixture backend.
+
+    The fixture's pixel oracle is a planted answer key, not a calibrated measurement. Allowing
+    it on a real checkpoint would bypass the judge gate and turn every causal status into a
+    guess. Fixture backends may use it; everything else must supply a judge or human reviews.
+    """
+    if provider == "fixture" and backend not in ("fixture", "planted"):
+        raise ValueError(
+            f"The fixture oracle cannot label a {backend!r} model: it is only valid for "
+            "synthetic fixtures. Use a calibrated judge or human reviews."
+        )
+
+
 def cap(status: str, gate: dict) -> str:
     """Apply the label gate to a status."""
     if status not in STATUSES:

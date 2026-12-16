@@ -306,7 +306,17 @@ class PlantedPair:
         return self._planted.generate(state, case["prompt"], case["seed"])
 
     def label(self, image, case):
-        return self._planted.label(image, case["prompt"])
+        receipt = self._planted.label(image, case["prompt"])
+        review = case.get("review")
+        if review and review.get("source") == "benchmark seeded label noise":
+            # A seeded benchmark overlay inverts this case's oracle outcome, so the tool
+            # measures decision accuracy under label noise rather than keying it afterwards.
+            from .label_providers import _visual
+
+            signal, fulfillment = _visual(review["outcomes"])
+            return {**receipt, "signal": signal, "fulfillment": fulfillment,
+                    "raw_decision": f"seeded-label-noise:{review['outcomes'][0]}"}
+        return receipt
 
     def label_receipt(self):
         return {"kind": "fixture", "provider": "planted pixel oracle", "version": "1"}

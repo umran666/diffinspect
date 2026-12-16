@@ -236,6 +236,13 @@ def report(args):
 
 def trace_causal(args):
     from .causal import run_causal
+    from .claims import require_fixture_oracle
+    from .records import load_trace_snapshot
+
+    data = load_trace_snapshot(args.trace)[0]
+    backend = "fixture" if data.get("validation_kind") == "fixture" else "checkpoint"
+    for provider in args.label_provider or ():
+        require_fixture_oracle(backend, provider)
 
     run_causal(
         args.trace, args.comparison, args.out,
@@ -250,9 +257,14 @@ def trace_causal(args):
 
 
 def inspect_model(args):
+    from .claims import require_fixture_oracle
     from .inspection_report import build_inspection
     from .localization_report import check_paths, write_localization
     from .records import atomic_write, file_hash, json_bytes, read_cases_snapshot, sha
+
+    fixture_model = args.model == "fixture:shapes"
+    for provider in args.label_provider or ():
+        require_fixture_oracle("fixture" if fixture_model else "checkpoint", provider)
 
     # Reserve stdout for the final JSON, including when dependencies print progress.
     with redirect_stdout(sys.stderr):
@@ -343,11 +355,15 @@ def inspect_model(args):
 
 def localize(args):
     from . import cohort_assembly  # noqa: F401  (registers the assembled-trace verifier)
+    from .claims import require_fixture_oracle
     from .localization_report import check_paths, write_localization
     from .records import json_bytes, load_trace_snapshot
 
     check_paths(args, [args.out])
     data, trace_digest = load_trace_snapshot(args.trace)
+    backend = "fixture" if data.get("validation_kind") == "fixture" else "checkpoint"
+    for provider in args.label_provider or ():
+        require_fixture_oracle(backend, provider)
     summary = write_localization(data, args.trace, args.out, args, trace_digest=trace_digest)
     print(json_bytes({"path": str(args.out.resolve()), **summary}).decode("utf-8"), end="")
     return 0
@@ -375,9 +391,12 @@ def _checkpoint_labeler(args):
 
 
 def _weight_pair(args):
+    from .claims import require_fixture_oracle
     from .weights import DiffusersPair, PlantedPair
 
-    if args.base.startswith("fixture:planted") or args.tuned.startswith("fixture:planted"):
+    planted_pair = args.base.startswith("fixture:planted") or args.tuned.startswith("fixture:planted")
+    require_fixture_oracle("planted" if planted_pair else "checkpoint", args.label_provider)
+    if planted_pair:
         if args.label_provider not in (None, "fixture"):
             raise ValueError("The planted fixture uses its own pixel oracle (--label-provider fixture).")
         return PlantedPair(args.base, args.tuned)
@@ -443,9 +462,14 @@ def calibrate_judge_cmd(args):
 
 
 def judge_labels_cmd(args):
+    from .claims import require_fixture_oracle
     from .judge import judge_trace_labels, load_judge
-    from .records import atomic_write, read_cases
+    from .records import atomic_write, load_trace_snapshot, read_cases
 
+    data = load_trace_snapshot(args.trace)[0]
+    backend = "fixture" if data.get("validation_kind") == "fixture" else "checkpoint"
+    for provider in args.label_provider or ():
+        require_fixture_oracle(backend, provider)
     prompts = {c["case_id"]: c["prompt"] for c in read_cases(args.replay_prompts)} if args.replay_prompts else None
     rows = judge_trace_labels(load_judge(args.judge, local_only=args.local_only), load_trace(args.trace),
                               args.trace.parent, prompts)
@@ -513,6 +537,8 @@ def parser():
     causal.add_argument("--fixture-reciprocal", action="store_true",
                         help="also test the reverse transfer on the programmed shapes fixture")
     causal.add_argument("--seed", type=int, default=17, help="random control seed")
+    causal.add_argument("--label-provider", action="append", choices=("checker", "fixture", "file", "human", "judge"),
+                        help="declared label source; the fixture oracle is refused on checkpoint traces (repeatable)")
     causal.add_argument("--reviews", type=Path, help="image-bound outcome reviews for intervention arms")
     causal.add_argument("--replay-prompts", type=Path, help="original case manifest for a prompt-private trace")
     causal.add_argument("--model", help="location of the same checkpoint if the trace has moved")
@@ -631,6 +657,8 @@ def parser():
     jl = cmds.add_parser("judge-labels", help="label a trace's native images with a judge as file-provider JSONL")
     jl.add_argument("--judge", required=True, type=Path)
     jl.add_argument("--trace", required=True, type=Path)
+    jl.add_argument("--label-provider", action="append", choices=("checker", "fixture", "file", "human", "judge"),
+                    help="declared label source; the fixture oracle is refused on checkpoint traces (repeatable)")
     jl.add_argument("--replay-prompts", type=Path, help="case manifest for a prompt-private trace")
     jl.add_argument("--out", required=True, type=Path)
     jl.add_argument("--local-only", action="store_true")
