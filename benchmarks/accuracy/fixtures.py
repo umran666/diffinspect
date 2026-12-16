@@ -107,7 +107,7 @@ def case_rows(seed: int, families: int = 5, draws: int = 2) -> list[dict]:
 def apply_label_noise(rows: list[dict], rate: float, seed: int) -> list[str]:
     """Flip ``round(rate * len(rows))`` seeded case labels in the manifest itself.
 
-    The overlay is a valid ``review`` object (schema_version 2, automated source) whose
+    The overlay is a valid v1 ``review`` object (automated source, no image binding) whose
     outcomes invert the planted oracle outcome. ``PlantedPair.label`` honours it, so the tool
     sees the noisy label; it is not merely recorded in the answer key.
     """
