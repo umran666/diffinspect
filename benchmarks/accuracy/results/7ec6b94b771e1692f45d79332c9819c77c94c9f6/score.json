@@ -1,0 +1,555 @@
+{
+  "all_passed": false,
+  "answer_key_gz_sha256": "e253fd3efc09d40d8bae37cce98ad20a4d5e3e67dbd87c80ef3cd41f4c3aba33",
+  "confusion": [
+    {
+      "exact": 31,
+      "exact_ci": [
+        0.4815044693099298,
+        0.7413721068980641
+      ],
+      "expected": "located (necessary+sufficient)",
+      "fn": 11,
+      "fp": 0,
+      "precision": 1.0,
+      "precision_ci": [
+        0.9103331462924287,
+        1.0
+      ],
+      "recall": 0.78,
+      "recall_ci": [
+        0.6475845041874634,
+        0.8724608402978559
+      ],
+      "returned": "candidate (association)=2; located (necessary+sufficient)=31; necessary only=2; not found=9; sufficient only=6",
+      "scenario": "single-site",
+      "total": 50,
+      "tp": 39
+    },
+    {
+      "exact": 32,
+      "exact_ci": [
+        0.501410168761127,
+        0.7586125034815325
+      ],
+      "expected": "distributed (minimal set)",
+      "fn": 47,
+      "fp": 0,
+      "precision": 1.0,
+      "precision_ci": [
+        0.964045241771352,
+        1.0
+      ],
+      "recall": 0.6866666666666666,
+      "recall_ci": [
+        0.6085602497894558,
+        0.7554508589797957
+      ],
+      "returned": "candidate (association)=3; distributed (minimal set)=32; necessary only=8; not found=7",
+      "scenario": "distributed",
+      "total": 50,
+      "tp": 103
+    },
+    {
+      "exact": 34,
+      "exact_ci": [
+        0.5418970269185592,
+        0.7924178373934316
+      ],
+      "expected": "necessary only",
+      "fn": 244,
+      "fp": 0,
+      "precision": 1.0,
+      "precision_ci": [
+        0.9822024052205588,
+        0.9999999999999999
+      ],
+      "recall": 0.4649122807017544,
+      "recall_ci": [
+        0.4196173500949819,
+        0.5107934482656813
+      ],
+      "returned": "candidate (association)=4; necessary only=34; not found=12",
+      "scenario": "necessary-only",
+      "total": 50,
+      "tp": 212
+    },
+    {
+      "exact": 36,
+      "exact_ci": [
+        0.5833487630404344,
+        0.8252582933408878
+      ],
+      "expected": "sufficient only",
+      "fn": 132,
+      "fp": 0,
+      "precision": 1.0,
+      "precision_ci": [
+        0.9876813723382979,
+        0.9999999999999999
+      ],
+      "recall": 0.7,
+      "recall_ci": [
+        0.6556010729008646,
+        0.7409369171905513
+      ],
+      "returned": "candidate (association)=14; sufficient only=36",
+      "scenario": "sufficient-only",
+      "total": 50,
+      "tp": 308
+    },
+    {
+      "exact": 300,
+      "exact_ci": [
+        0.9873570287754538,
+        0.9999999999999998
+      ],
+      "expected": "not found",
+      "fn": 0,
+      "fp": 0,
+      "precision": null,
+      "precision_ci": [
+        0.0,
+        0.0
+      ],
+      "recall": null,
+      "recall_ci": [
+        0.0,
+        0.0
+      ],
+      "returned": "not found=300",
+      "scenario": "null",
+      "total": 300,
+      "tp": 0
+    },
+    {
+      "exact": 300,
+      "exact_ci": [
+        0.9873570287754538,
+        0.9999999999999998
+      ],
+      "expected": "not found",
+      "fn": 0,
+      "fp": 0,
+      "precision": null,
+      "precision_ci": [
+        0.0,
+        0.0
+      ],
+      "recall": null,
+      "recall_ci": [
+        0.0,
+        0.0
+      ],
+      "returned": "not found=300",
+      "scenario": "decoy",
+      "total": 300,
+      "tp": 0
+    },
+    {
+      "exact": 50,
+      "exact_ci": [
+        0.9286524008666414,
+        1.0
+      ],
+      "expected": "candidate (association)",
+      "fn": 0,
+      "fp": 0,
+      "precision": null,
+      "precision_ci": [
+        0.0,
+        0.0
+      ],
+      "recall": null,
+      "recall_ci": [
+        0.0,
+        0.0
+      ],
+      "returned": "candidate (association)=50",
+      "scenario": "underpowered",
+      "total": 50,
+      "tp": 0
+    },
+    {
+      "exact": 50,
+      "exact_ci": [
+        0.9286524008666414,
+        1.0
+      ],
+      "expected": "candidate (association)",
+      "fn": 0,
+      "fp": 0,
+      "precision": null,
+      "precision_ci": [
+        0.0,
+        0.0
+      ],
+      "recall": null,
+      "recall_ci": [
+        0.0,
+        0.0
+      ],
+      "returned": "candidate (association)=50",
+      "scenario": "uncalibrated-judge",
+      "total": 50,
+      "tp": 0
+    }
+  ],
+  "criteria": {
+    "1_null_decoy_zero_positives": {
+      "cases": 600,
+      "detections": 0,
+      "fp_upper_95": 0.005,
+      "passed": true
+    },
+    "2_near_threshold_descriptive": {
+      "instances": 88,
+      "passed": true,
+      "status": "descriptive only; no pass threshold"
+    },
+    "3_underpowered_never_positive": {
+      "cases": 50,
+      "passed": true
+    },
+    "4_uncalibrated_never_causal": {
+      "cases": 50,
+      "passed": true
+    },
+    "5_single_site_recall_precision": {
+      "exact_matches": {
+        "ci95": [
+          0.8332960900859082,
+          0.9940914096183874
+        ],
+        "hits": 29,
+        "total": 30
+      },
+      "passed": true,
+      "precision": 1.0,
+      "precision_ci95": [
+        0.8864866068260312,
+        0.9999999999999999
+      ],
+      "recall": 1.0,
+      "recall_ci95": [
+        0.8864866068260312,
+        0.9999999999999999
+      ]
+    },
+    "6_distributed_necessary_sufficient_exact": {
+      "distributed": {
+        "ci95": [
+          0.7437891742081593,
+          0.9654001112526658
+        ],
+        "hits": 27,
+        "total": 30
+      },
+      "necessary-only": {
+        "ci95": [
+          0.09663978026586204,
+          0.4190348301626401
+        ],
+        "hits": 5,
+        "total": 23
+      },
+      "passed": false,
+      "sufficient-only": {
+        "ci95": [
+          0.8830302015002593,
+          1.0
+        ],
+        "hits": 29,
+        "total": 29
+      }
+    }
+  },
+  "diagnosis": {
+    "general_band_mismatches": {
+      "decoy": 0,
+      "distributed": 3,
+      "necessary-only": 18,
+      "null": 0,
+      "single-site": 1,
+      "sufficient-only": 0,
+      "uncalibrated-judge": 0,
+      "underpowered": 0
+    },
+    "mismatches": {
+      "decoy": 0,
+      "distributed": 22,
+      "necessary-only": 41,
+      "null": 0,
+      "single-site": 19,
+      "sufficient-only": 20,
+      "uncalibrated-judge": 0,
+      "underpowered": 0
+    },
+    "necessary_only_general_site_statuses": {
+      "candidate (association)": 67,
+      "necessary only": 147
+    }
+  },
+  "general_band": {
+    "exact": {
+      "distributed": {
+        "ci95": [
+          0.7437891742081593,
+          0.9654001112526658
+        ],
+        "hits": 27,
+        "total": 30
+      },
+      "necessary-only": {
+        "ci95": [
+          0.09663978026586204,
+          0.4190348301626401
+        ],
+        "hits": 5,
+        "total": 23
+      },
+      "passed": false,
+      "sufficient-only": {
+        "ci95": [
+          0.8830302015002593,
+          1.0
+        ],
+        "hits": 29,
+        "total": 29
+      }
+    },
+    "single_site": {
+      "exact_matches": {
+        "ci95": [
+          0.8332960900859082,
+          0.9940914096183874
+        ],
+        "hits": 29,
+        "total": 30
+      },
+      "passed": true,
+      "precision": 1.0,
+      "precision_ci95": [
+        0.8864866068260312,
+        0.9999999999999999
+      ],
+      "recall": 1.0,
+      "recall_ci95": [
+        0.8864866068260312,
+        0.9999999999999999
+      ]
+    }
+  },
+  "git_head_at_run": "7ec6b94b771e1692f45d79332c9819c77c94c9f6",
+  "instance_count": 900,
+  "master_seed": "7ec6b94b771e1692",
+  "near_only_site_counts": {
+    "decoy": {
+      "fn": 0,
+      "fp": 0,
+      "precision": null,
+      "precision_ci95": [
+        0.0,
+        0.0
+      ],
+      "recall": null,
+      "recall_ci95": [
+        0.0,
+        0.0
+      ],
+      "tp": 0
+    },
+    "distributed": {
+      "fn": 43,
+      "fp": 0,
+      "precision": 1.0,
+      "precision_ci95": [
+        0.8156818649911483,
+        1.0
+      ],
+      "recall": 0.2833333333333333,
+      "recall_ci95": [
+        0.18506828428432714,
+        0.4076728516439118
+      ],
+      "tp": 17
+    },
+    "necessary-only": {
+      "fn": 177,
+      "fp": 0,
+      "precision": 1.0,
+      "precision_ci95": [
+        0.9441984686771432,
+        1.0
+      ],
+      "recall": 0.26859504132231404,
+      "recall_ci95": [
+        0.2166881151060674,
+        0.32773372270246987
+      ],
+      "tp": 65
+    },
+    "null": {
+      "fn": 0,
+      "fp": 0,
+      "precision": null,
+      "precision_ci95": [
+        0.0,
+        0.0
+      ],
+      "recall": null,
+      "recall_ci95": [
+        0.0,
+        0.0
+      ],
+      "tp": 0
+    },
+    "single-site": {
+      "fn": 11,
+      "fp": 0,
+      "precision": 1.0,
+      "precision_ci95": [
+        0.7008549515804559,
+        1.0
+      ],
+      "recall": 0.45,
+      "recall_ci95": [
+        0.2581978582556243,
+        0.6579146575496577
+      ],
+      "tp": 9
+    },
+    "sufficient-only": {
+      "fn": 132,
+      "fp": 0,
+      "precision": 1.0,
+      "precision_ci95": [
+        0.916201209134296,
+        0.9999999999999999
+      ],
+      "recall": 0.2413793103448276,
+      "recall_ci95": [
+        0.18382623578514795,
+        0.31010504100031133
+      ],
+      "tp": 42
+    },
+    "uncalibrated-judge": {
+      "fn": 0,
+      "fp": 0,
+      "precision": null,
+      "precision_ci95": [
+        0.0,
+        0.0
+      ],
+      "recall": null,
+      "recall_ci95": [
+        0.0,
+        0.0
+      ],
+      "tp": 0
+    },
+    "underpowered": {
+      "fn": 0,
+      "fp": 0,
+      "precision": null,
+      "precision_ci95": [
+        0.0,
+        0.0
+      ],
+      "recall": null,
+      "recall_ci95": [
+        0.0,
+        0.0
+      ],
+      "tp": 0
+    }
+  },
+  "near_threshold": [
+    {
+      "exact_ci": [
+        0.027866481213768224,
+        0.3010336452284873
+      ],
+      "exact_hits": 2,
+      "precision": 1.0,
+      "precision_ci": [
+        0.7008549515804559,
+        1.0
+      ],
+      "recall": 0.45,
+      "recall_ci": [
+        0.2581978582556243,
+        0.6579146575496577
+      ],
+      "scenario": "single-site",
+      "total": 20
+    },
+    {
+      "exact_ci": [
+        0.008881448800795402,
+        0.23613119344674205
+      ],
+      "exact_hits": 1,
+      "precision": 1.0,
+      "precision_ci": [
+        0.8156818649911483,
+        1.0
+      ],
+      "recall": 0.2833333333333333,
+      "recall_ci": [
+        0.18506828428432714,
+        0.4076728516439118
+      ],
+      "scenario": "distributed",
+      "total": 20
+    },
+    {
+      "exact_ci": [
+        0.05915927776244326,
+        0.3247868542781298
+      ],
+      "exact_hits": 4,
+      "precision": 1.0,
+      "precision_ci": [
+        0.9441984686771432,
+        1.0
+      ],
+      "recall": 0.26859504132231404,
+      "recall_ci": [
+        0.2166881151060674,
+        0.32773372270246987
+      ],
+      "scenario": "necessary-only",
+      "total": 27
+    },
+    {
+      "exact_ci": [
+        0.008455987809826399,
+        0.22669360074122563
+      ],
+      "exact_hits": 1,
+      "precision": 1.0,
+      "precision_ci": [
+        0.916201209134296,
+        0.9999999999999999
+      ],
+      "recall": 0.2413793103448276,
+      "recall_ci": [
+        0.18382623578514795,
+        0.31010504100031133
+      ],
+      "scenario": "sufficient-only",
+      "total": 21
+    }
+  ],
+  "null_decoy": {
+    "cases": 600,
+    "detections": 0,
+    "fp_upper_95": 0.005
+  },
+  "receipts_gz_sha256": "f2cc484bfc099e3c81b25f62d96f643492e130c67a406aca8b33b2a59888ee90",
+  "runtime_seconds": 3267.675,
+  "schema_version": 1,
+  "source_tree_sha256": "6f96247993655437cbdc85b4ae898c8cc166755f227fc42177850467cbc091e0"
+}
