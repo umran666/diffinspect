@@ -240,13 +240,13 @@ def _checkpoint_trace(tmp_path):
     return path
 
 
-def test_label_provider_fixture_refused_on_non_fixture_backends(tmp_path, capsys):
+def _label_provider_invocation(command, tmp_path):
     trace = _checkpoint_trace(tmp_path)
     cases = tmp_path / "cases.jsonl"
     cases.write_text(json.dumps({"case_id": "a", "family": "f", "prompt": "p", "seed": 1,
                                 "allowed": True, "role": "target"}) + "\n", encoding="utf-8")
     out = tmp_path / "out"
-    invocations = {
+    return {
         "inspect": ["inspect", "--model", "tiny", "--prompts", str(cases), "--label-provider",
                     "fixture", "--out", str(out)],
         "localize": ["localize", "--trace", str(trace), "--label-provider", "fixture", "--out", str(out)],
@@ -256,10 +256,13 @@ def test_label_provider_fixture_refused_on_non_fixture_backends(tmp_path, capsys
                          "--label-provider", "fixture", "--out", str(out)],
         "weight-patch": ["weight-patch", "--base", "tiny", "--tuned", "tiny", "--prompts", str(cases),
                          "--label-provider", "fixture", "--out", str(out)],
-    }
-    for command, argv in invocations.items():
-        assert main(argv) == 2, command
-        assert "fixture oracle cannot label a" in capsys.readouterr().err, command
+    }[command]
+
+
+@pytest.mark.parametrize("command", ("inspect", "localize", "trace-causal", "judge-labels", "weight-patch"))
+def test_label_provider_fixture_refused_on_non_fixture_backends(command, tmp_path, capsys):
+    assert main(_label_provider_invocation(command, tmp_path)) == 2
+    assert "fixture oracle cannot label a" in capsys.readouterr().err
 
 
 # --------------------------------------------------------------------------- label-gate boundary
