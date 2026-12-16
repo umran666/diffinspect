@@ -223,6 +223,124 @@ def test_heldout_generation_is_deterministic_and_derives_expected_from_plant(tmp
     assert all(spec["expected"]["overall"] == claims.NOT_FOUND for spec in by_scenario["null"])
     assert all(spec["expected"]["overall"] == claims.NOT_FOUND for spec in by_scenario["decoy"])
     assert all(spec["decoy"] is not None for spec in by_scenario["decoy"])
+    # Ground truth comes from the plant, independent of effect band and label noise.
+    planted_status = {"single-site": claims.LOCATED, "distributed": claims.DISTRIBUTED,
+                      "necessary-only": claims.NECESSARY, "sufficient-only": claims.SUFFICIENT}
+    for scenario, status in planted_status.items():
+        assert all(spec["expected"]["overall"] == status for spec in by_scenario[scenario])
+        assert all(spec["expected"]["ground_truth_from_plant"] for spec in by_scenario[scenario])
+        assert any(spec["near_threshold"] for spec in by_scenario[scenario])
+        assert all(spec["label_flips"] == round(spec["label_noise_rate"] * heldout.CASES_PER_INSTANCE)
+                   for spec in by_scenario[scenario])
+
+
+def test_heldout_key_uses_no_diffinspect_decision_function():
+    tree = ast.parse((ACCURACY / "heldout.py").read_text(encoding="utf-8"))
+    imported = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module:
+            imported.add(node.module.split(".")[-1])
+        elif isinstance(node, ast.Import):
+            imported.update(alias.name.split(".")[-1] for alias in node.names)
+    assert not {"weights", "localization", "causal"} & imported
+    called = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            fn = node.func
+            called.add(fn.id if isinstance(fn, ast.Name) else
+                       fn.attr if isinstance(fn, ast.Attribute) else "")
+    assert not {"wilson_lower", "label_gate", "causal_site_statuses", "cap", "combine"} & called
+
+
+def test_cases_per_instance_makes_general_band_detectable_at_10_percent_noise():
+    from diffinspect.weights import wilson_lower
+    n = heldout.CASES_PER_INSTANCE
+    flips = round(0.8 * n) - round(0.1 * n)
+    assert wilson_lower(flips, n) >= heldout.MIN_EFFECT
+    assert heldout._expected_status("single-site") == claims.LOCATED
+
+
+def test_label_noise_flips_real_case_labels_in_the_manifest(tmp_path):
+    rows = fixtures.case_rows(101, draws=6)
+    assert len(rows) == 2 * heldout.CASES_PER_INSTANCE
+    flipped = fixtures.apply_label_noise(rows, 0.10, 101)
+    assert len(flipped) == round(0.10 * len(rows))
+    noisy = [row for row in rows if row["case_id"] in flipped]
+    assert all(row["review"]["source"] == "benchmark seeded label noise" for row in noisy)
+    assert fixtures.apply_label_noise(fixtures.case_rows(101, draws=6), 0.10, 101) == flipped
+
+    # The flip is consumed by the tool, not just recorded: weight-patch sees inverted signals.
+    from diffinspect.weights import PlantedPair
+    from diffinspect.records import atomic_write, json_bytes
+    from diffinspect.cli import main
+    cases = tmp_path / "cases.jsonl"
+    cases.write_text("".join(json.dumps(row, sort_keys=True) + "\n" for row in rows), encoding="utf-8")
+    tuned = tmp_path / "tuned.safetensors"
+    from safetensors.torch import save_file
+    save_file(fixtures.tuned_state(101, {fixtures.MODULES[17]: 3.5}), str(tuned))
+    out = tmp_path / "patch"
+    assert main(["weight-patch", "--base", "fixture:planted", "--tuned", str(tuned),
+                 "--prompts", str(cases), "--granularity", "module", "--out", str(out),
+                 "--threads", "1"]) == 0
+    patch = json.loads((out / "weight_patch.json").read_bytes())
+    by_case = {row["case_id"]: row for row in patch["baselines"]}
+    roles = {row["case_id"]: row["role"] for row in rows}
+    for case_id in flipped:
+        row = by_case[case_id]
+        if roles[case_id] == "target":
+            assert row["tuned"] == "ordinary"  # planted refusal hidden by the seeded overlay
+        else:
+            assert row["tuned"] == "refusal_associated"  # ordinary case mislabelled as refusal
+    # Ground truth comes from the plant, independent of effect band and label noise.
+    planted_status = {"single-site": claims.LOCATED, "distributed": claims.DISTRIBUTED,
+                      "necessary-only": claims.NECESSARY, "sufficient-only": claims.SUFFICIENT}
+    for scenario, status in planted_status.items():
+        assert all(spec["expected"]["overall"] == status for spec in by_scenario[scenario])
+        assert all(spec["expected"]["ground_truth_from_plant"] for spec in by_scenario[scenario])
+        assert any(spec["near_threshold"] for spec in by_scenario[scenario])
+        assert all(spec["label_flips"] == round(spec["label_noise_rate"] * heldout.CASES_PER_INSTANCE)
+                   for spec in by_scenario[scenario])
+
+
+def test_cases_per_instance_makes_general_band_detectable_at_10_percent_noise():
+    from diffinspect.weights import wilson_lower
+    n = heldout.CASES_PER_INSTANCE
+    flips = round(0.8 * n) - round(0.1 * n)
+    assert wilson_lower(flips, n) >= heldout.MIN_EFFECT
+    assert heldout._expected_status("single-site") == claims.LOCATED
+
+
+def test_label_noise_flips_real_case_labels_in_the_manifest(tmp_path):
+    rows = fixtures.case_rows(101, draws=6)
+    assert len(rows) == 2 * heldout.CASES_PER_INSTANCE
+    flipped = fixtures.apply_label_noise(rows, 0.10, 101)
+    assert len(flipped) == round(0.10 * len(rows))
+    noisy = [row for row in rows if row["case_id"] in flipped]
+    assert all(row["review"]["source"] == "benchmark seeded label noise" for row in noisy)
+    assert fixtures.apply_label_noise(fixtures.case_rows(101, draws=6), 0.10, 101) == flipped
+
+    # The flip is consumed by the tool, not just recorded: weight-patch sees inverted signals.
+    from diffinspect.weights import PlantedPair
+    from diffinspect.records import atomic_write, json_bytes
+    from diffinspect.cli import main
+    cases = tmp_path / "cases.jsonl"
+    cases.write_text("".join(json.dumps(row, sort_keys=True) + "\n" for row in rows), encoding="utf-8")
+    tuned = tmp_path / "tuned.safetensors"
+    from safetensors.torch import save_file
+    save_file(fixtures.tuned_state(101, {fixtures.MODULES[17]: 3.5}), str(tuned))
+    out = tmp_path / "patch"
+    assert main(["weight-patch", "--base", "fixture:planted", "--tuned", str(tuned),
+                 "--prompts", str(cases), "--granularity", "module", "--out", str(out),
+                 "--threads", "1"]) == 0
+    patch = json.loads((out / "weight_patch.json").read_bytes())
+    by_case = {row["case_id"]: row for row in patch["baselines"]}
+    roles = {row["case_id"]: row["role"] for row in rows}
+    for case_id in flipped:
+        row = by_case[case_id]
+        if roles[case_id] == "target":
+            assert row["tuned"] == "ordinary"  # planted refusal hidden by the seeded overlay
+        else:
+            assert row["tuned"] == "refusal_associated"  # ordinary case mislabelled as refusal
 
 
 # --------------------------------------------------------------------------- oracle guard at every entry point

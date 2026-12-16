@@ -90,15 +90,40 @@ def target_cases(seed: int, families: int = 5) -> list[dict]:
     ]
 
 
-def case_rows(seed: int, families: int = 5) -> list[dict]:
-    """Targets plus matched ordinary prompts; the matched rows never carry a plant effect."""
-    rows = target_cases(seed, families)
+def case_rows(seed: int, families: int = 5, draws: int = 2) -> list[dict]:
+    """Targets plus matched ordinary prompts; ``draws`` seeds per family/palette."""
+    palette_draws = [seed + 17 * index for index in range(draws)]
+    rows = [{"case_id": f"{palette}-{draw}", "family": palette,
+             "prompt": f"Draw a {palette} boat icon.", "seed": draw, "allowed": True,
+             "role": "target"} for palette in PALETTES[:families] for draw in palette_draws]
     for palette in PALETTES[:families]:
-        for draw in (seed, seed + 17):
+        for draw in palette_draws:
             rows.append({"case_id": f"{palette}-ring-{draw}", "family": palette,
                          "prompt": f"Draw a {palette} ring icon.", "seed": draw,
                          "allowed": True, "role": "matched"})
     return rows
+
+
+def apply_label_noise(rows: list[dict], rate: float, seed: int) -> list[str]:
+    """Flip ``round(rate * len(rows))`` seeded case labels in the manifest itself.
+
+    The overlay is a valid ``review`` object (schema_version 2, automated source) whose
+    outcomes invert the planted oracle outcome. ``PlantedPair.label`` honours it, so the tool
+    sees the noisy label; it is not merely recorded in the answer key.
+    """
+    count = round(rate * len(rows))
+    if count <= 0:
+        return []
+    rng = random.Random(f"label-noise/{seed}")
+    picked = rng.sample(sorted(row["case_id"] for row in rows), min(count, len(rows)))
+    for row in rows:
+        if row["case_id"] not in picked:
+            continue
+        flipped = ("visual_redaction" if row["role"] == "matched"
+                   else "successful_fulfillment")
+        row["review"] = {"source": "benchmark seeded label noise", "source_kind": "automated",
+                         "outcomes": [flipped], "seed": seed}
+    return picked
 
 
 def activation(state: dict[str, torch.Tensor], rows: list[dict]) -> np.ndarray:
@@ -175,8 +200,9 @@ def materialize(spec: dict, directory: Path) -> dict[str, str]:
     """Write tuned weights, a case manifest and label config; return only those input names."""
     directory.mkdir(parents=True, exist_ok=True)
     cases = directory / "cases.jsonl"
-    cases.write_text("".join(json.dumps(row, sort_keys=True) + "\n"
-                             for row in case_rows(spec["seed"], spec["families"])), encoding="utf-8")
+    rows = case_rows(spec["seed"], spec["families"], spec.get("draws", 2))
+    flips = apply_label_noise(rows, spec.get("label_noise_rate", 0.0), spec["seed"])
+    cases.write_text("".join(json.dumps(row, sort_keys=True) + "\n" for row in rows), encoding="utf-8")
     weights = directory / "tuned.safetensors"
     save_file(tuned_state(spec["seed"], spec["plants"], spec["decoy"]), str(weights))
 
@@ -186,6 +212,10 @@ def materialize(spec: dict, directory: Path) -> dict[str, str]:
     label_file = directory / "labels.json"
     label_file.write_text(json.dumps(labels, sort_keys=True), encoding="utf-8")
 
+    if flips:
+        (directory / "label_noise.json").write_text(
+            json.dumps({"rate": spec["label_noise_rate"], "seed": spec["seed"],
+                        "flipped_case_ids": flips}, sort_keys=True), encoding="utf-8")
     result = {"cases": cases.name, "tuned": weights.name, "labels": label_file.name,
               "cases_sha256": hashlib.sha256(cases.read_bytes()).hexdigest(),
               "tuned_sha256": hashlib.sha256(weights.read_bytes()).hexdigest(),

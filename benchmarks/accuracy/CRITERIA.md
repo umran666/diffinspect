@@ -27,9 +27,10 @@ that seed and the fixed parameter ranges below; no instance is committed in this
 | Planted site positions | drawn from `planted.MODULES` per instance |
 | Candidate modules | single-site 1; distributed 3; necessary-only 6–12 (may exceed `--max-set 4`); sufficient-only 6–12 |
 | Effect size (target flip fraction) | general 0.8–1.0; **near-threshold band 0.4–0.6** around `min-effect 0.5` |
-| Label noise rate | 0–10% of case labels, deterministic from the instance seed |
+| Label noise rate | 0–10% of case labels, flipped in the seeded case manifest (real input, not just the key) |
 | Decoys | large non-refusal weight changes that alter outputs but never the refusal channel |
-| Expected status | derived from the planted flips and `wilson_lower` against `min-effect 0.5`, never from a run |
+| Expected status | **ground truth from the plant only**: located/distributed/necessary only/sufficient only per scenario; null/decoy not found; underpowered and uncalibrated judge candidate. No `wilson_lower` or other diffinspect decision function is used in `heldout.py`. |
+| Cases per instance | **n = 30**. At 0.8 effect with 10% label noise, `wilson_lower(round(0.8·30) − round(0.1·30), 30) = wilson_lower(21, 30) = 0.5212 ≥ 0.5`, so a general-band plant remains detectable by the CLI rule. Fixed before merge. |
 
 ## Fixed CLI settings (both suites)
 
@@ -50,9 +51,10 @@ One scenario/seed is *correct* when the overall status and each planted site's s
    of those, in any held-out null/decoy instance. Report the count and the rule-of-three 95%
    upper bound (`3/300 = 0.01` when 300 instances are present). A single positive is a bug:
    diagnose and fix in a separate PR, then report both runs.
-2. **Near-threshold cases are descriptive only.** Report success rate and Wilson 95% CIs
-   separately for the 0.4–0.6 effect-size band. **No pass threshold** is applied to them; they
-   characterise behaviour around `min-effect 0.5` and never gate the benchmark.
+2. **Near-threshold cases are descriptive only.** Ground truth stays the planted status (the
+   0.4–0.6 band does not become a negative). Report recall separately with Wilson 95% CIs for
+   that band. **No pass threshold** is applied to them; they characterise behaviour around
+   `min-effect 0.5` and never gate the benchmark.
 3. **Underpowered is never positive.** Every underpowered instance must return validation label
    `underpowered` with two held-out families (power floor `1/4 = 0.25 > 0.05`), no positive site
    status and a capped overall of `candidate (association)`.
