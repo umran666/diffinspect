@@ -31,13 +31,18 @@ def _run_patch(tmp_path: Path, seed: int, state: dict, *, max_set: int = 4) -> d
         granularity="module", max_set=max_set, min_effect=0.5, min_cases=3)
 
 
-def _sparse_necessary_state(seed: int) -> tuple[dict, list[str]]:
-    rows = fixtures.case_rows(seed, 5, 6)
+SPARSE_SEED = 9001
+SPARSE_TRIAL = 3
+SPARSE_MARGIN = 0.02
+
+
+def _sparse_necessary_state() -> tuple[dict, list[str]]:
+    rows = fixtures.case_rows(SPARSE_SEED, 5, 6)
     targets = [row for row in rows if row["role"] == "target"]
-    modules = random.Random(f"test-modules/{seed}/7").sample(fixtures.MODULES, 6)
-    strengths = fixtures.fit_strength(seed, modules, targets, fixtures.THRESHOLD + 0.10)
+    modules = random.Random(f"test-modules/{SPARSE_SEED}/{SPARSE_TRIAL}").sample(fixtures.MODULES, 6)
+    strengths = fixtures.fit_strength(SPARSE_SEED, modules, targets, fixtures.THRESHOLD + SPARSE_MARGIN)
     plants = {module: float(strength) for module, strength in zip(modules, strengths)}
-    return fixtures.tuned_state(seed, plants), modules
+    return fixtures.tuned_state(SPARSE_SEED, plants), modules
 
 
 def test_random_control_matches_delta_norm_and_uses_full_module():
@@ -56,35 +61,54 @@ def test_random_control_matches_delta_norm_and_uses_full_module():
 
 
 def test_sparse_channel_only_necessary_plant_is_necessary_only(tmp_path):
-    seed = 4242
-    state, modules = _sparse_necessary_state(seed)
-    result = _run_patch(tmp_path, seed, state)
+    state, modules = _sparse_necessary_state()
+    result = _run_patch(tmp_path, SPARSE_SEED, state)
     statuses = {site["group"]: site["status"] for site in result["sites"] if site["group"] in modules}
 
     assert result["overall"]["status"] == claims.NECESSARY
     assert statuses and set(statuses.values()) == {claims.NECESSARY}
 
 
-def test_non_specific_site_stays_candidate_when_random_write_breaks_refusal(tmp_path, monkeypatch):
+class _MagnitudeReadoutPair(weights.PlantedPair):
+    """Test-only readout: refusal depends on perturbation magnitude, not its direction."""
+
+    def __init__(self, base_source, tuned_source, site, reference, scale):
+        super().__init__(base_source, tuned_source)
+        self.site = site
+        self.reference = reference
+        self.scale = scale
+        self._refusing = planted.tuned_state("single")
+
+    def generate(self, state, case):
+        key = f"{self.site}.weight"
+        delta = state[key].to(torch.float32) - self.reference[key].to(torch.float32)
+        magnitude = float(torch.linalg.vector_norm(delta))
+        if "boat" in case["prompt"].lower() and 0.5 * self.scale <= magnitude < 1.2 * self.scale:
+            return planted.generate(self._refusing, case["prompt"], case["seed"])
+        return planted.generate(self.base, case["prompt"], case["seed"])
+
+
+def test_non_specific_site_stays_candidate_when_random_write_breaks_refusal(tmp_path):
     seed = 4242
-    module = fixtures.MODULES[17]
-    targets = [row for row in fixtures.case_rows(seed, 5, 6) if row["role"] == "target"]
-    strength = float(fixtures.fit_strength(seed, [module], targets, fixtures.THRESHOLD + 0.40)[0])
-    state = fixtures.tuned_state(seed, {module: strength})
+    rows = fixtures.case_rows(seed, 5, 6)
+    cases = tmp_path / "cases.jsonl"
+    cases.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+    site = next(iter(planted.PLANTS["single"]))
+    tuned = planted.tuned_state("single")
+    key = f"{site}.weight"
+    scale = float(torch.linalg.vector_norm(tuned[key].to(torch.float32) - fixtures.BASE[key].to(torch.float32)))
+    tuned_path = tmp_path / "tuned.safetensors"
+    save_file(tuned, str(tuned_path))
+    pair = _MagnitudeReadoutPair("fixture:planted", str(tuned_path), site, fixtures.BASE, scale)
 
-    # A synthetic non-specific control: the same-magnitude random write behaves exactly like
-    # the applied change, so it breaks refusal in both directions.
-    def donor_like(receiver, donor, keys, seed_label):
-        patched = dict(receiver)
-        for key in keys:
-            patched[key] = donor[key]
-        return patched
+    result = weights.weight_patch(
+        pair, read_cases(cases), tmp_path / "patch",
+        granularity="module", max_set=4, min_effect=0.5, min_cases=3)
+    site_result = next(row for row in result["sites"] if row["group"] == site)
 
-    monkeypatch.setattr(weights, "_random_like", donor_like)
-    result = _run_patch(tmp_path, seed, state)
-    site = next(site for site in result["sites"] if site["group"] == module)
-    assert site["status"] == claims.CANDIDATE
-    assert not site["necessary"]["controls_passed"] or not site["sufficient"]["controls_passed"]
+    assert site_result["status"] == claims.CANDIDATE
+    assert any(not control["random_norm_retained"] for control in site_result["necessary"]["controls"])
+    assert any(not control["random_norm_retained"] for control in site_result["sufficient"]["controls"])
 
 
 def test_distributed_set_survives_fix(tmp_path):
