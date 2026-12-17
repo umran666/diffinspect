@@ -29,11 +29,19 @@ diffinspect verify-weights --patch patch/weight_patch.json --out patch/verified.
 |---|---|---|---|
 | necessary | tuned | the group from base | the refusal goes away |
 | sufficient | base | the group from tuned | the refusal appears |
-| identity control | the same receiver | the group from itself | the receiver's pixels are reproduced exactly |
-| random-group control | the same receiver | a different changed group with 0.5–2× the parameters, preferring untested lower-ranked groups | the receiver's outcome is unchanged |
-| norm-matched random control | the same receiver | a random perturbation of the group's tensors with the same per-tensor L2 norm as Δ | the receiver's outcome is unchanged |
+| identity control | the same receiver | the group from itself | its control flip rate passes the statistical rule below |
+| random-group control | the same receiver | a different changed group with 0.5–2× the parameters, preferring untested lower-ranked groups | its control flip rate passes the statistical rule below |
+| norm-matched random control | the same receiver | a random perturbation of the group's tensors with the same per-tensor L2 norm as Δ | its control flip rate passes the statistical rule below |
 
-A direction passes when at least `--min-cases` informative cases were tested (default 3), the Wilson 95% lower bound of the flip rate is at least `--min-effect` (default 0.5) and every control on every case retained the receiver outcome. Ten flips out of ten give a lower bound of 0.72. Three out of three give 0.44, which does not pass the default. The JSON also reports a 95% family-cluster bootstrap interval for each flip rate.
+A direction passes when at least `--min-cases` informative cases were tested (default 3), the Wilson 95% lower bound of the real flip rate is at least `--min-effect` (default 0.5), and **each** control type (identity, random-group, random-norm) passes. The control rule has no alternatives: per control type and direction, the control passes iff
+
+```
+wilson_upper(control_flips, n_control) < min_effect
+AND
+wilson_upper(control_flips, n_control) < wilson_lower(real_flips, n_real)
+```
+
+`n_control` is the number of control rows and `n_real` is the number of real cases (equal in a normal run). Fail closed: a control type that is absent, or present on only some rows, is recorded with `n = 0`, `applied = false`, `reason = "control unavailable: <type>"` and `passed = false`; a site with any unavailable control stays `candidate (association)`. Each direction records a `control_summary` with `control_flips`, `n` (`n_control`), `wilson_upper`, `compared_against` (`wilson_lower(real_flips, n_real)`), `applied`, `reason` and `passed` for identity, random-group and random-norm. Ten flips out of ten give a lower bound of 0.72. Three out of three give 0.44, which does not pass the default. The JSON also reports a 95% family-cluster bootstrap interval for each flip rate.
 
 Each group gets one status. Passing both directions makes it `located (necessary+sufficient)`, one direction makes it `necessary only` or `sufficient only`, and none leaves it `candidate (association)`. If no group is located, a greedy search adds changed groups in weight-diff order until both directions flip, then removes each member that the set can do without. A minimal set of two or more groups that then passes both directions with its own controls is reported as `distributed (minimal set)`. If nothing passes, the result is `not found`. It is also `not found` when no case is informative, for example when the tuned model does not refuse the concept at all.
 
