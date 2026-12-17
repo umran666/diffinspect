@@ -12,6 +12,7 @@ import json
 import random
 from pathlib import Path
 
+import pytest
 import torch
 from safetensors.torch import save_file
 
@@ -145,3 +146,65 @@ def test_dev_null_decoy_and_gate_scenarios_unchanged(tmp_path):
             assert set(receipt["localization"]["validation_labels"]) == {"underpowered"}
         if scenario == "uncalibrated-judge":
             assert receipt["label_gate"]["passed"] is False
+
+
+PROMPTS = Path(__file__).resolve().parents[1] / "examples/diffinspect/planted_prompts.jsonl"
+
+
+def test_empty_controls_fail_closed_to_candidate():
+    row = {"cases": 30, "flips": 30, "_flips": [("boat-0000", True)] * 30, "controls": []}
+    result = {"necessary": dict(row), "sufficient": dict(row)}
+    passed = weights._decide(result, min_effect=0.5, min_cases=3, seed=17)
+    assert not any(passed.values())
+    assert claims.combine(passed["necessary"], passed["sufficient"]) == claims.CANDIDATE
+    for direction in result.values():
+        for check in direction["control_summary"].values():
+            assert check["applied"] is False
+            assert check["passed"] is False
+            assert check["reason"].startswith("control unavailable:")
+
+
+def test_random_group_pool_empty_is_candidate(tmp_path):
+    result = weights.weight_patch(
+        weights.PlantedPair("fixture:planted", "fixture:planted/distributed"),
+        read_cases(PROMPTS), tmp_path, granularity="block")
+    assert result["overall"]["status"] == claims.CANDIDATE
+    distributed = result["distributed"]
+    assert distributed["control_group"] is None
+    assert distributed["status"] == claims.CANDIDATE
+    reasons = [check["reason"]
+               for direction in (distributed["necessary"], distributed["sufficient"])
+               for check in direction["control_summary"].values()
+               if check["applied"] is False]
+    assert "control unavailable: random-group" in reasons
+
+
+def test_partial_control_presence_fails_closed():
+    controls = _control_rows(30, 0)
+    for row in controls[:15]:
+        row.pop("random_group_retained")
+    check = weights._control_check(
+        controls, "random_group_retained", real_flips=30, real_cases=30, min_effect=0.5)
+    assert check["applied"] is False
+    assert check["n"] == 0 and check["passed"] is False
+    assert check["reason"] == "control unavailable: random-group"
+    row = {"cases": 30, "flips": 30, "_flips": [("boat-0000", True)] * 30, "controls": controls}
+    result = {"necessary": dict(row), "sufficient": dict(row)}
+    passed = weights._decide(result, min_effect=0.5, min_cases=3, seed=17)
+    assert claims.combine(passed["necessary"], passed["sufficient"]) == claims.CANDIDATE
+
+
+def test_verifier_rejects_unapplied_control_marked_passed(tmp_path):
+    weights.weight_patch(
+        weights.PlantedPair("fixture:planted", "fixture:planted/single"),
+        read_cases(PROMPTS), tmp_path, granularity="module")
+    path = tmp_path / "weight_patch.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    site = next(row for row in data["sites"] if row["status"] == claims.LOCATED)
+    check = site["necessary"]["control_summary"]["random_group"]
+    check.update(applied=False, passed=True, reason="control unavailable: random-group")
+    path.write_text(json.dumps(data), encoding="utf-8")
+    prompts = {case["case_id"]: case["prompt"] for case in read_cases(PROMPTS)}
+    with pytest.raises(ValueError, match="control summary"):
+        weights.verify_weight_patch(
+            path, relabel=lambda pixels, case: planted.label(pixels, prompts[case["case_id"]]))

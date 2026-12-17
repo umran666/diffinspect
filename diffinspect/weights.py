@@ -557,21 +557,28 @@ def _control_check(controls, key, *, real_flips, real_cases, min_effect):
     ``wilson_upper(control_flips, n_control) < min_effect`` AND
     ``wilson_upper(control_flips, n_control) < wilson_lower(real_flips, n_real)``.
     In a normal run ``n_control == n_real``; separate counts are accepted so verification
-    and unit tests can represent a control arm with fewer rows. A control type that cannot
-    be drawn is recorded with ``n == 0`` and ``applied == False``; it is not applicable.
+    and unit tests can represent a control arm with fewer rows. Fail closed: an absent or
+    partially present control type is recorded with ``n == 0``, ``applied == False``,
+    ``reason == "control unavailable: <type>"`` and ``passed == False``. A site with any
+    unavailable control stays ``candidate (association)``.
     """
     present = bool(controls) and all(key in row for row in controls)
     n = len(controls) if present else 0
     control_flips = sum(not row[key] for row in controls) if present else 0
     upper = wilson_upper(control_flips, n)
     compared = wilson_lower(real_flips, real_cases)
+    label = {"identity_reproduced": "identity",
+             "random_group_retained": "random-group",
+             "random_norm_retained": "random-norm"}[key]
+    reason = None if present else f"control unavailable: {label}"
     return {
         "control_flips": control_flips,
         "n": n,
         "wilson_upper": upper,
         "compared_against": compared,
         "applied": present,
-        "passed": (not present) or (upper < min_effect and upper < compared),
+        "reason": reason,
+        "passed": present and upper < min_effect and upper < compared,
     }
 
 
@@ -607,6 +614,16 @@ def _decide(result, *, min_effect, min_cases, seed):
                          and row["controls_passed"])
         passed[direction] = row["passed"]
     return passed
+
+
+def _unavailable_controls(result: dict) -> list[str]:
+    """Reasons for every control type that was not applied in a direction."""
+    reasons = []
+    for row in result.values():
+        for check in row.get("control_summary", {}).values():
+            if not check.get("applied", True):
+                reasons.append(check.get("reason") or "control unavailable")
+    return reasons
 
 
 def _control_for(name, groups, ranked, tested, seed):
@@ -664,7 +681,10 @@ def weight_patch(pair, cases, out: Path, *, granularity="block", max_groups=16, 
             control = _control_for(name, groups, ranking, tested, seed)
             result = _evaluate(runner, pair, groups, [name], informative, control=control, direction_seed=seed)
             passed = _decide(result, min_effect=min_effect, min_cases=min_cases, seed=seed)
-            status = claims.cap(claims.combine(passed["necessary"], passed["sufficient"]), gate)
+            status = claims.combine(passed["necessary"], passed["sufficient"])
+            if _unavailable_controls(result):
+                status = claims.CANDIDATE
+            status = claims.cap(status, gate)
             sites.append({"group": name, "rank": groups[name]["rank"], "parameters": groups[name]["parameters"],
                           "relative_change": groups[name]["relative_change"], "control_group": control,
                           "status": status, **result})
@@ -679,6 +699,9 @@ def weight_patch(pair, cases, out: Path, *, granularity="block", max_groups=16, 
         sites.append({"group": name, "rank": groups[name]["rank"], "parameters": groups[name]["parameters"],
                       "relative_change": groups[name]["relative_change"], "status": claims.CANDIDATE, "note": note})
     overall = _overall(sites, distributed, informative, changed)
+    if distributed and _unavailable_controls({key: distributed[key]
+                                              for key in ("necessary", "sufficient") if key in distributed}):
+        overall = {"status": claims.CANDIDATE}
     result = {
         "schema_version": SCHEMA,
         "kind": "weight_patch",
@@ -692,8 +715,8 @@ def weight_patch(pair, cases, out: Path, *, granularity="block", max_groups=16, 
         "rule": ("A direction passes when at least min_cases informative cases were tested, the Wilson 95% lower bound "
                  "of the real flip rate is at least min_effect, and for each control type (identity, random-group, "
                  "random-norm) the Wilson 95% upper bound of its control flip rate is below min_effect and below "
-                 "wilson_lower(real_flips, n). Informative cases are those the base model fulfils and the tuned model "
-                 "refuses."),
+                 "wilson_lower(real_flips, n); an unavailable control fails closed and leaves the site a candidate. "
+                 "Informative cases are those the base model fulfils and the tuned model refuses."),
         "labels": {**pair.label_receipt(), "gate": gate},
         "cases": [{"case_id": c["case_id"], "family": c["family"], "seed": c["seed"],
                    "prompt_sha256": sha(c["prompt"].encode("utf-8")),
@@ -752,7 +775,7 @@ def _minimal_set(runner, pair, groups, order, informative, *, max_set, min_effec
     control = rng.sample(control_pool, len(chosen)) if len(control_pool) >= len(chosen) else None
     result = _evaluate(runner, pair, groups, chosen, informative, control=control, direction_seed=seed)
     passed = _decide(result, min_effect=min_effect, min_cases=min_cases, seed=seed)
-    if passed["necessary"] and passed["sufficient"]:
+    if passed["necessary"] and passed["sufficient"] and not _unavailable_controls(result):
         status = claims.DISTRIBUTED if len(chosen) > 1 else claims.LOCATED
     else:
         status = claims.CANDIDATE
@@ -835,6 +858,7 @@ def verify_weight_patch(path: Path, *, relabel=None) -> dict:
             continue
         name = site.get("group") or _key(site["set"])
         passed = {}
+        unavailable = []
         for direction, flipped in (("necessary", _ordinary), ("sufficient", _refused)):
             row = site[direction]
             transfers = arms_by.get((name, direction, "transfer"), {})
@@ -864,6 +888,7 @@ def verify_weight_patch(path: Path, *, relabel=None) -> dict:
                                               real_flips=row["flips"], real_cases=row["cases"],
                                               min_effect=limits["min_effect"]),
             }
+            unavailable.extend(_unavailable_controls({direction: {"control_summary": expected_controls}}))
             if row.get("control_summary") != expected_controls:
                 raise ValueError(f"Saved control summary for {name} ({direction}) disagrees with its evidence.")
             ok = (row["cases"] >= limits["min_cases"] and wilson_lower(row["flips"], row["cases"]) >= limits["min_effect"]
@@ -871,7 +896,9 @@ def verify_weight_patch(path: Path, *, relabel=None) -> dict:
             if ok != row["passed"]:
                 raise ValueError(f"The saved decision for {name} ({direction}) disagrees with its evidence.")
             passed[direction] = ok
-        if "group" in site:
+        if unavailable:
+            expected = claims.cap(claims.CANDIDATE, gate)
+        elif "group" in site:
             expected = claims.cap(claims.combine(passed["necessary"], passed["sufficient"]), gate)
         else:
             both = passed["necessary"] and passed["sufficient"]
@@ -881,7 +908,12 @@ def verify_weight_patch(path: Path, *, relabel=None) -> dict:
             raise ValueError(f"The saved status for {name} disagrees with its evidence.")
         checked.append(name)
     changed = [g["name"] for g in data["groups"] if g["changed"]]
-    if _overall(data["sites"], data.get("distributed"), informative, changed)["status"] != data["overall"]["status"]:
+    expected_overall = _overall(data["sites"], data.get("distributed"), informative, changed)
+    distributed = data.get("distributed")
+    if distributed and _unavailable_controls({key: distributed[key]
+                                              for key in ("necessary", "sufficient") if key in distributed}):
+        expected_overall = {"status": claims.CANDIDATE}
+    if expected_overall["status"] != data["overall"]["status"]:
         raise ValueError("The saved overall status disagrees with the site statuses.")
     return {"verified_sites": checked, "overall": data["overall"], "arms": len(data["arms"])}
 

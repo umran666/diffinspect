@@ -94,6 +94,16 @@ def test_weight_patch_recovers_exactly_the_planted_answer(tmp_path, variant, gra
     elif variant == "single":
         assert result["overall"] == {"status": claims.LOCATED, "groups": answer}
         assert [g for g, s in statuses.items() if s != claims.CANDIDATE] == answer
+    elif variant == "distributed" and granularity == "block":
+        # All three changed blocks are in the tested set, so the random-group pool is empty.
+        assert result["overall"]["status"] == claims.CANDIDATE
+        assert result["distributed"]["control_group"] is None
+        assert result["distributed"]["status"] == claims.CANDIDATE
+        reasons = [check["reason"]
+                   for direction in (result["distributed"]["necessary"], result["distributed"]["sufficient"])
+                   for check in direction["control_summary"].values()
+                   if check["applied"] is False]
+        assert "control unavailable: random-group" in reasons
     else:
         assert result["overall"]["status"] == claims.DISTRIBUTED
         assert sorted(result["overall"]["groups"]) == answer
