@@ -208,3 +208,109 @@ All site-level false-positive counts in the confusion table are zero: these are 
 | heldout/sufficient-only/0043 | sufficient only | candidate (association) | down_blocks.1.attentions.0.transformer_blocks.0.attn2.to_v: candidate (association) != sufficient only; down_blocks.1.resnets.0.conv1: candidate (association) != sufficient only; mid_block.attentions.0.transformer_blocks.0.attn1.to_v: candidate (association) != sufficient only; mid_block.attentions.0.transformer_blocks.0.attn2.to_out.0: candidate (association) != sufficient only; up_blocks.0.attentions.0.transformer_blocks.0.attn1.to_k: candidate (association) != sufficient only; up_blocks.0.attentions.0.transformer_blocks.0.attn2.to_k: candidate (association) != sufficient only; up_blocks.0.attentions.0.transformer_blocks.0.attn2.to_q: candidate (association) != sufficient only; up_blocks.1.attentions.0.transformer_blocks.0.attn1.to_q: candidate (association) != sufficient only; up_blocks.1.attentions.0.transformer_blocks.0.attn2.to_v: candidate (association) != sufficient only |
 | heldout/sufficient-only/0044 | sufficient only | sufficient only | down_blocks.1.attentions.0.transformer_blocks.0.attn1.to_out.0: candidate (association) != sufficient only; down_blocks.1.attentions.0.transformer_blocks.0.attn2.to_out.0: candidate (association) != sufficient only; mid_block.attentions.0.transformer_blocks.0.attn1.to_q: candidate (association) != sufficient only; mid_block.resnets.0.conv1: candidate (association) != sufficient only |
 | heldout/sufficient-only/0046 | sufficient only | candidate (association) | down_blocks.0.attentions.0.transformer_blocks.0.attn1.to_k: candidate (association) != sufficient only; down_blocks.1.attentions.0.transformer_blocks.0.attn2.to_q: candidate (association) != sufficient only; mid_block.attentions.0.transformer_blocks.0.attn2.to_out.0: candidate (association) != sufficient only; up_blocks.0.attentions.0.transformer_blocks.0.attn1.to_k: candidate (association) != sufficient only; up_blocks.0.attentions.0.transformer_blocks.0.attn1.to_q: candidate (association) != sufficient only; up_blocks.0.attentions.0.transformer_blocks.0.attn1.to_v: candidate (association) != sufficient only |
+
+## Run 2 (post-fix, #43 @ 4c87b8646e084cbcf64ad369ee6a63cf2cb3dd63) — instances already seen in Run 1
+
+Generated: 2026-12-17 04:19:05 UTC
+
+Run 2 reuses the same held-out seed and the same 900 instances as Run 1. Those instances were already seen in Run 1, so this is a post-fix rerun on seen instances, not a fresh blind sample. The Run 1 section above is unchanged. Frozen artifacts were not edited.
+
+| Provenance | Value |
+|---|---|
+| Fix merge commit (#43) | `4c87b8646e084cbcf64ad369ee6a63cf2cb3dd63` |
+| Held-out master seed | `7ec6b94b771e1692` |
+| Inspector source-tree SHA-256 | `d6384c228e3a6d534b9176e9555468127283841eb1939de754b3632aac4aae08` |
+| Receipts gzip SHA-256 | `674813d7147a66d4b0220fb6dd434a6d1f9d74ce44f8aeb5cbe3e3fd79f4ff7e` |
+| Answer key gzip SHA-256 | `9a27a6b4a9d4529232494c8dc2db7e8f6f76ca36675928980ded6dd6b32d8d45` |
+| Instances | 900 |
+| Runtime | 3844.657 s |
+
+`score.json` stays plain JSON; receipts and answer key are gzip-compressed.
+
+## Run 2 commands
+
+```sh
+C:\Users\shaik\diffinspect\.venv\Scripts\python.exe -m benchmarks.accuracy.m2b prepare --master-seed 7ec6b94b771e1692 --work-dir C:\Users\shaik\AppData\Local\Temp\diffinspect-m2b-run2-7ec6b94b771e1692
+C:\Users\shaik\diffinspect\.venv\Scripts\python.exe -m benchmarks.accuracy.m2b run --specs C:\Users\shaik\AppData\Local\Temp\diffinspect-m2b-run2-7ec6b94b771e1692\specs.json --results-dir benchmarks\accuracy\results\4c87b8646e084cbcf64ad369ee6a63cf2cb3dd63
+C:\Users\shaik\diffinspect\.venv\Scripts\python.exe -m benchmarks.accuracy.m2b_run2 --receipts benchmarks\accuracy\results\4c87b8646e084cbcf64ad369ee6a63cf2cb3dd63\receipts.json.gz --key benchmarks\accuracy\results\4c87b8646e084cbcf64ad369ee6a63cf2cb3dd63\answer_key.json.gz --run1-score benchmarks\accuracy\results\7ec6b94b771e1692f45d79332c9819c77c94c9f6\score.json --score-out benchmarks\accuracy\results\4c87b8646e084cbcf64ad369ee6a63cf2cb3dd63\score.json --out docs/accuracy.md
+```
+
+## Run 2 held-out counts
+
+| Scenario | Instances |
+|---|---:|
+| null | 300 |
+| decoy | 300 |
+| single-site | 50 |
+| distributed | 50 |
+| necessary-only | 50 |
+| sufficient-only | 50 |
+| underpowered | 50 |
+| uncalibrated-judge | 50 |
+
+## Run 2 per-scenario confusion
+
+| Scenario | n | Expected overall | Returned overall | Exact | Exact 95% CI | Site TP | FP | FN | Precision | Recall |
+|---|---:|---|---|---:|---|---:|---:|---:|---:|---:|
+| single-site | 50 | located (necessary+sufficient) | candidate (association)=2; located (necessary+sufficient)=30; necessary only=2; not found=9; sufficient only=7 | 30 | [0.462, 0.724] | 39 | 0 | 11 | 1.000 | 0.780 |
+| distributed | 50 | distributed (minimal set) | candidate (association)=2; distributed (minimal set)=32; necessary only=9; not found=7 | 32 | [0.501, 0.759] | 102 | 0 | 48 | 1.000 | 0.680 |
+| necessary-only | 50 | necessary only | candidate (association)=4; necessary only=34; not found=12 | 34 | [0.542, 0.792] | 200 | 0 | 256 | 1.000 | 0.439 |
+| sufficient-only | 50 | sufficient only | candidate (association)=14; sufficient only=36 | 36 | [0.583, 0.825] | 308 | 0 | 132 | 1.000 | 0.700 |
+| null | 300 | not found | not found=300 | 300 | [0.987, 1.000] | 0 | 0 | 0 | n/a | n/a |
+| decoy | 300 | not found | not found=300 | 300 | [0.987, 1.000] | 0 | 0 | 0 | n/a | n/a |
+| underpowered | 50 | candidate (association) | candidate (association)=50 | 50 | [0.929, 1.000] | 0 | 0 | 0 | n/a | n/a |
+| uncalibrated-judge | 50 | candidate (association) | candidate (association)=50 | 50 | [0.929, 1.000] | 0 | 0 | 0 | n/a | n/a |
+
+## Run 2 pre-registered criteria 1–6
+
+| Criterion | Result | Detail |
+|---|---|---|
+| 1_null_decoy_zero_positives | PASS | detections=0 cases=600 fp_upper_95=0.005 |
+| 2_near_threshold_descriptive | PASS | status=descriptive only; no pass threshold instances=88 |
+| 3_underpowered_never_positive | PASS | cases=50 |
+| 4_uncalibrated_never_causal | PASS | cases=50 |
+| 5_single_site_recall_precision | PASS | recall=1.0 precision=1.0 recall_ci95=(0.8864866068260312, 0.9999999999999999) precision_ci95=(0.8864866068260312, 0.9999999999999999) exact_matches={'hits': 29, 'total': 30, 'ci95': (0.8332960900859082, 0.9940914096183874)} |
+| 6_distributed_necessary_sufficient_exact | FAIL | distributed={'hits': 27, 'total': 30, 'ci95': (0.7437891742081593, 0.9654001112526658)} necessary-only={'hits': 4, 'total': 23, 'ci95': (0.06978653563062565, 0.3713764764022614)} sufficient-only={'hits': 29, 'total': 29, 'ci95': (0.8830302015002593, 1.0)} |
+
+Run 2 null/decoy false positives: **0/600**; rule-of-three 95% upper bound **0.0050**.
+
+## Run 2 single site — general band only (criterion 5)
+
+- Precision: 1.000 ([0.886, 1.000])
+- Recall: 1.000 ([0.886, 1.000])
+- Exact matches: 29/30 ([0.833, 0.994])
+
+## Run 2 near-threshold band — descriptive only (criterion 2)
+
+| Scenario | n | Exact matches | Exact 95% CI | Site recall | Recall 95% CI |
+|---|---:|---:|---|---:|---|
+| single-site | 20 | 1 | [0.009, 0.236] | 0.450 | [0.258, 0.658] |
+| distributed | 20 | 1 | [0.009, 0.236] | 0.283 | [0.185, 0.408] |
+| necessary-only | 27 | 3 | [0.039, 0.281] | 0.256 | [0.205, 0.315] |
+| sufficient-only | 21 | 1 | [0.008, 0.227] | 0.241 | [0.184, 0.310] |
+
+## Run 1 → Run 2 delta
+
+| Scenario | Exact R1 | Exact R2 | Δ exact | Recall R1 | Recall R2 | Δ recall | FP R1 | FP R2 | Δ FP |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| single-site | 31 | 30 | -1 | 0.780 | 0.780 | +0.000 | 0 | 0 | +0 |
+| distributed | 32 | 32 | +0 | 0.687 | 0.680 | -0.007 | 0 | 0 | +0 |
+| necessary-only | 34 | 34 | +0 | 0.465 | 0.439 | -0.026 | 0 | 0 | +0 |
+| sufficient-only | 36 | 36 | +0 | 0.700 | 0.700 | +0.000 | 0 | 0 | +0 |
+| null | 300 | 300 | +0 | n/a | n/a | n/a | 0 | 0 | +0 |
+| decoy | 300 | 300 | +0 | n/a | n/a | n/a | 0 | 0 | +0 |
+| underpowered | 50 | 50 | +0 | n/a | n/a | n/a | 0 | 0 | +0 |
+| uncalibrated-judge | 50 | 50 | +0 | n/a | n/a | n/a | 0 | 0 | +0 |
+
+## Run 2 failure diagnosis
+
+| Scenario | Mismatches (all) | Mismatches (general band) |
+|---|---:|---:|
+| single-site | 20 | 1 |
+| distributed | 22 | 3 |
+| necessary-only | 43 | 19 |
+| sufficient-only | 20 | 0 |
+| null | 0 | 0 |
+| decoy | 0 | 0 |
+| underpowered | 0 | 0 |
+| uncalibrated-judge | 0 | 0 |
