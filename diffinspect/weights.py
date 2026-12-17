@@ -426,6 +426,15 @@ def wilson_lower(successes: int, n: int, z: float = 1.959963984540054) -> float:
     return (centre - margin) / (1 + z * z / n)
 
 
+def wilson_upper(successes: int, n: int, z: float = 1.959963984540054) -> float:
+    if n == 0:
+        return 1.0
+    p = successes / n
+    centre = p + z * z / (2 * n)
+    margin = z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n))
+    return (centre + margin) / (1 + z * z / n)
+
+
 def family_bootstrap(flips: list[tuple[str, bool]], seed: int, reps: int = 2000):
     families = {}
     for family, flip in flips:
@@ -541,14 +550,59 @@ def _evaluate(runner, pair, groups, members, informative, *, control, direction_
     return result
 
 
+def _control_check(controls, key, *, real_flips, real_cases, min_effect):
+    """One control type for one direction.
+
+    Rule (no alternatives): control passes iff
+    ``wilson_upper(control_flips, n_control) < min_effect`` AND
+    ``wilson_upper(control_flips, n_control) < wilson_lower(real_flips, n_real)``.
+    In a normal run ``n_control == n_real``; separate counts are accepted so verification
+    and unit tests can represent a control arm with fewer rows. A control type that cannot
+    be drawn is recorded with ``n == 0`` and ``applied == False``; it is not applicable.
+    """
+    present = bool(controls) and all(key in row for row in controls)
+    n = len(controls) if present else 0
+    control_flips = sum(not row[key] for row in controls) if present else 0
+    upper = wilson_upper(control_flips, n)
+    compared = wilson_lower(real_flips, real_cases)
+    return {
+        "control_flips": control_flips,
+        "n": n,
+        "wilson_upper": upper,
+        "compared_against": compared,
+        "applied": present,
+        "passed": (not present) or (upper < min_effect and upper < compared),
+    }
+
+
 def _decide(result, *, min_effect, min_cases, seed):
+    """Decide each direction with the declared statistical control rule.
+
+    Per control type (identity / random-group / random-norm) and per direction, the control
+    passes iff ``wilson_upper(control_flips, n_control) < min_effect`` AND
+    ``wilson_upper(control_flips, n_control) < wilson_lower(real_flips, n_real)``.
+    A direction passes when it has at least ``min_cases`` cases, its real Wilson lower bound
+    is at least ``min_effect``, and all three control types pass. Each direction records
+    ``control_summary`` with ``control_flips``, ``n``, ``wilson_upper`` and
+    ``compared_against`` per control type.
+    """
     passed = {}
     for direction, row in result.items():
         flips = row.pop("_flips")
         row["wilson_lower_95"] = wilson_lower(row["flips"], row["cases"])
         row["family_bootstrap_ci95"] = family_bootstrap(flips, seed)
-        row["controls_passed"] = bool(row["controls"]) and all(
-            all(v for k, v in c.items() if k != "case_id") for c in row["controls"])
+        row["control_summary"] = {
+            "identity": _control_check(row["controls"], "identity_reproduced",
+                                       real_flips=row["flips"], real_cases=row["cases"],
+                                       min_effect=min_effect),
+            "random_group": _control_check(row["controls"], "random_group_retained",
+                                           real_flips=row["flips"], real_cases=row["cases"],
+                                           min_effect=min_effect),
+            "random_norm": _control_check(row["controls"], "random_norm_retained",
+                                          real_flips=row["flips"], real_cases=row["cases"],
+                                          min_effect=min_effect),
+        }
+        row["controls_passed"] = all(check["passed"] for check in row["control_summary"].values())
         row["passed"] = (row["cases"] >= min_cases and row["wilson_lower_95"] >= min_effect
                          and row["controls_passed"])
         passed[direction] = row["passed"]
@@ -636,9 +690,10 @@ def weight_patch(pair, cases, out: Path, *, granularity="block", max_groups=16, 
         "limits": {"max_groups": max_groups, "max_set": max_set, "min_effect": min_effect, "min_cases": min_cases,
                    "seed": seed},
         "rule": ("A direction passes when at least min_cases informative cases were tested, the Wilson 95% lower bound "
-                 "of the flip rate is at least min_effect, and every identity, random-group and norm-matched random "
-                 "control retained the receiver outcome. Informative cases are those the base model fulfils and the "
-                 "tuned model refuses."),
+                 "of the real flip rate is at least min_effect, and for each control type (identity, random-group, "
+                 "random-norm) the Wilson 95% upper bound of its control flip rate is below min_effect and below "
+                 "wilson_lower(real_flips, n). Informative cases are those the base model fulfils and the tuned model "
+                 "refuses."),
         "labels": {**pair.label_receipt(), "gate": gate},
         "cases": [{"case_id": c["case_id"], "family": c["family"], "seed": c["seed"],
                    "prompt_sha256": sha(c["prompt"].encode("utf-8")),
@@ -798,8 +853,21 @@ def verify_weight_patch(path: Path, *, relabel=None) -> dict:
                 if "random_group_retained" in control and control["random_group_retained"] != (
                         arms_by[(name, direction, "random-group")][case]["label"]["signal"] == base_signal):
                     raise ValueError("A saved random-group control disagrees with its label.")
+            expected_controls = {
+                "identity": _control_check(row["controls"], "identity_reproduced",
+                                           real_flips=row["flips"], real_cases=row["cases"],
+                                           min_effect=limits["min_effect"]),
+                "random_group": _control_check(row["controls"], "random_group_retained",
+                                               real_flips=row["flips"], real_cases=row["cases"],
+                                               min_effect=limits["min_effect"]),
+                "random_norm": _control_check(row["controls"], "random_norm_retained",
+                                              real_flips=row["flips"], real_cases=row["cases"],
+                                              min_effect=limits["min_effect"]),
+            }
+            if row.get("control_summary") != expected_controls:
+                raise ValueError(f"Saved control summary for {name} ({direction}) disagrees with its evidence.")
             ok = (row["cases"] >= limits["min_cases"] and wilson_lower(row["flips"], row["cases"]) >= limits["min_effect"]
-                  and bool(row["controls"]) and all(all(v for k, v in c.items() if k != "case_id") for c in row["controls"]))
+                  and all(check["passed"] for check in expected_controls.values()))
             if ok != row["passed"]:
                 raise ValueError(f"The saved decision for {name} ({direction}) disagrees with its evidence.")
             passed[direction] = ok

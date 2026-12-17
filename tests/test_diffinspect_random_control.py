@@ -109,6 +109,8 @@ def test_non_specific_site_stays_candidate_when_random_write_breaks_refusal(tmp_
     assert site_result["status"] == claims.CANDIDATE
     assert any(not control["random_norm_retained"] for control in site_result["necessary"]["controls"])
     assert any(not control["random_norm_retained"] for control in site_result["sufficient"]["controls"])
+    check = site_result["necessary"]["control_summary"]["random_norm"]
+    assert check["control_flips"] == 30 and check["n"] == 30 and check["passed"] is False
 
 
 def test_distributed_set_survives_fix(tmp_path):
