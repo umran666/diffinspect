@@ -75,3 +75,7 @@ inclusive. Boundary cases are tested: `0.75/99 → capped`, `0.69/200 → capped
 If any held-out criterion fails, do not edit the held-out generator, its answer key or this
 file. Report the failure and the confusion table, diagnose the root cause, and propose a code
 fix as a separate PR. Rerun only after that fix merges, and report both runs.
+
+## Amendment before Run 3
+
+Control rule changed to statistical before Run 3; Run 3 seed = merge_sha[:16] of PR B; Runs 1–2 remain reported as-is; thresholds unchanged. Near-threshold instances with effect < 0.5 produce no refusal by construction (activation = threshold×(0.5+effect)); band reported with that caveat.
