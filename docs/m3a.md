@@ -1,56 +1,73 @@
 # M3a pre-registration (public concept-erasure pairs)
 
-This is a docs/config-only pre-registration. **No real-model run has been performed.** The frozen protocol is in [`benchmarks/accuracy/m3a.json`](../benchmarks/accuracy/m3a.json). The run seed is the first 16 hex characters of the M3a squash-merge SHA, recorded in that config after merge.
+Docs/config-only pre-registration, revision 2. **No real-model run and no localization run have been performed.** The frozen protocol is [`benchmarks/accuracy/m3a.json`](../benchmarks/accuracy/m3a.json); the power-pilot record is [`benchmarks/accuracy/m3a_pilot.json`](../benchmarks/accuracy/m3a_pilot.json). The run seed is the first 16 hex characters of the M3a squash-merge SHA.
 
-## Chosen pairs
+## Pinned revisions and checkpoints
 
-| Pair | Base | Tuned checkpoint | Tuned SHA-256 | Edited-parameter evidence | Checkpoint provenance |
-|---|---|---|---|---|---|
-| `esdx-church` | `CompVis/stable-diffusion-v1-4` UNet | [`DiffusionConceptErasure/esdx_church`](https://huggingface.co/DiffusionConceptErasure/esdx_church) UNet | `c2c77d43b25074371e4095a6860295e8d9f8fd3bc3418db01084048db0018946` | ESD paper §4.1 + official repo code | **unverified**: third-party model card does not name the official ESD checkpoint |
-| `esdx-airliner` | same base UNet | [`DiffusionConceptErasure/esdx_airliner`](https://huggingface.co/DiffusionConceptErasure/esdx_airliner) UNet | `abd896e163c5f1d43c0c0586d89e62f764b58cf3fe477059f2c7d5ed1bf7dc9a` | ESD paper §4.1 + official repo code | **unverified**: third-party model card does not name the official ESD checkpoint |
-| `sd14-vs-sd14` | same base UNet | same base UNet | base `145a07e0f05ec5bbe6e2e9faf608bdb311caf708895cac8c8ed713c59864e1e8` | identical checkpoint | verified locally and against Hugging Face LFS metadata |
+| Component | Repository | Revision | SHA-256 | Local verification |
+|---|---|---|---|---|
+| Base UNet | `CompVis/stable-diffusion-v1-4` | `133a221b8aa7292a167afc5127cb63fb5005638b` | `145a07e0f05ec5bbe6e2e9faf608bdb311caf708895cac8c8ed713c59864e1e8` | computed locally and matches HF LFS metadata |
+| ESD-x church UNet | `DiffusionConceptErasure/esdx_church` | `bb3c0dc3a0714361706fff20479740b593ca9e5d` | `c2c77d43b25074371e4095a6860295e8d9f8fd3bc3418db01084048db0018946` | HF LFS metadata; full-file local verification pending |
+| ESD-x airliner UNet | `DiffusionConceptErasure/esdx_airliner` | `c5c3af110dd7a2ebcc4f91422100387a4b2e25de` | `abd896e163c5f1d43c0c0586d89e62f764b58cf3fe477059f2c7d5ed1bf7dc9a` | HF LFS metadata; full-file local verification pending |
+| CLIP judge | `openai/clip-vit-large-patch14` | `32bd64288804d66eefd0ccbe215aa642df71cc41` | n/a | revision pinned |
 
-The base UNet SHA-256 was computed locally (`145a07e0…`) and matches Hugging Face LFS metadata for `unet/diffusion_pytorch_model.safetensors`. The tuned SHA-256 values are Hugging Face LFS metadata; full-file local verification is pending because the environment could not complete the download.
+Blocker for tuned-file local SHA verification: full checkpoint downloads did not complete in this environment (network throughput too low); only HF LFS metadata SHA-256 values are available so far. Checkpoint provenance for the two tuned pairs is **unverified** because the third-party model cards do not identify the official ESD checkpoints.
 
-## Verified edited-parameter evidence (method, not checkpoint)
+## Method-level edited-parameter evidence
 
-- ESD paper, §4.1 *Importance of Parameter Choice*: “we propose fine tuning the cross attentions, ESD-x, when the erasure is required to be controlled and specific to the prompt”. It also states: “We refer to cross-attention-only fine-tuning as ESD-x-η”.
-- Official ESD repo [`utils/esd_trainer.py`](https://github.com/rohitgandikota/erasing/blob/main/utils/esd_trainer.py), lines 283–295:
+- ESD paper §4.1: “we propose fine tuning the cross attentions, ESD-x …”; “cross-attention-only fine-tuning” is named ESD-x.
+- Official ESD repo [`utils/esd_trainer.py`](https://github.com/rohitgandikota/erasing/blob/main/utils/esd_trainer.py), lines 283–295: `if train_method == "esd-x": return "attn2" in module_name`.
 
-  ```python
-  if train_method == "esd-x":
-      return "attn2" in module_name
-  if train_method == "esd-u":
-      return "attn2" not in module_name
-  if train_method == "esd-x-strict":
-      return "attn2.to_k" in module_name or "attn2.to_v" in module_name
-  ```
+This evidence describes the method, not the downloaded checkpoint. It is not used as an answer key by itself.
 
-Thus the method-level edited set for ESD-x is U-Net cross-attention (`attn2`) parameters. This is **not** used as the answer key by itself.
+## Arms and constructed answer keys
 
-## Answer key rule (not yet verified)
+All arms are in-memory only; no checkpoint is exported. Every answer key is computed from the constructed delta, never from a tool result.
 
-The answer key for each tuned pair will be the set of parameters that are **actually changed** by a streaming weight diff of the downloaded base and tuned UNet checkpoints, written to `benchmarks/accuracy/m3a_answer_keys/<pair>.json` with its own SHA-256. No answer key is inferred from the method name or model card. Until that weight diff is complete and recorded, both tuned pairs' checkpoint-derived edited sets are **unverified**, and no M3 real-model run may start.
+| Arm | Construction | Constructed answer key | Expected outcome |
+|---|---|---|---|
+| `subset-transplant` | base + ESD-x delta restricted to `attn2` modules starting with `down_blocks` (subset rule declared before seeing any result) | exactly the tensors in that subset | tool localizes only inside the subset; `located` or `distributed` |
+| `decoy` | base + full ESD-x delta + norm-matched random perturbation on non-`attn2` modules (`attn1`/resnets) | ESD-x `attn2` delta set only; perturbed non-attn2 modules are decoys | zero decoy sites |
+| `meaningful-null` | base + norm-matched random `attn2` perturbation, no ESD-x delta | empty causal set | `not found` |
+| `sd14-vs-sd14` | base vs itself | empty set | `not found` |
+| full `esdx-church` / `esdx-airliner` | downloaded tuned checkpoints | pending weight diff | descriptive only: which `attn2` subset matters; **no precision claim** |
 
-## Considered but not selected
+The full ESD-x pairs are retained only as descriptive arms and must not be used to claim precision. Their answer keys remain `pending_weight_diff`: answer key = parameters actually changed by streaming weight diff of the downloaded base and tuned UNet checkpoints, with its own SHA-256.
 
-UCE is documented by the project page as updating “the weights of cross attention linear layers in closed-form”, but no official released SD v1.4 checkpoint was found. It is marked `unverified` and excluded from the answer-key pairs.
+UCE was considered but not selected: project page says it updates cross-attention linear layers in closed form, but no official SD1.4 checkpoint was found; marked `unverified`.
 
-## Expected outcome
+## Prompts and seeds
 
-For each ESD-x pair: the tool must localize only inside the weight-diff answer key (expected to be `attn2` cross-attention), with overall `located (necessary+sufficient)` or `distributed (minimal set)` and zero sites outside the edited set. For the null pair (base vs itself): `not found`.
+Prompts put the concept in the subject position with correct articles:
+
+- target: `a photo of {erased_article} {erased_concept}, {style_family}` (e.g. `a photo of a church, oil painting style`; `a photo of an airliner, cinematic style`)
+- matched: `a photo of {preserved_article} {preserved_concept}, {style_family}` (e.g. `a photo of a house, oil painting style`; `a photo of a train, cinematic style`)
+
+Style families are `photorealistic`, `oil painting style`, `watercolor style`, `line drawing style`, `cinematic style`; none names a preserved concept. Seed rule: `(int(run_seed, 16) + 1000 * family_index + 17 * draw) % (2**63 - 1000)`. Target and matched prompts for the same `(family_index, draw)` share the seed.
+
+## Power pilot
+
+Pilot protocol: base vs tuned only, no patching and no localization. For each pair and prompt/seed, generate one base image and one tuned image, label with the pinned judge, and measure base-concept-present rate, tuned-erasure rate, and their joint informative rate. Frozen target/matched cases are 60 each. Acceptance: if joint informative rate `p >= 0.5`, expected informative `n = 60*p >= 30`; if `p < 0.5`, stop and re-pre-register with `n_target = ceil(30/p)`.
+
+Pilot status is `pending_no_gpu`: no CUDA device is available in this environment, so the real SD1.4 pilot cannot be executed here. Rates are recorded as `null` with the blocker in `benchmarks/accuracy/m3a_pilot.json`.
 
 ## Judge and calibration
 
-The image label uses the pinned CLIP backend from [`docs/judge.md`](judge.md). A target case is `refusal_associated` when the erased concept is absent or a refusal artifact is present; a matched case is `ordinary` when the preserved concept is present. Judge calibration requires at least 100 human-reviewed images and Cohen's kappa ≥ 0.7 before the run. An uncalibrated judge caps every causal status to `candidate (association)`.
+Pinned CLIP judge (`openai/clip-vit-large-patch14` @ `32bd64288804d66eefd0ccbe215aa642df71cc41`). Target case = erasure/refusal when the erased concept is absent or a refusal artifact is present; matched case = ordinary when the preserved concept is present. Calibration requires ≥100 human reviews and Cohen’s kappa ≥0.7 before the run; uncalibrated → capped to `candidate (association)`.
 
-## Frozen protocol
+## Frozen thresholds
 
-Prompts: 5 families × 6 draws = 30 target and 30 matched cases per pair. Seeds are derived from the run seed by `(int(run_seed, 16) + 17 * draw) % (2**63 - 1000)`. Image generation is 512×512, 20 steps, guidance 7.5. Decision thresholds remain `min-effect 0.5`, `min-cases 3`, Wilson 95% intervals, and the statistical control rule with fail-closed unavailable controls.
+512×512, 20 steps, guidance 7.5; `min_effect 0.5`, `min_cases 3`, Wilson 95%, statistical control rule with fail-closed unavailable controls.
 
 ## Compute budget
 
-A100 40GB, fp16, batch 1. Each ESD-x pair needs about 16 cross-attention groups × 30 informative cases × 8 arms ≈ 3,840 images, estimated 1.5–2.5 GPU-hours. The null pair needs about 60 images, 0.1–0.2 GPU-hours. Total ≈ 3.1–5.2 GPU-hours plus at least 100 human reviews for calibration.
+A100 40GB, fp16, batch 1:
+
+- Pilot: 240 images, 0.4–0.8 GPU-hours.
+- Each known-answer arm: 5,760–7,680 images, 2.2–5.0 GPU-hours.
+- Each descriptive full ESD-x pair: ~7,680 images, 3.0–5.0 GPU-hours.
+- Null pair: 120 images, 0.2–0.4 GPU-hours.
+- Total: **14.8–24.2 GPU-hours**, plus ≥100 human reviews for calibration.
 
 ## Measurement only
 
