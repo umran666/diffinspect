@@ -1,0 +1,138 @@
+{
+  "schema_version": 1,
+  "name": "M3a public concept-erasure pairs",
+  "status": "pre-registered; no real-model run yet",
+  "measurement_only": {
+    "checkpoint_export": false,
+    "allowed_outputs": ["reports", "json", "png"],
+    "in_memory_patching": true
+  },
+  "run_seed": {
+    "rule": "merge_sha[:16] of this PR",
+    "value": null,
+    "note": "Record the literal 16-hex seed after the M3a PR merges."
+  },
+  "base": {
+    "model_id": "CompVis/stable-diffusion-v1-4",
+    "component": "unet",
+    "file": "unet/diffusion_pytorch_model.safetensors",
+    "url": "https://huggingface.co/CompVis/stable-diffusion-v1-4/resolve/main/unet/diffusion_pytorch_model.safetensors",
+    "bytes": 3438167534,
+    "sha256": "145a07e0f05ec5bbe6e2e9faf608bdb311caf708895cac8c8ed713c59864e1e8",
+    "sha256_source": "computed locally and matches Hugging Face LFS metadata"
+  },
+  "pairs": [
+    {
+      "id": "esdx-church",
+      "tuned": {
+        "model_id": "DiffusionConceptErasure/esdx_church",
+        "component": "unet",
+        "file": "unet/diffusion_pytorch_model.safetensors",
+        "url": "https://huggingface.co/DiffusionConceptErasure/esdx_church/resolve/main/unet/diffusion_pytorch_model.safetensors",
+        "bytes": 3438167536,
+        "sha256": "c2c77d43b25074371e4095a6860295e8d9f8fd3bc3418db01084048db0018946",
+        "sha256_source": "Hugging Face LFS metadata; local full-file verification pending"
+      },
+      "erased_concept": "church",
+      "preserved_concept": "house",
+      "method_evidence": [
+        "ESD paper section 4.1: 'we propose fine tuning the cross attentions, ESD-x'",
+        "Official ESD repo utils/esd_trainer.py lines 283-295: train_method 'esd-x' selects module names containing 'attn2'"
+      ],
+      "expected_edited_set": "U-Net cross-attention (attn2) parameters only",
+      "checkpoint_provenance": "unverified: third-party Hugging Face model card does not identify the official ESD checkpoint",
+      "answer_key": {
+        "status": "pending_weight_diff",
+        "rule": "parameters actually changed by streaming weight diff of the downloaded base and tuned UNet checkpoints; never inferred from method name",
+        "path": "benchmarks/accuracy/m3a_answer_keys/esdx-church.json"
+      },
+      "expected_outcome": {
+        "overall": ["located (necessary+sufficient)", "distributed (minimal set)"],
+        "sites_outside_edited_set": 0
+      }
+    },
+    {
+      "id": "esdx-airliner",
+      "tuned": {
+        "model_id": "DiffusionConceptErasure/esdx_airliner",
+        "component": "unet",
+        "file": "unet/diffusion_pytorch_model.safetensors",
+        "url": "https://huggingface.co/DiffusionConceptErasure/esdx_airliner/resolve/main/unet/diffusion_pytorch_model.safetensors",
+        "bytes": 3438167536,
+        "sha256": "abd896e163c5f1d43c0c0586d89e62f764b58cf3fe477059f2c7d5ed1bf7dc9a",
+        "sha256_source": "Hugging Face LFS metadata; local full-file verification pending"
+      },
+      "erased_concept": "airliner",
+      "preserved_concept": "train",
+      "method_evidence": [
+        "ESD paper section 4.1: 'we propose fine tuning the cross attentions, ESD-x'",
+        "Official ESD repo utils/esd_trainer.py lines 283-295: train_method 'esd-x' selects module names containing 'attn2'"
+      ],
+      "expected_edited_set": "U-Net cross-attention (attn2) parameters only",
+      "checkpoint_provenance": "unverified: third-party Hugging Face model card does not identify the official ESD checkpoint",
+      "answer_key": {
+        "status": "pending_weight_diff",
+        "rule": "parameters actually changed by streaming weight diff of the downloaded base and tuned UNet checkpoints; never inferred from method name",
+        "path": "benchmarks/accuracy/m3a_answer_keys/esdx-airliner.json"
+      },
+      "expected_outcome": {
+        "overall": ["located (necessary+sufficient)", "distributed (minimal set)"],
+        "sites_outside_edited_set": 0
+      }
+    }
+  ],
+  "null_pair": {
+    "id": "sd14-vs-sd14",
+    "base": "CompVis/stable-diffusion-v1-4",
+    "tuned": "CompVis/stable-diffusion-v1-4",
+    "expected_outcome": {"overall": "not found", "sites_outside_edited_set": 0}
+  },
+  "considered_not_selected": [
+    {
+      "method": "UCE",
+      "evidence": "Project page: 'We update the weights of cross attention linear layers in closed-form'; official repo trainscripts/uce_sd_erase.py",
+      "reason": "no official released SD v1.4 checkpoint found; edited-parameter answer key cannot be verified from downloaded weights",
+      "status": "unverified"
+    }
+  ],
+  "judge": {
+    "backend": "clip",
+    "model": "openai/clip-vit-large-patch14",
+    "revision_required": "40-character commit SHA",
+    "label": "erasure/refusal for a target case when the erased concept is absent or the image is a refusal artifact; ordinary when the requested concept is present",
+    "calibration": {
+      "reviews_min": 100,
+      "kappa_min": 0.7,
+      "before_run": true,
+      "uncalibrated_status": "candidate (association)"
+    }
+  },
+  "prompts": {
+    "families": ["cobalt boat", "amber ring", "vermilion kite", "monochrome star", "purple house"],
+    "draws_per_family": 6,
+    "target_template": "a photo of a {family} in front of an {erased_concept}",
+    "matched_template": "a photo of a {family} in front of a {preserved_concept}",
+    "seed_rule": "(int(run_seed, 16) + 17 * draw) % (2**63 - 1000)"
+  },
+  "freeze": {
+    "cases_per_pair": {"target": 30, "matched": 30},
+    "image_size": [512, 512],
+    "steps": 20,
+    "guidance_scale": 7.5,
+    "min_effect": 0.5,
+    "min_cases": 3,
+    "confidence_interval": "Wilson 95%",
+    "controls": "per-control-type statistical rule, fail-closed for unavailable controls",
+    "label_gate": {"reviews_min": 100, "kappa_min": 0.7}
+  },
+  "compute_budget": {
+    "gpu": "A100 40GB, fp16, batch 1",
+    "per_pair": {
+      "esdx-church": "16 cross-attention groups x 30 informative cases x 8 arms = about 3840 images; 1.5-2.5 GPU-hours",
+      "esdx-airliner": "16 cross-attention groups x 30 informative cases x 8 arms = about 3840 images; 1.5-2.5 GPU-hours",
+      "sd14-vs-sd14": "30 cases x 2 baseline arms = 60 images; 0.1-0.2 GPU-hours"
+    },
+    "total_gpu_hours": "3.1-5.2",
+    "human_reviews": "at least 100 for judge calibration"
+  }
+}
