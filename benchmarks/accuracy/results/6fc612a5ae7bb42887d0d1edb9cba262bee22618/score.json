@@ -1,0 +1,710 @@
+{
+  "all_passed": false,
+  "answer_key_gz_sha256": "e0a20276e2b0678e3720dbf82f5a16c4c93b3e4ba8a23c290379794635d0ae1f",
+  "confusion": [
+    {
+      "exact": 35,
+      "exact_ci": [
+        0.562496495355466,
+        0.8089644649911906
+      ],
+      "expected": "located (necessary+sufficient)",
+      "fn": 13,
+      "fp": 0,
+      "precision": 1.0,
+      "precision_ci": [
+        0.9059421741627975,
+        1.0
+      ],
+      "recall": 0.74,
+      "recall_ci": [
+        0.6044684273515117,
+        0.8412847250644762
+      ],
+      "returned": "candidate (association)=5; located (necessary+sufficient)=35; necessary only=2; not found=8",
+      "scenario": "single-site",
+      "total": 50,
+      "tp": 37
+    },
+    {
+      "exact": 38,
+      "exact_ci": [
+        0.6258731624205708,
+        0.8570260860300828
+      ],
+      "expected": "distributed (minimal set)",
+      "fn": 43,
+      "fp": 0,
+      "precision": 1.0,
+      "precision_ci": [
+        0.9653427619812514,
+        1.0
+      ],
+      "recall": 0.7133333333333334,
+      "recall_ci": [
+        0.6363508226083401,
+        0.7796618731279474
+      ],
+      "returned": "candidate (association)=1; distributed (minimal set)=38; necessary only=4; not found=7",
+      "scenario": "distributed",
+      "total": 50,
+      "tp": 107
+    },
+    {
+      "exact": 34,
+      "exact_ci": [
+        0.5418970269185592,
+        0.7924178373934316
+      ],
+      "expected": "necessary only",
+      "fn": 173,
+      "fp": 0,
+      "precision": 1.0,
+      "precision_ci": [
+        0.9875617126166847,
+        1.0
+      ],
+      "recall": 0.6380753138075314,
+      "recall_ci": [
+        0.5940521189756098,
+        0.6798969104895376
+      ],
+      "returned": "candidate (association)=3; necessary only=34; not found=13",
+      "scenario": "necessary-only",
+      "total": 50,
+      "tp": 305
+    },
+    {
+      "exact": 38,
+      "exact_ci": [
+        0.6258731624205708,
+        0.8570260860300828
+      ],
+      "expected": "sufficient only",
+      "fn": 125,
+      "fp": 0,
+      "precision": 1.0,
+      "precision_ci": [
+        0.9873570287754538,
+        0.9999999999999998
+      ],
+      "recall": 0.7058823529411765,
+      "recall_ci": [
+        0.6608739590474573,
+        0.7472022574667918
+      ],
+      "returned": "candidate (association)=12; sufficient only=38",
+      "scenario": "sufficient-only",
+      "total": 50,
+      "tp": 300
+    },
+    {
+      "exact": 300,
+      "exact_ci": [
+        0.9873570287754538,
+        0.9999999999999998
+      ],
+      "expected": "not found",
+      "fn": 0,
+      "fp": 0,
+      "precision": null,
+      "precision_ci": [
+        0.0,
+        0.0
+      ],
+      "recall": null,
+      "recall_ci": [
+        0.0,
+        0.0
+      ],
+      "returned": "not found=300",
+      "scenario": "null",
+      "total": 300,
+      "tp": 0
+    },
+    {
+      "exact": 300,
+      "exact_ci": [
+        0.9873570287754538,
+        0.9999999999999998
+      ],
+      "expected": "not found",
+      "fn": 0,
+      "fp": 0,
+      "precision": null,
+      "precision_ci": [
+        0.0,
+        0.0
+      ],
+      "recall": null,
+      "recall_ci": [
+        0.0,
+        0.0
+      ],
+      "returned": "not found=300",
+      "scenario": "decoy",
+      "total": 300,
+      "tp": 0
+    },
+    {
+      "exact": 50,
+      "exact_ci": [
+        0.9286524008666414,
+        1.0
+      ],
+      "expected": "candidate (association)",
+      "fn": 0,
+      "fp": 0,
+      "precision": null,
+      "precision_ci": [
+        0.0,
+        0.0
+      ],
+      "recall": null,
+      "recall_ci": [
+        0.0,
+        0.0
+      ],
+      "returned": "candidate (association)=50",
+      "scenario": "underpowered",
+      "total": 50,
+      "tp": 0
+    },
+    {
+      "exact": 50,
+      "exact_ci": [
+        0.9286524008666414,
+        1.0
+      ],
+      "expected": "candidate (association)",
+      "fn": 0,
+      "fp": 0,
+      "precision": null,
+      "precision_ci": [
+        0.0,
+        0.0
+      ],
+      "recall": null,
+      "recall_ci": [
+        0.0,
+        0.0
+      ],
+      "returned": "candidate (association)=50",
+      "scenario": "uncalibrated-judge",
+      "total": 50,
+      "tp": 0
+    }
+  ],
+  "control_unavailable": {
+    "decoy": {
+      "sets": 0,
+      "sites": 0
+    },
+    "distributed": {
+      "sets": 0,
+      "sites": 0
+    },
+    "necessary-only": {
+      "sets": 0,
+      "sites": 0
+    },
+    "null": {
+      "sets": 0,
+      "sites": 0
+    },
+    "single-site": {
+      "sets": 0,
+      "sites": 0
+    },
+    "sufficient-only": {
+      "sets": 0,
+      "sites": 0
+    },
+    "uncalibrated-judge": {
+      "sets": 0,
+      "sites": 0
+    },
+    "underpowered": {
+      "sets": 0,
+      "sites": 0
+    }
+  },
+  "criteria": {
+    "1_null_decoy_zero_positives": {
+      "cases": 600,
+      "detections": 0,
+      "fp_upper_95": 0.005,
+      "passed": true
+    },
+    "2_near_threshold_descriptive": {
+      "instances": 78,
+      "passed": true,
+      "status": "descriptive only; no pass threshold"
+    },
+    "3_underpowered_never_positive": {
+      "cases": 50,
+      "passed": true
+    },
+    "4_uncalibrated_never_causal": {
+      "cases": 50,
+      "passed": true
+    },
+    "5_single_site_recall_precision": {
+      "exact_matches": {
+        "ci95": [
+          0.8830302015002593,
+          1.0
+        ],
+        "hits": 29,
+        "total": 29
+      },
+      "passed": true,
+      "precision": 1.0,
+      "precision_ci95": [
+        0.8830302015002593,
+        1.0
+      ],
+      "recall": 1.0,
+      "recall_ci95": [
+        0.8830302015002593,
+        1.0
+      ]
+    },
+    "6_distributed_necessary_sufficient_exact": {
+      "distributed": {
+        "ci95": [
+          0.6224835500784931,
+          0.8932397846697919
+        ],
+        "hits": 26,
+        "total": 33
+      },
+      "necessary-only": {
+        "ci95": [
+          0.5664432968100104,
+          0.8732350508070668
+        ],
+        "hits": 21,
+        "total": 28
+      },
+      "passed": false,
+      "sufficient-only": {
+        "ci95": [
+          0.8928208017449293,
+          1.0
+        ],
+        "hits": 32,
+        "total": 32
+      }
+    }
+  },
+  "delta": [
+    {
+      "exact": [
+        31,
+        30,
+        35
+      ],
+      "exact_delta_23": 5,
+      "fp": [
+        0,
+        0,
+        0
+      ],
+      "fp_delta_23": 0,
+      "recall": [
+        0.78,
+        0.78,
+        0.74
+      ],
+      "recall_delta_23": "-0.040",
+      "scenario": "single-site"
+    },
+    {
+      "exact": [
+        32,
+        32,
+        38
+      ],
+      "exact_delta_23": 6,
+      "fp": [
+        0,
+        0,
+        0
+      ],
+      "fp_delta_23": 0,
+      "recall": [
+        0.6866666666666666,
+        0.68,
+        0.7133333333333334
+      ],
+      "recall_delta_23": "+0.033",
+      "scenario": "distributed"
+    },
+    {
+      "exact": [
+        34,
+        34,
+        34
+      ],
+      "exact_delta_23": 0,
+      "fp": [
+        0,
+        0,
+        0
+      ],
+      "fp_delta_23": 0,
+      "recall": [
+        0.4649122807017544,
+        0.43859649122807015,
+        0.6380753138075314
+      ],
+      "recall_delta_23": "+0.199",
+      "scenario": "necessary-only"
+    },
+    {
+      "exact": [
+        36,
+        36,
+        38
+      ],
+      "exact_delta_23": 2,
+      "fp": [
+        0,
+        0,
+        0
+      ],
+      "fp_delta_23": 0,
+      "recall": [
+        0.7,
+        0.7,
+        0.7058823529411765
+      ],
+      "recall_delta_23": "+0.006",
+      "scenario": "sufficient-only"
+    },
+    {
+      "exact": [
+        300,
+        300,
+        300
+      ],
+      "exact_delta_23": 0,
+      "fp": [
+        0,
+        0,
+        0
+      ],
+      "fp_delta_23": 0,
+      "recall": [
+        null,
+        null,
+        null
+      ],
+      "recall_delta_23": "n/a",
+      "scenario": "null"
+    },
+    {
+      "exact": [
+        300,
+        300,
+        300
+      ],
+      "exact_delta_23": 0,
+      "fp": [
+        0,
+        0,
+        0
+      ],
+      "fp_delta_23": 0,
+      "recall": [
+        null,
+        null,
+        null
+      ],
+      "recall_delta_23": "n/a",
+      "scenario": "decoy"
+    },
+    {
+      "exact": [
+        50,
+        50,
+        50
+      ],
+      "exact_delta_23": 0,
+      "fp": [
+        0,
+        0,
+        0
+      ],
+      "fp_delta_23": 0,
+      "recall": [
+        null,
+        null,
+        null
+      ],
+      "recall_delta_23": "n/a",
+      "scenario": "underpowered"
+    },
+    {
+      "exact": [
+        50,
+        50,
+        50
+      ],
+      "exact_delta_23": 0,
+      "fp": [
+        0,
+        0,
+        0
+      ],
+      "fp_delta_23": 0,
+      "recall": [
+        null,
+        null,
+        null
+      ],
+      "recall_delta_23": "n/a",
+      "scenario": "uncalibrated-judge"
+    }
+  ],
+  "diagnosis": {
+    "general_band_mismatches": {
+      "decoy": 0,
+      "distributed": 7,
+      "necessary-only": 7,
+      "null": 0,
+      "single-site": 0,
+      "sufficient-only": 0,
+      "uncalibrated-judge": 0,
+      "underpowered": 0
+    },
+    "mismatches": {
+      "decoy": 0,
+      "distributed": 20,
+      "necessary-only": 24,
+      "null": 0,
+      "single-site": 15,
+      "sufficient-only": 18,
+      "uncalibrated-judge": 0,
+      "underpowered": 0
+    },
+    "necessary_only_general_site_statuses": {
+      "candidate (association)": 46,
+      "necessary only": 228
+    }
+  },
+  "git_head_at_run": "6fc612a5ae7bb42887d0d1edb9cba262bee22618",
+  "instance_count": 900,
+  "master_seed": "6fc612a5ae7bb428",
+  "near_only_site_counts": {
+    "decoy": {
+      "fn": 0,
+      "fp": 0,
+      "precision": null,
+      "precision_ci95": [
+        0.0,
+        0.0
+      ],
+      "recall": null,
+      "recall_ci95": [
+        0.0,
+        0.0
+      ],
+      "tp": 0
+    },
+    "distributed": {
+      "fn": 26,
+      "fp": 0,
+      "precision": 1.0,
+      "precision_ci95": [
+        0.8668077490609515,
+        0.9999999999999999
+      ],
+      "recall": 0.49019607843137253,
+      "recall_ci95": [
+        0.35857485894370744,
+        0.623190761054303
+      ],
+      "tp": 25
+    },
+    "necessary-only": {
+      "fn": 127,
+      "fp": 0,
+      "precision": 1.0,
+      "precision_ci95": [
+        0.9524815747175658,
+        0.9999999999999999
+      ],
+      "recall": 0.37745098039215685,
+      "recall_ci95": [
+        0.3137750272326,
+        0.44565699232835176
+      ],
+      "tp": 77
+    },
+    "null": {
+      "fn": 0,
+      "fp": 0,
+      "precision": null,
+      "precision_ci95": [
+        0.0,
+        0.0
+      ],
+      "recall": null,
+      "recall_ci95": [
+        0.0,
+        0.0
+      ],
+      "tp": 0
+    },
+    "single-site": {
+      "fn": 13,
+      "fp": 0,
+      "precision": 1.0,
+      "precision_ci95": [
+        0.6755924351161198,
+        1.0
+      ],
+      "recall": 0.38095238095238093,
+      "recall_ci95": [
+        0.20751011368564493,
+        0.5912134622488425
+      ],
+      "tp": 8
+    },
+    "sufficient-only": {
+      "fn": 125,
+      "fp": 0,
+      "precision": 1.0,
+      "precision_ci95": [
+        0.8620237953250198,
+        1.0
+      ],
+      "recall": 0.1610738255033557,
+      "recall_ci95": [
+        0.11069535908761194,
+        0.22848917383098508
+      ],
+      "tp": 24
+    },
+    "uncalibrated-judge": {
+      "fn": 0,
+      "fp": 0,
+      "precision": null,
+      "precision_ci95": [
+        0.0,
+        0.0
+      ],
+      "recall": null,
+      "recall_ci95": [
+        0.0,
+        0.0
+      ],
+      "tp": 0
+    },
+    "underpowered": {
+      "fn": 0,
+      "fp": 0,
+      "precision": null,
+      "precision_ci95": [
+        0.0,
+        0.0
+      ],
+      "recall": null,
+      "recall_ci95": [
+        0.0,
+        0.0
+      ],
+      "tp": 0
+    }
+  },
+  "near_threshold": [
+    {
+      "exact_ci": [
+        0.1381386295212213,
+        0.49956380716085597
+      ],
+      "exact_hits": 6,
+      "precision": 1.0,
+      "precision_ci": [
+        0.6755924351161198,
+        1.0
+      ],
+      "recall": 0.38095238095238093,
+      "recall_ci": [
+        0.20751011368564493,
+        0.5912134622488425
+      ],
+      "scenario": "single-site",
+      "total": 21
+    },
+    {
+      "exact_ci": [
+        0.09555044322080117,
+        0.4726179811956498
+      ],
+      "exact_hits": 4,
+      "precision": 1.0,
+      "precision_ci": [
+        0.8668077490609515,
+        0.9999999999999999
+      ],
+      "recall": 0.49019607843137253,
+      "recall_ci": [
+        0.35857485894370744,
+        0.623190761054303
+      ],
+      "scenario": "distributed",
+      "total": 17
+    },
+    {
+      "exact_ci": [
+        0.10123039985248516,
+        0.4343995317522171
+      ],
+      "exact_hits": 5,
+      "precision": 1.0,
+      "precision_ci": [
+        0.9524815747175658,
+        0.9999999999999999
+      ],
+      "recall": 0.37745098039215685,
+      "recall_ci": [
+        0.3137750272326,
+        0.44565699232835176
+      ],
+      "scenario": "necessary-only",
+      "total": 22
+    },
+    {
+      "exact_ci": [
+        0.0,
+        0.17587922364665765
+      ],
+      "exact_hits": 0,
+      "precision": 1.0,
+      "precision_ci": [
+        0.8620237953250198,
+        1.0
+      ],
+      "recall": 0.1610738255033557,
+      "recall_ci": [
+        0.11069535908761194,
+        0.22848917383098508
+      ],
+      "scenario": "sufficient-only",
+      "total": 18
+    }
+  ],
+  "null_decoy": {
+    "cases": 600,
+    "detections": 0,
+    "fp_upper_95": 0.005
+  },
+  "receipts_gz_sha256": "8a5756d59d031bb49ce44f89303fd9f6cadd82872773316b7368151d93579c61",
+  "run": "Run 3 (reported benchmark)",
+  "runtime_seconds": 3551.33,
+  "schema_version": 1,
+  "source_tree_sha256": "661727b6f2ee642ef94f59aa260e8c6579de50ce13aab27e859d3bcc9d00ac59"
+}
