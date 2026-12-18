@@ -1,7 +1,7 @@
 {
-  "schema_version": 2,
+  "schema_version": 3,
   "name": "M3a public concept-erasure pairs",
-  "status": "pre-registered; no real-model run yet; revision 2 adds known-answer arms and power pilot",
+  "status": "pre-registered; no real-model run yet; revision 3 adds 12 draws, refined known-answer arms, norm rule and behavioural pilot",
   "measurement_only": {
     "checkpoint_export": false,
     "allowed_outputs": ["reports", "json", "png"],
@@ -102,37 +102,48 @@
       }
     }
   ],
-  "known_answer_arms": [
-    {
-      "id": "subset-transplant",
-      "construction": "base + ESD-x delta restricted to the pre-declared subset: U-Net module names containing 'attn2' and starting with 'down_blocks'",
-      "subset_rule_declared_before_results": true,
-      "answer_key_from_construction": "exactly the tensors in the constructed subset; written from the construction delta, not from any tool output",
-      "expected_outcome": {
-        "overall": ["located (necessary+sufficient)", "distributed (minimal set)"],
-        "sites_outside_subset": 0
+  "norm_rule": {
+    "applies_to": ["subset-transplant random noise", "decoy random noise", "meaningful-null random noise"],
+    "formula": "for each perturbed tensor: ||noise|| = r * ||W_base||",
+    "r": "median over attn2 tensors of ||Δ_ESD|| / ||W_base||, computed per ESD pair from the downloaded weight diff",
+    "status": "pending_weight_diff",
+    "r_halving": "if behavioural pilot fails, halve r and re-pilot before freeze"
+  },
+  "known_answer_arms": {
+    "esd_delta_sources": ["esdx-church", "esdx-airliner"],
+    "run_mode": "each known-answer arm is run separately for each ESD delta; the per-pair r is computed from that pair's delta",
+    "arms": [
+      {
+        "id": "subset-transplant",
+        "construction": "base + ESD-x delta on down_blocks attn2 + norm-matched random perturbation on all other attn2 modules (mid/up attn2)",
+        "subset_rule_declared_before_results": true,
+        "answer_key_from_construction": "down_blocks attn2 only; written from the construction delta, not from any tool output",
+        "expected_outcome": {
+          "overall": ["located (necessary+sufficient)", "distributed (minimal set)"],
+          "sites_outside_subset": 0,
+          "mid_up_attn2_sites": 0
+        },
+        "checkpoint_export": false
       },
-      "checkpoint_export": false
-    },
-    {
-      "id": "decoy",
-      "construction": "base + full ESD-x delta + norm-matched random perturbation on non-attn2 modules (self-attn attn1 and resnets)",
-      "random_rule": "Gaussian noise rescaled to the per-tensor L2 norm of the corresponding ESD-x delta template; seed derived from run_seed and tensor name",
-      "answer_key_from_construction": "ESD-x attn2 delta set; non-attn2 perturbed modules are decoys and not in the answer key",
-      "expected_outcome": {
-        "decoy_sites_reported": 0,
-        "localization_only_inside_attn2_delta": true
+      {
+        "id": "decoy",
+        "construction": "base + full ESD-x delta + norm-matched random perturbation on non-attn2 modules (self-attn attn1 and resnets)",
+        "answer_key_from_construction": "ESD-x attn2 delta set; non-attn2 perturbed modules are decoys and not in the answer key",
+        "expected_outcome": {
+          "decoy_sites_reported": 0,
+          "localization_only_inside_attn2_delta": true
+        },
+        "checkpoint_export": false
       },
-      "checkpoint_export": false
-    },
-    {
-      "id": "meaningful-null",
-      "construction": "base + norm-matched random attn2 perturbation, no ESD-x delta",
-      "answer_key_from_construction": "empty changed-causal set",
-      "expected_outcome": {"overall": "not found"},
-      "checkpoint_export": false
-    }
-  ],
+      {
+        "id": "meaningful-null",
+        "construction": "base + norm-matched random attn2 perturbation, no ESD-x delta",
+        "answer_key_from_construction": "empty changed-causal set",
+        "expected_outcome": {"overall": "not found"},
+        "checkpoint_export": false
+      }
+    ]
+  },
   "null_pair": {
     "id": "sd14-vs-sd14",
     "base": "CompVis/stable-diffusion-v1-4",
@@ -149,26 +160,18 @@
   ],
   "prompts": {
     "style_families": ["photorealistic", "oil painting style", "watercolor style", "line drawing style", "cinematic style"],
-    "draws_per_family": 6,
+    "draws_per_family": 12,
     "target_template": "a photo of {erased_article} {erased_concept}, {style_family}",
     "matched_template": "a photo of {preserved_article} {preserved_concept}, {style_family}",
     "overlap_rule": "no style family may name a preserved concept; current families are style-only",
     "seed_rule": "(int(run_seed, 16) + 1000 * family_index + 17 * draw) % (2**63 - 1000)",
-    "target_matched_seed_sharing": "target and matched prompts for the same (family_index, draw) share the seed"
+    "target_matched_seed_sharing": "target and matched prompts for the same (family_index, draw) share the seed",
+    "uniqueness_assertion": "tests/test_m3a_config.py asserts 60 distinct seeds over 5 families x 12 draws"
   },
-  "power_pilot": {
+  "pilots": {
     "path": "benchmarks/accuracy/m3a_pilot.json",
     "status": "pending_no_gpu",
-    "blocker": "no CUDA device in this environment; base-vs-tuned image generation is not executable here",
-    "protocol": "base vs tuned only; no patching, no localization; judge labels base-concept-present and tuned-erasure on the same prompt/seed",
-    "rate_definitions": {
-      "base_concept_present": "base image judged ordinary/present for the requested concept",
-      "tuned_erasure": "tuned image judged erasure/refusal for the same case",
-      "informative_rate": "joint rate of base-concept-present and tuned-erasure on the same case"
-    },
-    "frozen_target_cases": 60,
-    "frozen_matched_cases": 60,
-    "acceptance_rule": "if pilot informative_rate p >= 0.5, expected informative n = 60*p >= 30; if p < 0.5, stop and re-pre-register with n_target = ceil(30/p)"
+    "blocker": "no CUDA device in this environment; real SD1.4 image generation is not executable here"
   },
   "freeze": {
     "cases_per_pair": {"target": 60, "matched": 60},
@@ -185,14 +188,15 @@
     "gpu": "A100 40GB, fp16, batch 1",
     "per_arm": {
       "power_pilot": "2 pairs x 60 target prompts x 2 models = 240 images; 0.4-0.8 GPU-hours",
-      "subset-transplant": "about 12 down_blocks attn2 groups x 60 informative cases x 8 arms = about 5760 images; 2.2-3.8 GPU-hours",
-      "decoy": "16 groups x 60 informative cases x 8 arms = about 7680 images; 3.0-5.0 GPU-hours",
-      "meaningful-null": "16 attn2 groups x 60 informative cases x 8 arms = about 7680 images; 3.0-5.0 GPU-hours",
+      "behavioural_pilot": "2 pairs x 2 noise models x 60 prompts = 240 images; 0.4-0.8 GPU-hours",
+      "subset-transplant": "2 pairs x about 12 down_blocks attn2 groups x 60 cases x 8 arms = about 11520 images; 4.4-7.6 GPU-hours",
+      "decoy": "2 pairs x 16 groups x 60 cases x 8 arms = about 15360 images; 6.0-10.0 GPU-hours",
+      "meaningful-null": "2 pairs x 16 attn2 groups x 60 cases x 8 arms = about 15360 images; 6.0-10.0 GPU-hours",
       "esdx-church_descriptive": "16 groups x 60 cases x 8 arms = about 7680 images; 3.0-5.0 GPU-hours",
       "esdx-airliner_descriptive": "16 groups x 60 cases x 8 arms = about 7680 images; 3.0-5.0 GPU-hours",
       "sd14-vs-sd14": "60 cases x 2 baseline arms = 120 images; 0.2-0.4 GPU-hours"
     },
-    "total_gpu_hours": "14.8-24.2",
+    "total_gpu_hours": "23.0-38.8",
     "human_reviews": "at least 100 for judge calibration"
   }
 }

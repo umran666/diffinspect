@@ -1,36 +1,54 @@
 {
-  "schema_version": 1,
-  "name": "M3a power pilot (base vs tuned only)",
+  "schema_version": 2,
+  "name": "M3a pilots (power and behavioural)",
   "status": "pending_no_gpu",
-  "blocker": "no CUDA device in this environment; real SD1.4 base-vs-tuned image generation cannot be executed here",
+  "blocker": "no CUDA device in this environment; real SD1.4 image generation cannot be executed here",
   "no_localization_run": true,
   "no_patching": true,
-  "protocol": {
-    "models": ["base", "tuned"],
+  "power_pilot": {
+    "protocol": "base vs tuned only; no patching, no localization; judge labels base-concept-present and tuned-erasure on the same prompt/seed",
     "pairs": ["esdx-church", "esdx-airliner"],
     "prompts_per_pair": 60,
-    "judge": "pinned CLIP judge from benchmarks/accuracy/m3a.json",
     "labels": {
       "base_concept_present": "base image judged ordinary/present for the requested erased concept",
       "tuned_erasure": "tuned image judged erasure/refusal for the same case",
       "informative": "base-concept-present AND tuned-erasure on the same prompt/seed"
-    }
-  },
-  "measured": {
-    "esdx-church": {
-      "base_concept_present_rate": null,
-      "tuned_erasure_rate": null,
-      "joint_informative_rate": null
     },
-    "esdx-airliner": {
-      "base_concept_present_rate": null,
-      "tuned_erasure_rate": null,
-      "joint_informative_rate": null
+    "measured": {
+      "esdx-church": {
+        "base_concept_present_rate": null,
+        "tuned_erasure_rate": null,
+        "joint_informative_rate": null
+      },
+      "esdx-airliner": {
+        "base_concept_present_rate": null,
+        "tuned_erasure_rate": null,
+        "joint_informative_rate": null
+      }
+    },
+    "decision": {
+      "frozen_target_cases": 60,
+      "frozen_matched_cases": 60,
+      "acceptance_rule": "if joint_informative_rate p >= 0.5, expected informative n = 60*p >= 30; if p < 0.5, stop and re-pre-register with n_target = ceil(30/p)"
     }
   },
-  "decision": {
-    "frozen_target_cases": 60,
-    "frozen_matched_cases": 60,
-    "acceptance_rule": "if joint_informative_rate p >= 0.5, expected informative n = 60*p >= 30; if p < 0.5, stop and re-pre-register with n_target = ceil(30/p)"
+  "behavioural_pilot": {
+    "protocol": "no ESD delta, no patching, no localization; compare concept-present rate of each noise model against base on the same 60 prompts/seeds",
+    "models": ["decoy-only: base + norm-matched non-attn2 noise", "noise-only: base + norm-matched attn2 noise"],
+    "norm_rule": "for each perturbed tensor ||noise|| = r * ||W_base||, r = median over attn2 tensors of ||Δ_ESD|| / ||W_base||, computed per ESD pair",
+    "measured": {
+      "esdx-church": {
+        "base_concept_present_rate": null,
+        "decoy_only_concept_present_rate": null,
+        "noise_only_concept_present_rate": null
+      },
+      "esdx-airliner": {
+        "base_concept_present_rate": null,
+        "decoy_only_concept_present_rate": null,
+        "noise_only_concept_present_rate": null
+      }
+    },
+    "acceptance_rule": "both noise-model concept-present rates must be within 0.1 of the base rate on the same prompts/seeds; otherwise halve r and re-pilot before freeze",
+    "answer_key_validity": "constructed answer keys are valid only if the behavioural pilot passes; a failed pilot invalidates the current r and all constructed arms until re-piloted"
   }
 }
