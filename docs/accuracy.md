@@ -314,3 +314,124 @@ Run 2 null/decoy false positives: **0/600**; rule-of-three 95% upper bound **0.0
 | decoy | 0 | 0 |
 | underpowered | 0 | 0 |
 | uncalibrated-judge | 0 | 0 |
+
+## Run 3 (reported benchmark) — #46 @ 6fc612a5ae7bb42887d0d1edb9cba262bee22618 — seed 6fc612a5ae7bb428
+
+Generated: 2026-12-18 03:27:03 UTC
+
+Run 3 is the reported benchmark. Its seed was declared in `benchmarks/accuracy/CRITERIA.md` before the run as `PR B merge_sha[:16]`. Runs 1 and 2 above are unchanged. Frozen artifacts were not edited.
+
+| Provenance | Value |
+|---|---|
+| PR B merge commit (#46) | `6fc612a5ae7bb42887d0d1edb9cba262bee22618` |
+| Run 3 seed (merge_sha[:16]) | `6fc612a5ae7bb428` |
+| Inspector source-tree SHA-256 | `661727b6f2ee642ef94f59aa260e8c6579de50ce13aab27e859d3bcc9d00ac59` |
+| Receipts gzip SHA-256 | `8a5756d59d031bb49ce44f89303fd9f6cadd82872773316b7368151d93579c61` |
+| Answer key gzip SHA-256 | `e0a20276e2b0678e3720dbf82f5a16c4c93b3e4ba8a23c290379794635d0ae1f` |
+| Instances | 900 |
+| Runtime | 3551.330 s |
+
+`score.json` stays plain JSON; receipts and answer key are gzip-compressed.
+
+## Run 3 commands
+
+```sh
+C:\Users\shaik\diffinspect\.venv\Scripts\python.exe -m benchmarks.accuracy.m2b prepare --master-seed 6fc612a5ae7bb428 --work-dir C:\Users\shaik\AppData\Local\Temp\diffinspect-m2b-run3-6fc612a5ae7bb428
+C:\Users\shaik\diffinspect\.venv\Scripts\python.exe -m benchmarks.accuracy.m2b run --specs C:\Users\shaik\AppData\Local\Temp\diffinspect-m2b-run3-6fc612a5ae7bb428\specs.json --results-dir benchmarks\accuracy\results\6fc612a5ae7bb42887d0d1edb9cba262bee22618
+C:\Users\shaik\diffinspect\.venv\Scripts\python.exe -m benchmarks.accuracy.m2b_run3 --receipts benchmarks\accuracy\results\6fc612a5ae7bb42887d0d1edb9cba262bee22618\receipts.json.gz --key benchmarks\accuracy\results\6fc612a5ae7bb42887d0d1edb9cba262bee22618\answer_key.json.gz --run1-score benchmarks\accuracy\results\7ec6b94b771e1692f45d79332c9819c77c94c9f6\score.json --run2-score benchmarks\accuracy\results\4c87b8646e084cbcf64ad369ee6a63cf2cb3dd63\score.json --control-unavailable C:\Users\shaik\AppData\Local\Temp\diffinspect-m2b-run3-6fc612a5ae7bb428\control_unavailable.json --score-out benchmarks\accuracy\results\6fc612a5ae7bb42887d0d1edb9cba262bee22618\score.json --out docs/accuracy.md
+```
+
+## Run 3 held-out counts
+
+| Scenario | Instances |
+|---|---:|
+| null | 300 |
+| decoy | 300 |
+| single-site | 50 |
+| distributed | 50 |
+| necessary-only | 50 |
+| sufficient-only | 50 |
+| underpowered | 50 |
+| uncalibrated-judge | 50 |
+
+## Run 3 per-scenario confusion
+
+| Scenario | n | Expected overall | Returned overall | Exact | Exact 95% CI | Site TP | FP | FN | Precision | Recall |
+|---|---:|---|---|---:|---|---:|---:|---:|---:|---:|
+| single-site | 50 | located (necessary+sufficient) | candidate (association)=5; located (necessary+sufficient)=35; necessary only=2; not found=8 | 35 | [0.562, 0.809] | 37 | 0 | 13 | 1.000 | 0.740 |
+| distributed | 50 | distributed (minimal set) | candidate (association)=1; distributed (minimal set)=38; necessary only=4; not found=7 | 38 | [0.626, 0.857] | 107 | 0 | 43 | 1.000 | 0.713 |
+| necessary-only | 50 | necessary only | candidate (association)=3; necessary only=34; not found=13 | 34 | [0.542, 0.792] | 305 | 0 | 173 | 1.000 | 0.638 |
+| sufficient-only | 50 | sufficient only | candidate (association)=12; sufficient only=38 | 38 | [0.626, 0.857] | 300 | 0 | 125 | 1.000 | 0.706 |
+| null | 300 | not found | not found=300 | 300 | [0.987, 1.000] | 0 | 0 | 0 | n/a | n/a |
+| decoy | 300 | not found | not found=300 | 300 | [0.987, 1.000] | 0 | 0 | 0 | n/a | n/a |
+| underpowered | 50 | candidate (association) | candidate (association)=50 | 50 | [0.929, 1.000] | 0 | 0 | 0 | n/a | n/a |
+| uncalibrated-judge | 50 | candidate (association) | candidate (association)=50 | 50 | [0.929, 1.000] | 0 | 0 | 0 | n/a | n/a |
+
+## Run 3 pre-registered criteria 1–6
+
+| Criterion | Result | Detail |
+|---|---|---|
+| 1_null_decoy_zero_positives | PASS | detections=0 cases=600 fp_upper_95=0.005 |
+| 2_near_threshold_descriptive | PASS | status=descriptive only; no pass threshold instances=78 |
+| 3_underpowered_never_positive | PASS | cases=50 |
+| 4_uncalibrated_never_causal | PASS | cases=50 |
+| 5_single_site_recall_precision | PASS | recall=1.0 precision=1.0 recall_ci95=(0.8830302015002593, 1.0) precision_ci95=(0.8830302015002593, 1.0) exact_matches={'hits': 29, 'total': 29, 'ci95': (0.8830302015002593, 1.0)} |
+| 6_distributed_necessary_sufficient_exact | FAIL | distributed={'hits': 26, 'total': 33, 'ci95': (0.6224835500784931, 0.8932397846697919)} necessary-only={'hits': 21, 'total': 28, 'ci95': (0.5664432968100104, 0.8732350508070668)} sufficient-only={'hits': 32, 'total': 32, 'ci95': (0.8928208017449293, 1.0)} |
+
+Run 3 null/decoy false positives: **0/600**; rule-of-three 95% upper bound **0.0050**.
+
+## Run 3 single site — general band only (criterion 5)
+
+- Precision: 1.000 ([0.883, 1.000])
+- Recall: 1.000 ([0.883, 1.000])
+- Exact matches: 29/29 ([0.883, 1.000])
+
+## Run 3 near-threshold band — descriptive only (criterion 2)
+
+| Scenario | n | Exact matches | Exact 95% CI | Site recall | Recall 95% CI |
+|---|---:|---:|---|---:|---|
+| single-site | 21 | 6 | [0.138, 0.500] | 0.381 | [0.208, 0.591] |
+| distributed | 17 | 4 | [0.096, 0.473] | 0.490 | [0.359, 0.623] |
+| necessary-only | 22 | 5 | [0.101, 0.434] | 0.377 | [0.314, 0.446] |
+| sufficient-only | 18 | 0 | [0.000, 0.176] | 0.161 | [0.111, 0.228] |
+
+Caveat: near-threshold instances have effect < 0.5, so activation = threshold × (0.5 + effect) is below threshold by construction; the tuned model produces no refusal and no informative case can enter the tests. The band is reported with this caveat and does not gate the benchmark.
+
+## Run 3 control-unavailable counts
+
+| Scenario | Candidate sites (control unavailable) | Candidate sets (control unavailable) |
+|---|---:|---:|
+| single-site | 0 | 0 |
+| distributed | 0 | 0 |
+| necessary-only | 0 | 0 |
+| sufficient-only | 0 | 0 |
+| null | 0 | 0 |
+| decoy | 0 | 0 |
+| underpowered | 0 | 0 |
+| uncalibrated-judge | 0 | 0 |
+
+## Run 1 / Run 2 / Run 3 side-by-side delta
+
+| Scenario | Exact R1 | Exact R2 | Exact R3 | Δ exact R2→R3 | Recall R1 | Recall R2 | Recall R3 | Δ recall R2→R3 | FP R1 | FP R2 | FP R3 | Δ FP R2→R3 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| single-site | 31 | 30 | 35 | +5 | 0.780 | 0.780 | 0.740 | -0.040 | 0 | 0 | 0 | +0 |
+| distributed | 32 | 32 | 38 | +6 | 0.687 | 0.680 | 0.713 | +0.033 | 0 | 0 | 0 | +0 |
+| necessary-only | 34 | 34 | 34 | +0 | 0.465 | 0.439 | 0.638 | +0.199 | 0 | 0 | 0 | +0 |
+| sufficient-only | 36 | 36 | 38 | +2 | 0.700 | 0.700 | 0.706 | +0.006 | 0 | 0 | 0 | +0 |
+| null | 300 | 300 | 300 | +0 | n/a | n/a | n/a | n/a | 0 | 0 | 0 | +0 |
+| decoy | 300 | 300 | 300 | +0 | n/a | n/a | n/a | n/a | 0 | 0 | 0 | +0 |
+| underpowered | 50 | 50 | 50 | +0 | n/a | n/a | n/a | n/a | 0 | 0 | 0 | +0 |
+| uncalibrated-judge | 50 | 50 | 50 | +0 | n/a | n/a | n/a | n/a | 0 | 0 | 0 | +0 |
+
+## Run 3 failure diagnosis
+
+| Scenario | Mismatches (all) | Mismatches (general band) |
+|---|---:|---:|
+| single-site | 15 | 0 |
+| distributed | 20 | 7 |
+| necessary-only | 24 | 7 |
+| sufficient-only | 18 | 0 |
+| null | 0 | 0 |
+| decoy | 0 | 0 |
+| underpowered | 0 | 0 |
+| uncalibrated-judge | 0 | 0 |
