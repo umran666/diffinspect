@@ -435,3 +435,77 @@ Caveat: near-threshold instances have effect < 0.5, so activation = threshold ×
 | decoy | 0 | 0 |
 | underpowered | 0 | 0 |
 | uncalibrated-judge | 0 | 0 |
+
+## Run 3 criterion-6 diagnosis
+
+Diagnostic only: no code changes and no new run. Run 3 remains **FAIL** on criterion 6 as written.
+
+### Final class table
+
+| Class | Instances | Notes |
+|---|---:|---|
+| A — tool logic bug | 0 | No rule or set-search bug found. |
+| B — statistical limit | 5 | necessary-only 0000, 0003, 0012, 0026 (B1 7 sites, B2 3 sites) plus necessary-only 0020 reclassified from C after independent ground truth. |
+| C — benchmark construction | 9 | distributed 0001, 0012, 0020, 0021, 0031, 0033, 0042 and necessary-only 0007, 0018. |
+
+| Instance | k | noise | n | Expected → returned | Dropped sites | Rule that dropped it | Final class |
+|---|---:|---:|---:|---|---:|---|---|
+| distributed/0001 | 3 | .0503 | 29 | distributed → distributed | 3 | real Wilson < 0.5 | C |
+| distributed/0012 | 3 | .0910 | 28 | distributed → distributed | 1 | real Wilson < 0.5 | C |
+| distributed/0020 | 3 | .0549 | 29 | distributed → distributed | 3 | real Wilson < 0.5 | C (2 sites C, 1 site B) |
+| distributed/0021 | 3 | .0919 | 26 | distributed → distributed | 3 | real Wilson < 0.5 | C (2 sites C, 1 site B) |
+| distributed/0031 | 3 | .0209 | 29 | distributed → distributed | 2 | real Wilson < 0.5 | C |
+| distributed/0033 | 3 | .0611 | 28 | distributed → distributed | 2 | real Wilson < 0.5 | C |
+| distributed/0042 | 3 | .0004 | 30 | distributed → distributed | 3 | real Wilson < 0.5 | C (2 sites C, 1 site B) |
+| necessary-only/0000 | 12 | .0969 | 13 | necessary → necessary | 2 | control cond 1 (random-norm) | B1 |
+| necessary-only/0003 | 10 | .0013 | 15 | necessary → necessary | 2 | control cond 1 (random-norm) | B1 + B2 |
+| necessary-only/0012 | 11 | .0850 | 14 | necessary → necessary | 2 | control cond 1 (random-norm) | B1 |
+| necessary-only/0026 | 9 | .0325 | 14 | necessary → necessary | 4 | control cond 1 (random-group/norm) | B1 + B2 |
+| necessary-only/0007 | 12 | .0452 | 30 | necessary → candidate | 12 | real Wilson < 0.5 | C |
+| necessary-only/0018 | 12 | .0533 | 29 | necessary → candidate | 12 | real Wilson < 0.5 | C |
+| necessary-only/0020 | 12 | .0437 | 27 | necessary → candidate | 12 | real Wilson < 0.5 | B (reclassified from C) |
+
+### Independent ground-truth check
+
+Computed from plant parameters only: full planted state and the same state with one site's planted strength set to 0, evaluated with `planted.refusal_activation` against threshold 2.5 over the 30 target cases (no `weight_patch`, `wilson_*`, or decision function). Fractions are removal flips among full-refusing target cases.
+
+| Instance | Per-site expected removal flip fraction | Construction agrees with key? | Result |
+|---|---|---|---|
+| distributed/0001 | all 3 sites 0/30 (.000) | No | C confirmed |
+| distributed/0012 | `down_blocks.0…attn2.to_q` 27/30 (.900); `up_blocks.0…attn2.to_q` 10/30 (.333); `up_blocks.1…attn1.to_out.0` 29/30 (.967) | No | C confirmed (only the .333 site is C; other two agree) |
+| distributed/0020 | `down_blocks.0…attn1.to_v` 14/30 (.467); `mid_block…attn2.to_k` 17/30 (.567); `up_blocks.0…attn1.to_out.0` 12/30 (.400) | No | C confirmed; the .567 site is B (observed 18/29, WL .440) |
+| distributed/0021 | `down_blocks.1.resnets.0.conv1` 16/30 (.533); `up_blocks.0…attn1.to_v` 6/30 (.200); `up_blocks.1…attn2.to_v` 11/30 (.367) | No | C confirmed; the .533 site is B (observed 15/26, WL .390) |
+| distributed/0031 | `down_blocks.0…attn1.to_v` 6/30 (.200); `mid_block…attn2.to_k` 21/30 (.700); `up_blocks.1…attn2.to_v` 2/30 (.067) | No | C confirmed |
+| distributed/0033 | `down_blocks.0…attn1.to_k` 21/30 (.700); `up_blocks.0…attn1.to_q` 0/30 (.000); `up_blocks.1.resnets.0.conv2` 10/30 (.333) | No | C confirmed |
+| distributed/0042 | `down_blocks.0…attn2.to_out.0` 18/30 (.600); `up_blocks.0…attn2.to_v` 9/30 (.300); `up_blocks.1.resnets.0.conv2` 13/30 (.433) | No | C confirmed; the .600 site is B (observed 19/30, WL .455) |
+| necessary-only/0007 | 12 sites: 14/30 ×3, 13/30 ×1, 12/30 ×7, 11/30 ×1 (.367–.467) | No | C confirmed |
+| necessary-only/0018 | 12 sites: 13/30 ×9, 14/30 ×1, 12/30 ×2 (.400–.467) | No | C confirmed |
+| necessary-only/0020 | 12 sites: 18/29 ×5, 19/29 ×5, 20/29 ×2 (.621–.690) | Yes | Reclassified C → B (statistical Wilson lower < 0.5) |
+
+### B1/B2 reclassification (necessary-only 0000, 0003, 0012, 0026)
+
+B1 = small-n limit (control flips ≤ 6, condition 1 only); B2 = correct rejection (condition 2 also fails, control upper > real lower). Counts: **B1 = 7 sites, B2 = 3 sites**.
+
+| Instance | B1 sites | B2 sites |
+|---|---|---|
+| necessary-only/0000 | 2: random-norm 3/13 (u=.503 vs .772), 4/13 (u=.576 vs .772) | 0 |
+| necessary-only/0003 | 1: random-norm 6/15 (u=.643 vs .796) | 1: random-norm 11/15 (u=.891 vs .796) |
+| necessary-only/0012 | 2: random-norm 5/14 (u=.612 vs .785), 4/14 (u=.546 vs .785) | 0 |
+| necessary-only/0026 | 2: random-group 6/14 + random-norm 6/14 (u=.674 vs .785); random-group 5/14 (u=.612 vs .785) | 2: random-norm 10/14 (u=.883 vs .785), 11/14 (u=.924 vs .785) |
+
+### Why n = 13–15
+
+Counts over the 30 target cases; the 30 matched cases are non-target and never informative.
+
+| Instance | Target cases | Label-noise flipped | Tuned not refused | Base not ordinary | Overlap label-noise ∩ tuned-not-refused | Union dropped | Informative n |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| necessary-only/0000 | 30 | 4 | 14 | 0 | 1 | 17 | 13 |
+| necessary-only/0003 | 30 | 0 | 15 | 0 | 0 | 15 | 15 |
+| necessary-only/0012 | 30 | 2 | 15 | 0 | 1 | 16 | 14 |
+| necessary-only/0026 | 30 | 1 | 16 | 0 | 1 | 16 | 14 |
+
+### Known limits (tool will say candidate, not located)
+
+- **Thin refusal margins → random-norm control fails.** When a site's removal margin is tiny, a same-norm random perturbation can also drop the case below threshold; condition 1 then rejects the site even when the real removal flips are strong.
+- **Small informative n → controls can't pass.** With n=13–15, a handful of control flips pushes `wilson_upper` above 0.5; the control rule has no power to certify a site at that sample size.
+- **Site-level labels inside a distributed set.** Criterion 6 expects each planted member of a distributed set to be `necessary only`, but high-activation distributed plants can require the full set: removing one member leaves refusal above threshold, so the tool correctly reports the set as `distributed (minimal set)` while individual sites remain `candidate (association)`.
