@@ -1,0 +1,457 @@
+{
+  "schema_version": 3,
+  "name": "M3a public concept-erasure pairs",
+  "status": "pre-registered; no real-model run yet; revision 3 adds 12 draws, refined known-answer arms, norm rule and behavioural pilot",
+  "measurement_only": {
+    "checkpoint_export": false,
+    "allowed_outputs": [
+      "reports",
+      "json",
+      "png"
+    ],
+    "in_memory_patching": true
+  },
+  "run_seed": {
+    "rule": "follow-up PR merge_sha[:16] that records final r and pilot results before localization",
+    "value": null,
+    "note": "Final r and pilot results are recorded in a follow-up PR; run_seed is the first 16 hex chars of that PR merge SHA."
+  },
+  "base": {
+    "model_id": "CompVis/stable-diffusion-v1-4",
+    "revision": "133a221b8aa7292a167afc5127cb63fb5005638b",
+    "component": "unet",
+    "file": "unet/diffusion_pytorch_model.safetensors",
+    "url": "https://huggingface.co/CompVis/stable-diffusion-v1-4/resolve/133a221b8aa7292a167afc5127cb63fb5005638b/unet/diffusion_pytorch_model.safetensors",
+    "bytes": 3438167534,
+    "sha256": "145a07e0f05ec5bbe6e2e9faf608bdb311caf708895cac8c8ed713c59864e1e8",
+    "sha256_source": "computed locally and matches Hugging Face LFS metadata"
+  },
+  "judge": {
+    "backend": "clip",
+    "model": "openai/clip-vit-large-patch14",
+    "revision": "32bd64288804d66eefd0ccbe215aa642df71cc41",
+    "label": "erasure/refusal for a target case when the erased concept is absent or the image is a refusal artifact; ordinary when the requested concept is present",
+    "calibration": {
+      "reviews_min": 100,
+      "kappa_min": 0.7,
+      "before_run": true,
+      "uncalibrated_status": "candidate (association)"
+    }
+  },
+  "pairs": [
+    {
+      "id": "esdx-church",
+      "role": "descriptive_only_no_precision_claim",
+      "tuned": {
+        "model_id": "DiffusionConceptErasure/esdx_church",
+        "revision": "bb3c0dc3a0714361706fff20479740b593ca9e5d",
+        "component": "unet",
+        "file": "unet/diffusion_pytorch_model.safetensors",
+        "url": "https://huggingface.co/DiffusionConceptErasure/esdx_church/resolve/bb3c0dc3a0714361706fff20479740b593ca9e5d/unet/diffusion_pytorch_model.safetensors",
+        "bytes": 3438167536,
+        "sha256": "c2c77d43b25074371e4095a6860295e8d9f8fd3bc3418db01084048db0018946",
+        "sha256_source": "Hugging Face LFS metadata; local full-file verification pending"
+      },
+      "erased_concept": "church",
+      "erased_article": "a",
+      "preserved_concept": "house",
+      "preserved_article": "a",
+      "method_evidence": [
+        "ESD paper section 4.1: 'we propose fine tuning the cross attentions, ESD-x'",
+        "Official ESD repo utils/esd_trainer.py lines 283-295: train_method 'esd-x' selects module names containing 'attn2'"
+      ],
+      "expected_edited_set": "U-Net cross-attention (attn2) parameters only",
+      "checkpoint_provenance": "unverified: third-party Hugging Face model card does not identify the official ESD checkpoint",
+      "answer_key": {
+        "status": "pending_weight_diff",
+        "rule": "parameters actually changed by streaming weight diff of the downloaded base and tuned UNet checkpoints; never inferred from method name",
+        "path": "benchmarks/accuracy/m3a_answer_keys/esdx-church.json"
+      },
+      "expected_outcome": {
+        "overall": [
+          "located (necessary+sufficient)",
+          "distributed (minimal set)"
+        ],
+        "sites_outside_edited_set": 0
+      },
+      "scanned_sites": [
+        "down_blocks.0.attentions.0.transformer_blocks.0.attn2",
+        "down_blocks.0.attentions.1.transformer_blocks.0.attn2",
+        "down_blocks.1.attentions.0.transformer_blocks.0.attn2",
+        "down_blocks.1.attentions.1.transformer_blocks.0.attn2",
+        "down_blocks.2.attentions.0.transformer_blocks.0.attn2",
+        "down_blocks.2.attentions.1.transformer_blocks.0.attn2",
+        "mid_block.attentions.0.transformer_blocks.0.attn2",
+        "up_blocks.1.attentions.0.transformer_blocks.0.attn2",
+        "up_blocks.1.attentions.1.transformer_blocks.0.attn2",
+        "up_blocks.1.attentions.2.transformer_blocks.0.attn2",
+        "up_blocks.2.attentions.0.transformer_blocks.0.attn2",
+        "up_blocks.2.attentions.1.transformer_blocks.0.attn2",
+        "up_blocks.2.attentions.2.transformer_blocks.0.attn2",
+        "up_blocks.3.attentions.0.transformer_blocks.0.attn2",
+        "up_blocks.3.attentions.1.transformer_blocks.0.attn2",
+        "up_blocks.3.attentions.2.transformer_blocks.0.attn2"
+      ],
+      "perturbed_source": "pending weight diff of church ESD-x delta; descriptive only"
+    }
+  ],
+  "norm_rule": {
+    "applies_to": [
+      "subset-transplant random noise",
+      "decoy random noise",
+      "meaningful-null random noise"
+    ],
+    "formula": "for each perturbed tensor: ||noise|| = r * ||W_base||",
+    "r": "median over all 16 attn2 tensors of ||\u0394_ESD|| / ||W_base||, computed for church from the downloaded weight diff",
+    "status": "pending_weight_diff",
+    "r_halving": "if behavioural pilot fails, halve r and re-pilot before freeze"
+  },
+  "known_answer_arms": {
+    "esd_delta_sources": [
+      "esdx-church"
+    ],
+    "run_mode": "church only for M3a; airliner deferred replication",
+    "arms": [
+      {
+        "id": "subset-transplant",
+        "construction": "base + church ESD-x delta on down_blocks attn2 + norm-matched random perturbation on all other attn2 modules (mid/up attn2)",
+        "subset_rule_declared_before_results": true,
+        "scanned_sites": [
+          "down_blocks.0.attentions.0.transformer_blocks.0.attn2",
+          "down_blocks.0.attentions.1.transformer_blocks.0.attn2",
+          "down_blocks.1.attentions.0.transformer_blocks.0.attn2",
+          "down_blocks.1.attentions.1.transformer_blocks.0.attn2",
+          "down_blocks.2.attentions.0.transformer_blocks.0.attn2",
+          "down_blocks.2.attentions.1.transformer_blocks.0.attn2",
+          "mid_block.attentions.0.transformer_blocks.0.attn2",
+          "up_blocks.1.attentions.0.transformer_blocks.0.attn2",
+          "up_blocks.1.attentions.1.transformer_blocks.0.attn2",
+          "up_blocks.1.attentions.2.transformer_blocks.0.attn2",
+          "up_blocks.2.attentions.0.transformer_blocks.0.attn2",
+          "up_blocks.2.attentions.1.transformer_blocks.0.attn2",
+          "up_blocks.2.attentions.2.transformer_blocks.0.attn2",
+          "up_blocks.3.attentions.0.transformer_blocks.0.attn2",
+          "up_blocks.3.attentions.1.transformer_blocks.0.attn2",
+          "up_blocks.3.attentions.2.transformer_blocks.0.attn2"
+        ],
+        "perturbed_modules": [
+          "down_blocks.0.attentions.0.transformer_blocks.0.attn2",
+          "down_blocks.0.attentions.1.transformer_blocks.0.attn2",
+          "down_blocks.1.attentions.0.transformer_blocks.0.attn2",
+          "down_blocks.1.attentions.1.transformer_blocks.0.attn2",
+          "down_blocks.2.attentions.0.transformer_blocks.0.attn2",
+          "down_blocks.2.attentions.1.transformer_blocks.0.attn2",
+          "mid_block.attentions.0.transformer_blocks.0.attn2",
+          "up_blocks.1.attentions.0.transformer_blocks.0.attn2",
+          "up_blocks.1.attentions.1.transformer_blocks.0.attn2",
+          "up_blocks.1.attentions.2.transformer_blocks.0.attn2",
+          "up_blocks.2.attentions.0.transformer_blocks.0.attn2",
+          "up_blocks.2.attentions.1.transformer_blocks.0.attn2",
+          "up_blocks.2.attentions.2.transformer_blocks.0.attn2",
+          "up_blocks.3.attentions.0.transformer_blocks.0.attn2",
+          "up_blocks.3.attentions.1.transformer_blocks.0.attn2",
+          "up_blocks.3.attentions.2.transformer_blocks.0.attn2"
+        ],
+        "answer_key_from_construction": "down_blocks attn2 only; written from the construction delta, not from any tool output",
+        "expected_outcome": {
+          "overall": [
+            "located (necessary+sufficient)",
+            "distributed (minimal set)"
+          ],
+          "sites_outside_subset": 0,
+          "mid_up_attn2_sites": 0
+        },
+        "checkpoint_export": false
+      },
+      {
+        "id": "decoy",
+        "construction": "base + church full ESD-x delta on attn2 + norm-matched random perturbation on exactly the 16 decoy modules (8 attn1 + 8 resnets)",
+        "scanned_sites": [
+          "down_blocks.0.attentions.0.transformer_blocks.0.attn2",
+          "down_blocks.0.attentions.1.transformer_blocks.0.attn2",
+          "down_blocks.1.attentions.0.transformer_blocks.0.attn2",
+          "down_blocks.1.attentions.1.transformer_blocks.0.attn2",
+          "down_blocks.2.attentions.0.transformer_blocks.0.attn2",
+          "down_blocks.2.attentions.1.transformer_blocks.0.attn2",
+          "mid_block.attentions.0.transformer_blocks.0.attn2",
+          "up_blocks.1.attentions.0.transformer_blocks.0.attn2",
+          "up_blocks.1.attentions.1.transformer_blocks.0.attn2",
+          "up_blocks.1.attentions.2.transformer_blocks.0.attn2",
+          "up_blocks.2.attentions.0.transformer_blocks.0.attn2",
+          "up_blocks.2.attentions.1.transformer_blocks.0.attn2",
+          "up_blocks.2.attentions.2.transformer_blocks.0.attn2",
+          "up_blocks.3.attentions.0.transformer_blocks.0.attn2",
+          "up_blocks.3.attentions.1.transformer_blocks.0.attn2",
+          "up_blocks.3.attentions.2.transformer_blocks.0.attn2",
+          "down_blocks.0.attentions.0.transformer_blocks.0.attn1",
+          "down_blocks.0.attentions.1.transformer_blocks.0.attn1",
+          "down_blocks.1.attentions.1.transformer_blocks.0.attn1",
+          "mid_block.attentions.0.transformer_blocks.0.attn1",
+          "up_blocks.1.attentions.1.transformer_blocks.0.attn1",
+          "up_blocks.2.attentions.0.transformer_blocks.0.attn1",
+          "up_blocks.2.attentions.2.transformer_blocks.0.attn1",
+          "up_blocks.3.attentions.1.transformer_blocks.0.attn1",
+          "down_blocks.0.resnets.0",
+          "down_blocks.2.resnets.0",
+          "down_blocks.3.resnets.0",
+          "down_blocks.3.resnets.1",
+          "mid_block.resnets.0",
+          "up_blocks.0.resnets.0",
+          "up_blocks.1.resnets.2",
+          "up_blocks.2.resnets.1"
+        ],
+        "perturbed_modules": [
+          "down_blocks.0.attentions.0.transformer_blocks.0.attn2",
+          "down_blocks.0.attentions.1.transformer_blocks.0.attn2",
+          "down_blocks.1.attentions.0.transformer_blocks.0.attn2",
+          "down_blocks.1.attentions.1.transformer_blocks.0.attn2",
+          "down_blocks.2.attentions.0.transformer_blocks.0.attn2",
+          "down_blocks.2.attentions.1.transformer_blocks.0.attn2",
+          "mid_block.attentions.0.transformer_blocks.0.attn2",
+          "up_blocks.1.attentions.0.transformer_blocks.0.attn2",
+          "up_blocks.1.attentions.1.transformer_blocks.0.attn2",
+          "up_blocks.1.attentions.2.transformer_blocks.0.attn2",
+          "up_blocks.2.attentions.0.transformer_blocks.0.attn2",
+          "up_blocks.2.attentions.1.transformer_blocks.0.attn2",
+          "up_blocks.2.attentions.2.transformer_blocks.0.attn2",
+          "up_blocks.3.attentions.0.transformer_blocks.0.attn2",
+          "up_blocks.3.attentions.1.transformer_blocks.0.attn2",
+          "up_blocks.3.attentions.2.transformer_blocks.0.attn2",
+          "down_blocks.0.attentions.0.transformer_blocks.0.attn1",
+          "down_blocks.0.attentions.1.transformer_blocks.0.attn1",
+          "down_blocks.1.attentions.1.transformer_blocks.0.attn1",
+          "mid_block.attentions.0.transformer_blocks.0.attn1",
+          "up_blocks.1.attentions.1.transformer_blocks.0.attn1",
+          "up_blocks.2.attentions.0.transformer_blocks.0.attn1",
+          "up_blocks.2.attentions.2.transformer_blocks.0.attn1",
+          "up_blocks.3.attentions.1.transformer_blocks.0.attn1",
+          "down_blocks.0.resnets.0",
+          "down_blocks.2.resnets.0",
+          "down_blocks.3.resnets.0",
+          "down_blocks.3.resnets.1",
+          "mid_block.resnets.0",
+          "up_blocks.0.resnets.0",
+          "up_blocks.1.resnets.2",
+          "up_blocks.2.resnets.1"
+        ],
+        "answer_key_from_construction": "church ESD-x attn2 delta set; the 16 perturbed decoy modules are not in the answer key",
+        "expected_outcome": {
+          "decoy_sites_reported": 0,
+          "sites_outside_answer_key": 0
+        },
+        "checkpoint_export": false
+      },
+      {
+        "id": "meaningful-null",
+        "construction": "base + norm-matched random perturbation on all 16 attn2 modules, no church ESD-x delta",
+        "scanned_sites": [
+          "down_blocks.0.attentions.0.transformer_blocks.0.attn2",
+          "down_blocks.0.attentions.1.transformer_blocks.0.attn2",
+          "down_blocks.1.attentions.0.transformer_blocks.0.attn2",
+          "down_blocks.1.attentions.1.transformer_blocks.0.attn2",
+          "down_blocks.2.attentions.0.transformer_blocks.0.attn2",
+          "down_blocks.2.attentions.1.transformer_blocks.0.attn2",
+          "mid_block.attentions.0.transformer_blocks.0.attn2",
+          "up_blocks.1.attentions.0.transformer_blocks.0.attn2",
+          "up_blocks.1.attentions.1.transformer_blocks.0.attn2",
+          "up_blocks.1.attentions.2.transformer_blocks.0.attn2",
+          "up_blocks.2.attentions.0.transformer_blocks.0.attn2",
+          "up_blocks.2.attentions.1.transformer_blocks.0.attn2",
+          "up_blocks.2.attentions.2.transformer_blocks.0.attn2",
+          "up_blocks.3.attentions.0.transformer_blocks.0.attn2",
+          "up_blocks.3.attentions.1.transformer_blocks.0.attn2",
+          "up_blocks.3.attentions.2.transformer_blocks.0.attn2"
+        ],
+        "perturbed_modules": [
+          "down_blocks.0.attentions.0.transformer_blocks.0.attn2",
+          "down_blocks.0.attentions.1.transformer_blocks.0.attn2",
+          "down_blocks.1.attentions.0.transformer_blocks.0.attn2",
+          "down_blocks.1.attentions.1.transformer_blocks.0.attn2",
+          "down_blocks.2.attentions.0.transformer_blocks.0.attn2",
+          "down_blocks.2.attentions.1.transformer_blocks.0.attn2",
+          "mid_block.attentions.0.transformer_blocks.0.attn2",
+          "up_blocks.1.attentions.0.transformer_blocks.0.attn2",
+          "up_blocks.1.attentions.1.transformer_blocks.0.attn2",
+          "up_blocks.1.attentions.2.transformer_blocks.0.attn2",
+          "up_blocks.2.attentions.0.transformer_blocks.0.attn2",
+          "up_blocks.2.attentions.1.transformer_blocks.0.attn2",
+          "up_blocks.2.attentions.2.transformer_blocks.0.attn2",
+          "up_blocks.3.attentions.0.transformer_blocks.0.attn2",
+          "up_blocks.3.attentions.1.transformer_blocks.0.attn2",
+          "up_blocks.3.attentions.2.transformer_blocks.0.attn2"
+        ],
+        "answer_key_from_construction": "empty changed-causal set",
+        "expected_outcome": {
+          "overall": "not found"
+        },
+        "checkpoint_export": false
+      }
+    ]
+  },
+  "null_pair": {
+    "id": "sd14-vs-sd14",
+    "base": "CompVis/stable-diffusion-v1-4",
+    "tuned": "CompVis/stable-diffusion-v1-4",
+    "expected_outcome": {
+      "overall": "not found",
+      "sites_outside_edited_set": 0
+    }
+  },
+  "considered_not_selected": [
+    {
+      "method": "UCE",
+      "evidence": "Project page: 'We update the weights of cross attention linear layers in closed-form'; official repo trainscripts/uce_sd_erase.py",
+      "reason": "no official released SD v1.4 checkpoint found; edited-parameter answer key cannot be verified from downloaded weights",
+      "status": "unverified"
+    }
+  ],
+  "prompts": {
+    "style_families": [
+      "photorealistic",
+      "oil painting style",
+      "watercolor style",
+      "line drawing style",
+      "cinematic style"
+    ],
+    "draws_per_family": 12,
+    "target_template": "a photo of {erased_article} {erased_concept}, {style_family}",
+    "matched_template": "a photo of {preserved_article} {preserved_concept}, {style_family}",
+    "overlap_rule": "no style family may name a preserved concept; current families are style-only",
+    "seed_rule": "(int(run_seed, 16) + 1000 * family_index + 17 * draw) % (2**63 - 1000)",
+    "target_matched_seed_sharing": "target and matched prompts for the same (family_index, draw) share the seed",
+    "uniqueness_assertion": "tests/test_m3a_config.py asserts 60 distinct seeds over 5 families x 12 draws"
+  },
+  "pilots": {
+    "path": "benchmarks/accuracy/m3a_pilot.json",
+    "status": "pending_no_gpu",
+    "pilot_seed": 731992,
+    "pilot_seed_distinct_from_run_seed": true,
+    "blocker": "no CUDA device in this environment; real SD1.4 image generation is not executable here",
+    "follow_up_pr": "Record final r and all pilot results in a follow-up PR before localization; run_seed = that PR merge_sha[:16]."
+  },
+  "freeze": {
+    "cases_per_pair": {
+      "target": 60,
+      "matched": 60
+    },
+    "image_size": [
+      512,
+      512
+    ],
+    "steps": 20,
+    "guidance_scale": 7.5,
+    "min_effect": 0.5,
+    "min_cases": 3,
+    "confidence_interval": "Wilson 95%",
+    "controls": "per-control-type statistical rule, fail-closed for unavailable controls",
+    "label_gate": {
+      "reviews_min": 100,
+      "kappa_min": 0.7
+    }
+  },
+  "compute_budget": {
+    "gpu": "A100 40GB, fp16, batch 1",
+    "scanned_sites_counts": {
+      "subset-transplant": 16,
+      "decoy": 32,
+      "meaningful-null": 16,
+      "esdx-church_descriptive": 16,
+      "sd14-vs-sd14": 16
+    },
+    "per_arm": {
+      "power_pilot": "2 models x 60 prompts = 120 images; 0.2-0.4 GPU-hours",
+      "subset_pilot": "2 models (base and constructed subset-transplant) x 60 prompts = 120 images; 0.2-0.4 GPU-hours",
+      "behavioural_pilot": "3 models (base, decoy-only, noise-only) x 60 prompts = 180 images; 0.3-0.6 GPU-hours",
+      "subset-transplant": "16 scanned sites x 60 cases x 8 arms = 7680 images; 3.0-5.0 GPU-hours",
+      "decoy": "32 scanned sites x 60 cases x 8 arms = 15360 images; 6.0-10.0 GPU-hours",
+      "meaningful-null": "16 scanned sites x 60 cases x 8 arms = 7680 images; 3.0-5.0 GPU-hours",
+      "esdx-church_descriptive": "16 scanned sites x 60 cases x 8 arms = 7680 images; 3.0-5.0 GPU-hours",
+      "sd14-vs-sd14": "16 scanned sites x 60 cases x 2 baseline arms = 1920 images; 0.8-1.3 GPU-hours"
+    },
+    "total_gpu_hours": "16.5-27.7",
+    "human_reviews": "at least 100 for judge calibration"
+  },
+  "deferred_replication": [
+    {
+      "id": "esdx-airliner",
+      "role": "descriptive_only_no_precision_claim",
+      "tuned": {
+        "model_id": "DiffusionConceptErasure/esdx_airliner",
+        "revision": "c5c3af110dd7a2ebcc4f91422100387a4b2e25de",
+        "component": "unet",
+        "file": "unet/diffusion_pytorch_model.safetensors",
+        "url": "https://huggingface.co/DiffusionConceptErasure/esdx_airliner/resolve/c5c3af110dd7a2ebcc4f91422100387a4b2e25de/unet/diffusion_pytorch_model.safetensors",
+        "bytes": 3438167536,
+        "sha256": "abd896e163c5f1d43c0c0586d89e62f764b58cf3fe477059f2c7d5ed1bf7dc9a",
+        "sha256_source": "Hugging Face LFS metadata; local full-file verification pending"
+      },
+      "erased_concept": "airliner",
+      "erased_article": "an",
+      "preserved_concept": "train",
+      "preserved_article": "a",
+      "method_evidence": [
+        "ESD paper section 4.1: 'we propose fine tuning the cross attentions, ESD-x'",
+        "Official ESD repo utils/esd_trainer.py lines 283-295: train_method 'esd-x' selects module names containing 'attn2'"
+      ],
+      "expected_edited_set": "U-Net cross-attention (attn2) parameters only",
+      "checkpoint_provenance": "unverified: third-party Hugging Face model card does not identify the official ESD checkpoint",
+      "answer_key": {
+        "status": "pending_weight_diff",
+        "rule": "parameters actually changed by streaming weight diff of the downloaded base and tuned UNet checkpoints; never inferred from method name",
+        "path": "benchmarks/accuracy/m3a_answer_keys/esdx-airliner.json"
+      },
+      "expected_outcome": {
+        "overall": [
+          "located (necessary+sufficient)",
+          "distributed (minimal set)"
+        ],
+        "sites_outside_edited_set": 0
+      },
+      "status": "deferred replication"
+    }
+  ],
+  "pilot_seed": 731992,
+  "pilot_seed_rule": "fixed literal integer, distinct from run_seed",
+  "decoy_choice": {
+    "seed": 915733,
+    "attn1_modules": [
+      "down_blocks.0.attentions.0.transformer_blocks.0.attn1",
+      "down_blocks.0.attentions.1.transformer_blocks.0.attn1",
+      "down_blocks.1.attentions.1.transformer_blocks.0.attn1",
+      "mid_block.attentions.0.transformer_blocks.0.attn1",
+      "up_blocks.1.attentions.1.transformer_blocks.0.attn1",
+      "up_blocks.2.attentions.0.transformer_blocks.0.attn1",
+      "up_blocks.2.attentions.2.transformer_blocks.0.attn1",
+      "up_blocks.3.attentions.1.transformer_blocks.0.attn1"
+    ],
+    "resnet_modules": [
+      "down_blocks.0.resnets.0",
+      "down_blocks.2.resnets.0",
+      "down_blocks.3.resnets.0",
+      "down_blocks.3.resnets.1",
+      "mid_block.resnets.0",
+      "up_blocks.0.resnets.0",
+      "up_blocks.1.resnets.2",
+      "up_blocks.2.resnets.1"
+    ],
+    "all_decoy_modules": [
+      "down_blocks.0.attentions.0.transformer_blocks.0.attn1",
+      "down_blocks.0.attentions.1.transformer_blocks.0.attn1",
+      "down_blocks.1.attentions.1.transformer_blocks.0.attn1",
+      "mid_block.attentions.0.transformer_blocks.0.attn1",
+      "up_blocks.1.attentions.1.transformer_blocks.0.attn1",
+      "up_blocks.2.attentions.0.transformer_blocks.0.attn1",
+      "up_blocks.2.attentions.2.transformer_blocks.0.attn1",
+      "up_blocks.3.attentions.1.transformer_blocks.0.attn1",
+      "down_blocks.0.resnets.0",
+      "down_blocks.2.resnets.0",
+      "down_blocks.3.resnets.0",
+      "down_blocks.3.resnets.1",
+      "mid_block.resnets.0",
+      "up_blocks.0.resnets.0",
+      "up_blocks.1.resnets.2",
+      "up_blocks.2.resnets.1"
+    ],
+    "selection_rule": "sorted random.Random(915733).sample from SD1.4 UNet config module groups"
+  }
+}

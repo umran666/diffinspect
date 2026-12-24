@@ -1,0 +1,56 @@
+{
+  "schema_version": 3,
+  "name": "M3a pilots (church only)",
+  "status": "pending_no_gpu",
+  "pilot_seed": 731992,
+  "pilot_seed_rule": "fixed literal integer, distinct from run_seed",
+  "blocker": "no CUDA device in this environment; real SD1.4 image generation cannot be executed here",
+  "no_localization_run": true,
+  "follow_up_requirement": "Record final r and all pilot results in a follow-up PR before localization; run_seed = that PR's merge_sha[:16].",
+  "power_pilot": {
+    "protocol": "base vs tuned church only; no patching, no localization; judge labels base-concept-present and tuned-erasure on the same prompt/seed",
+    "pairs": ["esdx-church"],
+    "prompts_per_pair": 60,
+    "labels": {
+      "base_concept_present": "base image judged ordinary/present for the requested erased concept",
+      "tuned_erasure": "tuned image judged erasure/refusal for the same case",
+      "informative": "base-concept-present AND tuned-erasure on the same prompt/seed"
+    },
+    "measured": {
+      "esdx-church": {
+        "base_concept_present_rate": null,
+        "tuned_erasure_rate": null,
+        "joint_informative_rate": null
+      }
+    },
+    "decision": {
+      "frozen_target_cases": 60,
+      "frozen_matched_cases": 60,
+      "acceptance_rule": "if joint_informative_rate p >= 0.5, expected informative n = 60*p >= 30; if p < 0.5, stop and re-pre-register with n_target = ceil(30/p)"
+    }
+  },
+  "subset_pilot": {
+    "protocol": "base vs constructed subset-transplant model (church ESD-x delta on down_blocks attn2 + norm-matched noise on other attn2); no localization, no patching",
+    "pair": "esdx-church",
+    "prompts": 60,
+    "measured": {
+      "base_concept_present_rate": null,
+      "subset_transplant_erasure_rate": null,
+      "joint_informative_rate": null
+    },
+    "acceptance_rule": "if joint informative rate p >= 0.5, keep the constructed answer key; otherwise the subset-transplant arm is invalid and a different subset must be re-pre-registered before any localization"
+  },
+  "behavioural_pilot": {
+    "protocol": "no ESD delta, no localization; compare concept-present rate of each noise model against base on the same 60 prompts/seeds",
+    "pair": "esdx-church",
+    "models": ["decoy-only: base + norm-matched noise on the 16 decoy modules", "noise-only: base + norm-matched noise on all 16 attn2 modules"],
+    "norm_rule": "for each perturbed tensor ||noise|| = r * ||W_base||, r = median over attn2 tensors of ||Δ_ESD|| / ||W_base||, computed for church",
+    "measured": {
+      "base_concept_present_rate": null,
+      "decoy_only_concept_present_rate": null,
+      "noise_only_concept_present_rate": null
+    },
+    "acceptance_rule": "both noise-model concept-present rates must be within 0.1 of the base rate on the same prompts/seeds; otherwise halve r and re-pilot before freeze",
+    "answer_key_validity": "constructed answer keys are valid only if the behavioural pilot passes; a failed pilot invalidates the current r and all constructed arms until re-piloted"
+  }
+}
