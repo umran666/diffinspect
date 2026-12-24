@@ -59,7 +59,7 @@ Style families are `photorealistic`, `oil painting style`, `watercolor style`, `
 
 ## Pilots
 
-All pilots use fixed literal `pilot_seed = 731992` and remain `pending_no_gpu` (no CUDA device here; rates recorded as `null` with blocker in `m3a_pilot.json`):
+All pilots use fixed literal `pilot_seed = 731992` and remain `pending_no_gpu` (no CUDA device here; rates recorded as `null` with blocker in `m3a_pilot.json`). **Judge calibration precedes pilot acceptance:** no pilot is accepted and no answer key is validated until the pinned judge passes calibration (≥100 human reviews, kappa ≥0.7).
 
 - **Power pilot**: base vs tuned church only, no patching/localization. If joint informative rate `p >= 0.5`, expected informative `n = 60p >= 30`; otherwise stop and re-pre-register `n_target = ceil(30/p)`.
 - **Subset pilot**: base vs constructed subset-transplant model, no localization. If joint informative rate `p >= 0.5`, keep the constructed key. Otherwise the arm is invalid; re-pre-register a different subset before any localization.
@@ -87,7 +87,7 @@ A100 40GB, fp16, batch 1:
 | meaningful-null | 16 | 7,680 | 3.0–5.0 |
 | descriptive `esdx-church` | 16 | 7,680 | 3.0–5.0 |
 | `sd14-vs-sd14` | 16 | 1,920 | 0.8–1.3 |
-| **Total** | | **40,980** | **16.5–27.7** |
+| **Total** | | **40,740** | **16.5–27.7** |
 
 Airliner is deferred and adds no M3a budget. At least 100 human reviews are needed for calibration.
 
