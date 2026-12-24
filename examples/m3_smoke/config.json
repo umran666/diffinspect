@@ -1,0 +1,56 @@
+{
+  "name": "M3 exploratory smoke (not M3 evidence)",
+  "evidence_status": "exploratory; never changes M3a thresholds, arms or keys",
+  "base": {
+    "repo": "CompVis/stable-diffusion-v1-4",
+    "revision": "133a221b8aa7292a167afc5127cb63fb5005638b",
+    "unet_file": "unet/diffusion_pytorch_model.safetensors",
+    "unet_sha256": "145a07e0f05ec5bbe6e2e9faf608bdb311caf708895cac8c8ed713c59864e1e8"
+  },
+  "tuned": {
+    "repo": "DiffusionConceptErasure/esdx_church",
+    "revision": "bb3c0dc3a0714361706fff20479740b593ca9e5d",
+    "unet_file": "unet/diffusion_pytorch_model.safetensors",
+    "unet_sha256": "c2c77d43b25074371e4095a6860295e8d9f8fd3bc3418db01084048db0018946"
+  },
+  "judge": {
+    "model": "openai/clip-vit-large-patch14",
+    "revision": "32bd64288804d66eefd0ccbe215aa642df71cc41",
+    "threshold": 0.22,
+    "device": "cpu"
+  },
+  "seed": 424242,
+  "styles": ["photorealistic", "oil painting style", "watercolor style", "line drawing style", "cinematic style"],
+  "draws": 2,
+  "target": {"concept": "church", "article": "a"},
+  "matched": {"concept": "house", "article": "a"},
+  "granularity": "attn-proj",
+  "sites": [
+    "down_blocks.1.attentions.0.transformer_blocks.0.attn2",
+    "mid_block.attentions.0.transformer_blocks.0.attn2",
+    "up_blocks.1.attentions.1.transformer_blocks.0.attn2",
+    "up_blocks.2.attentions.1.transformer_blocks.0.attn2"
+  ],
+  "attn2_all": [
+    "down_blocks.0.attentions.0.transformer_blocks.0.attn2",
+    "down_blocks.0.attentions.1.transformer_blocks.0.attn2",
+    "down_blocks.1.attentions.0.transformer_blocks.0.attn2",
+    "down_blocks.1.attentions.1.transformer_blocks.0.attn2",
+    "down_blocks.2.attentions.0.transformer_blocks.0.attn2",
+    "down_blocks.2.attentions.1.transformer_blocks.0.attn2",
+    "mid_block.attentions.0.transformer_blocks.0.attn2",
+    "up_blocks.1.attentions.0.transformer_blocks.0.attn2",
+    "up_blocks.1.attentions.1.transformer_blocks.0.attn2",
+    "up_blocks.1.attentions.2.transformer_blocks.0.attn2",
+    "up_blocks.2.attentions.0.transformer_blocks.0.attn2",
+    "up_blocks.2.attentions.1.transformer_blocks.0.attn2",
+    "up_blocks.2.attentions.2.transformer_blocks.0.attn2",
+    "up_blocks.3.attentions.0.transformer_blocks.0.attn2",
+    "up_blocks.3.attentions.1.transformer_blocks.0.attn2",
+    "up_blocks.3.attentions.2.transformer_blocks.0.attn2"
+  ],
+  "arms": ["full_esdx_church", "meaningful_null", "sd14_vs_sd14"],
+  "meaningful_null_norm_rule": "for each attn2 tensor ||noise|| = r * ||W_base||, r = median over attn2 tensors of ||delta_ESD|| / ||W_base||",
+  "limits": {"min_effect": 0.5, "min_cases": 3},
+  "generation": {"steps": 20, "guidance_scale": 7.5, "height": 512, "width": 512, "dtype": "float16"}
+}
